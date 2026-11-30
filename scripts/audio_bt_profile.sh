@@ -8,6 +8,7 @@ PREFERRED_OUTPUT_SINK="${AUDIO_OUTPUT_SINK:-}"
 CACHE_DIR="${XDG_CACHE_HOME:-${HOME}/.cache}/linuxutilities"
 PID_FILE="${CACHE_DIR}/audio_bt_profile.pid"
 STATE_FILE="${CACHE_DIR}/audio_bt_profile.state"
+MIC_HOLD_FILE="${CACHE_DIR}/audio_bt_profile.mic_hold"
 LOG_FILE="${CACHE_DIR}/audio_bt_profile.log"
 AUTO_RESTORE_GRACE_SEC="${AUDIO_BT_RESTORE_GRACE_SEC:-3}"
 NOTIFY_ENABLED="${AUDIO_BT_NOTIFY:-1}"
@@ -55,6 +56,17 @@ read_mode_state() {
   if [[ -f "${STATE_FILE}" ]]; then
     awk -F= '$1 == "mode" {print $2; exit}' "${STATE_FILE}"
   fi
+}
+
+mic_hold_active() {
+  local owner=""
+  [[ -f "${MIC_HOLD_FILE}" ]] || return 1
+  owner="$(cat "${MIC_HOLD_FILE}" 2>/dev/null || true)"
+  if [[ "${owner}" =~ ^[0-9]+$ ]] && kill -0 "${owner}" >/dev/null 2>&1; then
+    return 0
+  fi
+  rm -f "${MIC_HOLD_FILE}"
+  return 1
 }
 
 list_bt_cards() {
@@ -630,7 +642,7 @@ apply_auto_policy() {
     else
       move_all_outputs_to_source "$(bt_source_for_device "$(card_name_to_mac "${card}")" || true)"
     fi
-  elif [[ "${mode}" == "call" ]]; then
+  elif [[ "${mode}" == "call" ]] && ! mic_hold_active; then
     if music_mode; then
       notify_mode "MUSIC" "Recording ended. High-quality Bluetooth playback restored."
     fi
@@ -738,6 +750,16 @@ repair_now() {
 }
 
 case "${MODE}" in
+  mic-hold)
+    [[ "${2:-}" =~ ^[0-9]+$ ]] || fail "mic-hold requires the recording process PID."
+    ensure_cache_dir
+    printf '%s\n' "$2" > "${MIC_HOLD_FILE}"
+    ;;
+  mic-release)
+    rm -f "${MIC_HOLD_FILE}"
+    require_audio_stack
+    apply_auto_policy
+    ;;
   help|-h|--help)
     print_help
     ;;

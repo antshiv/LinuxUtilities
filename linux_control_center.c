@@ -2,9 +2,12 @@
 #include <glib/gstdio.h>
 #include <cairo-svg.h>
 #include <math.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <string.h>
 #include <pango/pango.h>
+
+#define VOICE_DECK_BARS 48
 
 typedef enum {
     GTK4_MARK_ARROW = 0,
@@ -158,6 +161,7 @@ typedef struct {
     GtkWidget *global_status;
     gint screenshots_page;
     gint audio_page;
+    gint accessibility_page;
     gint connectivity_page;
     gchar *initial_panel;
 
@@ -166,6 +170,29 @@ typedef struct {
     gchar *editor_image_path;
 
     GtkWidget *status_label;
+    GtkWidget *accessibility_status;
+    GtkWidget *accessibility_shells;
+    GtkWidget *accessibility_shell_list;
+    GtkWidget *accessibility_selected_shell;
+    GtkWidget *accessibility_pane_message;
+    GtkWidget *accessibility_pane_status;
+    GtkWidget *accessibility_cke_entry;
+    GtkWidget *accessibility_repo_entry;
+    GtkWidget *accessibility_gamepad_entry;
+    GtkWidget *voice_deck_wave;
+    GtkWidget *voice_deck_status;
+    GtkWidget *voice_deck_record;
+    GtkWidget *voice_deck_stop;
+    GtkWidget *voice_deck_play;
+    GSubprocess *voice_deck_recorder;
+    GSubprocess *voice_deck_player;
+    gchar *voice_deck_dir;
+    gchar *voice_deck_path;
+    guint voice_deck_tick_id;
+    gint64 voice_deck_started_us;
+    gdouble voice_deck_duration;
+    gdouble voice_deck_progress;
+    gdouble voice_deck_levels[VOICE_DECK_BARS];
     GtkWidget *selected_label;
     GtkWidget *paths_view;
     GtkWidget *search_entry;
@@ -1033,6 +1060,23 @@ static void gtk4_apply_css(Gtk4State *state) {
         ".lcu-surface { background: rgba(8,23,40,0.60); border: 1px solid rgba(120,190,235,0.24); border-radius: 12px; }\n"
         ".lcu-section-label { color: #75d7ff; font-family: monospace; font-weight: 700; font-size: 11px; letter-spacing: 0.08em; margin-top: 8px; }\n"
         ".lcu-audio-hero { background: linear-gradient(110deg, rgba(25,72,105,0.67), rgba(20,43,69,0.58)); border: 1px solid rgba(111,212,255,0.42); border-radius: 14px; padding: 14px; }\n"
+        ".lcu-access-card { background: rgba(10,29,48,0.72); border: 1px solid rgba(112,188,228,0.28); border-radius: 14px; padding: 15px; }\n"
+        ".lcu-access-send { background: linear-gradient(110deg, rgba(17,61,84,0.54), rgba(12,34,57,0.72)); border-color: rgba(112,216,243,0.42); }\n"
+        ".lcu-access-list { background: rgba(4,15,29,0.68); border: 1px solid rgba(130,190,235,0.25); border-radius: 10px; }\n"
+        ".lcu-access-list row { border-bottom: 1px solid rgba(130,190,235,0.10); }\n"
+        ".lcu-access-list row:hover { background: rgba(91,169,224,0.16); }\n"
+        ".lcu-access-list row:selected { background: #235b83; color: #fff; }\n"
+        ".lcu-access-selected { background: rgba(47,112,149,0.21); border-left: 3px solid #70d5ff; border-radius: 5px; padding: 9px; }\n"
+        ".lcu-access-window { background: rgba(42,88,125,0.40); color: #a8e5ff; font-weight: 800; padding: 6px 10px; }\n"
+        ".lcu-access-step { background: rgba(28,76,105,0.38); border: 1px solid rgba(117,215,255,0.32); border-radius: 9px; padding: 8px; font-weight: 700; }\n"
+        ".lcu-access-step-pending { background: rgba(40,49,63,0.46); color: #a9b8c9; border-color: rgba(169,184,201,0.20); }\n"
+        ".lcu-voice-deck { background: linear-gradient(100deg, #092534, #123f4e 58%, #1b3f42); border: 1px solid #579ba1; border-radius: 15px; padding: 12px 16px; box-shadow: 0 10px 24px rgba(0,0,0,0.22); }\n"
+        ".lcu-voice-deck-title { color: #f8e3b7; font-weight: 800; font-size: 17px; letter-spacing: 0.03em; }\n"
+        ".lcu-voice-deck-status { color: #d7f2ed; font-family: monospace; font-size: 14px; }\n"
+        ".lcu-voice-deck-note { color: #b9d7d4; font-size: 13px; }\n"
+        ".lcu-voice-deck button { min-height: 38px; font-size: 14px; }\n"
+        ".lcu-voice-deck button.lcu-record { background: #e8a572; color: #17272b; font-weight: 800; }\n"
+        ".lcu-voice-deck button.lcu-record:disabled { background: #24414a; color: #9db4b5; }\n"
         "button { border-radius: 8px; transition: 120ms ease-out; }\n"
         "button:hover { box-shadow: 0 4px 14px rgba(0,0,0,0.18); }\n"
         "button.lcu-primary-action { background: #70d5ff; color: #071521; border: 1px solid #a7e7ff; border-radius: 9px; font-weight: 800; padding: 9px 14px; }\n"
@@ -6384,6 +6428,779 @@ static void gtk4_on_notebook_switch_page(GtkNotebook *notebook,
     g_free(msg);
 }
 
+static gboolean gtk4_accessibility_has_program(const gchar *name) {
+    gchar *path = g_find_program_in_path(name);
+    gboolean available = path != NULL;
+    g_free(path);
+    return available;
+}
+
+static const gchar *gtk4_accessibility_entry_text(GtkWidget *entry) {
+    return entry ? gtk_editable_get_text(GTK_EDITABLE(entry)) : "";
+}
+
+static gchar *gtk4_accessibility_default_audio_name(const gchar *target) {
+    gchar *argv[] = {"wpctl", "inspect", (gchar *)target, NULL};
+    gchar *output = NULL;
+    gint status = 0;
+    if (!g_spawn_sync(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL,
+                      &output, NULL, &status, NULL) || !g_spawn_check_wait_status(status, NULL)) {
+        g_free(output);
+        return g_strdup("not available");
+    }
+    const gchar *start = g_strstr_len(output, -1, "node.description = \"");
+    if (!start) {
+        g_free(output);
+        return g_strdup("not available");
+    }
+    start += strlen("node.description = \"");
+    const gchar *end = strchr(start, '"');
+    gchar *name = end ? g_strndup(start, end - start) : g_strdup("not available");
+    g_free(output);
+    return name;
+}
+
+static void gtk4_accessibility_refresh(Gtk4State *state) {
+    const gchar *cke_root = gtk4_accessibility_entry_text(state->accessibility_cke_entry);
+    const gchar *repo_root = gtk4_accessibility_entry_text(state->accessibility_repo_entry);
+    gchar *runner = g_build_filename(cke_root, "version", "v8", "scripts", "run_whisper_v8.py", NULL);
+    gchar *cke_python = g_build_filename(cke_root, ".venv", "bin", "python", NULL);
+    gchar *voice_script = g_build_filename(state->launch_dir, "scripts", "voice_agent.py", NULL);
+    gchar *model_dir = g_build_filename(g_get_home_dir(), ".cache", "ck-engine-v8", "models", "whisper-base-local", NULL);
+    gboolean cke_found = g_file_test(runner, G_FILE_TEST_IS_REGULAR);
+    gboolean python_found = g_file_test(cke_python, G_FILE_TEST_IS_REGULAR);
+    gboolean model_found = g_file_test(model_dir, G_FILE_TEST_IS_DIR);
+    gboolean script_found = g_file_test(voice_script, G_FILE_TEST_IS_REGULAR);
+    gboolean repo_found = g_file_test(repo_root, G_FILE_TEST_IS_DIR);
+    gboolean codex_found = gtk4_accessibility_has_program("codex");
+    gboolean mic_found = gtk4_accessibility_has_program("pw-record");
+    gboolean tts_found = gtk4_accessibility_has_program("spd-say");
+    gboolean terminal_found = gtk4_accessibility_has_program("terminator");
+    gchar *source_name = gtk4_accessibility_default_audio_name("@DEFAULT_AUDIO_SOURCE@");
+    gchar *sink_name = gtk4_accessibility_default_audio_name("@DEFAULT_AUDIO_SINK@");
+    gchar *source_lower = g_ascii_strdown(source_name, -1);
+    gchar *sink_lower = g_ascii_strdown(sink_name, -1);
+    gboolean headset_output = strstr(sink_lower, "wh-") || strstr(sink_lower, "sony") || strstr(sink_lower, "bluez");
+    gboolean headset_input = strstr(source_lower, "wh-") || strstr(source_lower, "sony") || strstr(source_lower, "bluez");
+    const gchar *route_warning = headset_output && !headset_input
+        ? "Warning: headset output is active, but the microphone is not the headset."
+        : "Check microphone playback before sending a request.";
+    gchar *status = g_strdup_printf(
+        "CKE Whisper runner: %s  |  Python environment: %s  |  Whisper Base cache: %s\n"
+        "Codex: %s  |  Recorder: %s  |  Speech: %s  |  Terminal: %s\n"
+        "Microphone: %s\nSpeaker: %s\n"
+        "Voice script: %s  |  Agent project: %s\n"
+        "%s\n%s",
+        cke_found ? "found" : "missing", python_found ? "found" : "missing",
+        model_found ? "found" : "not prepared",
+        codex_found ? "found" : "missing", mic_found ? "found" : "missing",
+        tts_found ? "found" : "missing", terminal_found ? "found" : "missing",
+        source_name, sink_name,
+        script_found ? "found" : "missing", repo_found ? "found" : "missing",
+        route_warning,
+        model_found ? "A cached model may still need compilation on first use."
+                    : "First CKE voice run may download and compile Whisper Base.");
+    gtk_label_set_text(GTK_LABEL(state->accessibility_status), status);
+    g_free(status);
+    g_free(source_name);
+    g_free(sink_name);
+    g_free(source_lower);
+    g_free(sink_lower);
+    g_free(model_dir);
+    g_free(cke_python);
+    g_free(voice_script);
+    g_free(runner);
+}
+
+static void gtk4_on_accessibility_refresh(GtkButton *button, gpointer user_data) {
+    (void)button;
+    gtk4_accessibility_refresh(user_data);
+}
+
+static void gtk4_on_accessibility_audio(GtkButton *button, gpointer user_data) {
+    Gtk4State *state = user_data;
+    (void)button;
+    gtk_notebook_set_current_page(GTK_NOTEBOOK(state->notebook), state->audio_page);
+}
+
+static void gtk4_on_accessibility_shells(GtkButton *button, gpointer user_data) {
+    Gtk4State *state = user_data;
+    gchar *script = g_build_filename(state->launch_dir, "scripts", "voice_terminator_targets.py", NULL);
+    gchar *argv[] = {"python3", script, "--focused-window", "--tsv", NULL};
+    gchar *output = NULL;
+    gint status = 0;
+    (void)button;
+    if (!g_spawn_sync(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL,
+                      &output, NULL, &status, NULL)) {
+        gtk_label_set_text(GTK_LABEL(state->accessibility_shells), "Cannot list Terminator shells.");
+    } else {
+        if (g_spawn_check_wait_status(status, NULL)) {
+            GtkWidget *child;
+            while ((child = gtk_widget_get_first_child(state->accessibility_shell_list))) {
+                gtk_list_box_remove(GTK_LIST_BOX(state->accessibility_shell_list), child);
+            }
+            gchar **lines = g_strsplit(output ? output : "", "\n", -1);
+            guint count = 0;
+            gchar *previous_group = NULL;
+            for (guint i = 0; lines[i]; i++) {
+                gchar **fields = g_strsplit(lines[i], "\t", 5);
+                if (g_strv_length(fields) == 5) {
+                    if (g_strcmp0(previous_group, fields[2]) != 0) {
+                        GtkWidget *group_row = gtk_list_box_row_new();
+                        GtkWidget *group_label = gtk_label_new(fields[2]);
+                        gtk_label_set_xalign(GTK_LABEL(group_label), 0.0f);
+                        gtk_widget_add_css_class(group_label, "lcu-access-window");
+                        gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(group_row), group_label);
+                        gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(group_row), FALSE);
+                        gtk_list_box_append(GTK_LIST_BOX(state->accessibility_shell_list), group_row);
+                        g_free(previous_group);
+                        previous_group = g_strdup(fields[2]);
+                    }
+                    gchar *label = g_strdup(fields[3]);
+                    GtkWidget *row = gtk_list_box_row_new();
+                    GtkWidget *row_label = gtk_label_new(label);
+                    gtk_label_set_xalign(GTK_LABEL(row_label), 0.0f);
+                    gtk_label_set_wrap(GTK_LABEL(row_label), TRUE);
+                    gtk_widget_set_margin_top(row_label, 6);
+                    gtk_widget_set_margin_bottom(row_label, 6);
+                    gtk_widget_set_margin_start(row_label, 10);
+                    gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), row_label);
+                    g_object_set_data_full(G_OBJECT(row), "terminal-id", g_strdup(fields[1]), g_free);
+                    gtk_list_box_append(GTK_LIST_BOX(state->accessibility_shell_list), row);
+                    if (g_strcmp0(fields[4], "1") == 0) {
+                        gtk_list_box_select_row(GTK_LIST_BOX(state->accessibility_shell_list), GTK_LIST_BOX_ROW(row));
+                    }
+                    g_free(label);
+                    count++;
+                }
+                g_strfreev(fields);
+            }
+            g_free(previous_group);
+            g_strfreev(lines);
+            gchar *summary = g_strdup_printf("%u panes in the focused Terminator window. Pane names are not physical positions.", count);
+            gtk_label_set_text(GTK_LABEL(state->accessibility_shells),
+                               count ? summary : "No Terminator panes found in the focused window.");
+            g_free(summary);
+        } else {
+            gtk4_set_global_status(state, "Terminator shell discovery is unavailable.");
+        }
+    }
+    g_free(output);
+    g_free(script);
+}
+
+static void gtk4_on_accessibility_shell_selected(GtkListBox *list, GtkListBoxRow *row,
+                                                  gpointer user_data) {
+    Gtk4State *state = user_data;
+    (void)list;
+    if (!row) return;
+    const gchar *id = g_object_get_data(G_OBJECT(row), "terminal-id");
+    GtkWidget *child = gtk_list_box_row_get_child(row);
+    const gchar *label = gtk_label_get_text(GTK_LABEL(child));
+    gchar *detail = g_strdup_printf("Selected: %s\nTerminator pane ID: %s\nVisual selection only; no command has been sent.",
+                                    label, id ? id : "unknown");
+    gtk_label_set_text(GTK_LABEL(state->accessibility_selected_shell), detail);
+    g_free(detail);
+}
+
+static void gtk4_on_accessibility_send_pane_text(GtkButton *button, gpointer user_data) {
+    Gtk4State *state = user_data;
+    GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(state->accessibility_shell_list));
+    const gchar *message = gtk_editable_get_text(GTK_EDITABLE(state->accessibility_pane_message));
+    (void)button;
+    if (!row) {
+        gtk_label_set_text(GTK_LABEL(state->accessibility_pane_status), "Select a pane first.");
+        return;
+    }
+    if (!message || !*message || strlen(message) > 4096) {
+        gtk_label_set_text(GTK_LABEL(state->accessibility_pane_status), "Enter 1 to 4096 bytes of text.");
+        return;
+    }
+    const gchar *id = g_object_get_data(G_OBJECT(row), "terminal-id");
+    gchar *script = g_build_filename(state->launch_dir, "scripts", "voice_pane_bridge.py", NULL);
+    const gchar *argv[] = {"python3", script, "send", "--uuid", id, NULL};
+    GError *error = NULL;
+    GSubprocess *process = g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDIN_PIPE |
+                                             G_SUBPROCESS_FLAGS_STDOUT_PIPE |
+                                             G_SUBPROCESS_FLAGS_STDERR_PIPE, &error);
+    if (!process) {
+        gtk_label_set_text(GTK_LABEL(state->accessibility_pane_status), "Could not start pane bridge.");
+        g_clear_error(&error);
+        g_free(script);
+        return;
+    }
+    gchar *output = NULL;
+    gchar *errors = NULL;
+    gboolean finished = g_subprocess_communicate_utf8(process, message, NULL, &output, &errors, &error);
+    if (finished && g_subprocess_get_successful(process) && output &&
+        g_strcmp0(g_strstrip(output), "RECEIVED") == 0) {
+        gtk_label_set_text(GTK_LABEL(state->accessibility_pane_status),
+                           "Delivered to this pane's receiver. Text was not executed or sent to Codex.");
+        gtk_editable_set_text(GTK_EDITABLE(state->accessibility_pane_message), "");
+    } else {
+        gtk_label_set_text(GTK_LABEL(state->accessibility_pane_status),
+                           "Not delivered. Start the pane receiver in the selected Terminator shell first.");
+    }
+    g_clear_error(&error);
+    g_free(output);
+    g_free(errors);
+    g_object_unref(process);
+    g_free(script);
+}
+
+static void gtk4_on_accessibility_gamepad_probe(GtkButton *button, gpointer user_data) {
+    Gtk4State *state = user_data;
+    gchar *script = g_build_filename(state->launch_dir, "scripts", "voice_agent.py", NULL);
+    gchar *argv[] = {"terminator", "-T", "Gamepad button probe", "-x", "python3", script,
+                     "--gamepad-probe", NULL};
+    (void)button;
+    if (g_file_test(script, G_FILE_TEST_IS_REGULAR) &&
+        g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL)) {
+        gtk4_set_global_status(state, "Press the intended talk button in the probe window; enter its number below.");
+    } else {
+        gtk4_set_global_status(state, "Could not start the gamepad button probe.");
+    }
+    g_free(script);
+}
+
+static void gtk4_on_accessibility_mic_check(GtkButton *button, gpointer user_data) {
+    Gtk4State *state = user_data;
+    gchar *script = g_build_filename(state->launch_dir, "scripts", "voice_microphone_check.py", NULL);
+    gchar *argv[] = {"terminator", "-T", "Microphone check", "-x", "python3", script, NULL};
+    (void)button;
+    if (g_file_test(script, G_FILE_TEST_IS_REGULAR) &&
+        g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL)) {
+        gtk4_set_global_status(state, "Microphone check opened. Press Enter there to record and replay four seconds.");
+    } else {
+        gtk4_set_global_status(state, "Could not start the microphone check.");
+    }
+    g_free(script);
+}
+
+static void gtk4_on_accessibility_launch(GtkButton *button, gpointer user_data) {
+    Gtk4State *state = user_data;
+    const gchar *mode = g_object_get_data(G_OBJECT(button), "voice-mode");
+    const gchar *cke_root = gtk4_accessibility_entry_text(state->accessibility_cke_entry);
+    const gchar *repo_root = gtk4_accessibility_entry_text(state->accessibility_repo_entry);
+    const gchar *button_number = gtk4_accessibility_entry_text(state->accessibility_gamepad_entry);
+    gboolean voice = g_strcmp0(mode, "voice") == 0;
+    gchar *script = g_build_filename(state->launch_dir, "scripts", "voice_agent.py", NULL);
+    gchar *runner = g_build_filename(cke_root, "version", "v8", "scripts", "run_whisper_v8.py", NULL);
+    gchar *cke_python = g_build_filename(cke_root, ".venv", "bin", "python", NULL);
+    gchar *argv[] = {"terminator", "-T", "LinuxUtilities Voice Agent", "-x", "python3",
+                     script, "--repo", (gchar *)repo_root, "--cke", (gchar *)cke_root,
+                     NULL, NULL, NULL};
+    GError *error = NULL;
+
+    if (voice && button_number[0]) {
+        gchar *end = NULL;
+        gint64 parsed = g_ascii_strtoll(button_number, &end, 10);
+        if (!end || *end || parsed < 0 || parsed > 31) {
+            gtk4_set_global_status(state, "Gamepad talk button must be a number from 0 to 31.");
+            g_free(runner);
+            g_free(cke_python);
+            g_free(script);
+            return;
+        }
+        argv[10] = "--gamepad-ptt-button";
+        argv[11] = (gchar *)button_number;
+    } else if (!voice) {
+        argv[10] = "--typed";
+    }
+
+    gtk4_accessibility_refresh(state);
+    if (!g_file_test(script, G_FILE_TEST_IS_REGULAR) ||
+        !g_file_test(repo_root, G_FILE_TEST_IS_DIR) ||
+        !gtk4_accessibility_has_program("codex") ||
+        !gtk4_accessibility_has_program("terminator") ||
+        !gtk4_accessibility_has_program("python3") ||
+        (voice && (!g_file_test(runner, G_FILE_TEST_IS_REGULAR) ||
+                   !g_file_test(cke_python, G_FILE_TEST_IS_REGULAR) ||
+                   !gtk4_accessibility_has_program("pw-record") ||
+                   !gtk4_accessibility_has_program("spd-say")))) {
+        gtk4_set_global_status(state, "Missing requirement. Check Accessibility status before launching.");
+        g_free(runner);
+        g_free(cke_python);
+        g_free(script);
+        return;
+    }
+    if (!g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &error)) {
+        gchar *message = g_strdup_printf("Voice Agent launch failed: %s", error->message);
+        gtk4_set_global_status(state, message);
+        g_free(message);
+        g_clear_error(&error);
+    } else {
+        gtk4_set_global_status(state, voice ? "CKE voice loop opened in Terminator."
+                                             : "Typed fallback opened in Terminator.");
+    }
+    g_free(runner);
+    g_free(cke_python);
+    g_free(script);
+}
+
+static guint32 gtk4_voice_deck_u32(const guint8 *bytes) {
+    return (guint32)bytes[0] | ((guint32)bytes[1] << 8) |
+           ((guint32)bytes[2] << 16) | ((guint32)bytes[3] << 24);
+}
+
+static gboolean gtk4_voice_deck_read_wave(Gtk4State *state) {
+    gchar *contents = NULL;
+    gsize length = 0;
+    if (!state->voice_deck_path ||
+        !g_file_get_contents(state->voice_deck_path, &contents, &length, NULL) ||
+        length < 44 || memcmp(contents, "RIFF", 4) || memcmp(contents + 8, "WAVE", 4)) {
+        g_free(contents);
+        return FALSE;
+    }
+
+    const guint8 *bytes = (const guint8 *)contents;
+    gsize data_start = 0;
+    for (gsize offset = 12; offset + 8 <= MIN(length, (gsize)4096); ) {
+        guint32 chunk_size = gtk4_voice_deck_u32(bytes + offset + 4);
+        if (!memcmp(bytes + offset, "data", 4)) {
+            data_start = offset + 8;
+            break;
+        }
+        gsize next = offset + 8 + (gsize)chunk_size + (chunk_size & 1);
+        if (next <= offset || next > length) break;
+        offset = next;
+    }
+    if (!data_start || data_start >= length) {
+        g_free(contents);
+        return FALSE;
+    }
+
+    gsize samples = (length - data_start) / 2;
+    state->voice_deck_duration = (gdouble)samples / 16000.0;
+    for (guint bar = 0; bar < VOICE_DECK_BARS; bar++) {
+        gsize first = (samples * bar) / VOICE_DECK_BARS;
+        gsize last = (samples * (bar + 1)) / VOICE_DECK_BARS;
+        gint peak = 0;
+        for (gsize sample = first; sample < last; sample++) {
+            gsize offset = data_start + sample * 2;
+            gint value = (gint16)((guint16)bytes[offset] | ((guint16)bytes[offset + 1] << 8));
+            peak = MAX(peak, ABS(value));
+        }
+        state->voice_deck_levels[bar] = sqrt(MIN(1.0, (gdouble)peak / 22000.0));
+    }
+    gtk_widget_queue_draw(state->voice_deck_wave);
+    g_free(contents);
+    return TRUE;
+}
+
+static void gtk4_voice_deck_draw(GtkDrawingArea *area, cairo_t *cr,
+                                 gint width, gint height, gpointer user_data) {
+    Gtk4State *state = user_data;
+    (void)area;
+    cairo_set_source_rgb(cr, 0.035, 0.11, 0.15);
+    cairo_paint(cr);
+    cairo_set_source_rgba(cr, 0.55, 0.84, 0.81, 0.22);
+    cairo_set_line_width(cr, 1);
+    cairo_move_to(cr, 0, height / 2.0);
+    cairo_line_to(cr, width, height / 2.0);
+    cairo_stroke(cr);
+
+    gdouble bar_space = (gdouble)width / VOICE_DECK_BARS;
+    for (guint i = 0; i < VOICE_DECK_BARS; i++) {
+        gdouble level = state->voice_deck_levels[i];
+        if (level < 0.01) continue;
+        gdouble bar_height = MIN(height - 10.0, 5.0 + level * (height - 14.0));
+        gboolean played = state->voice_deck_player &&
+                          (gdouble)i / VOICE_DECK_BARS < state->voice_deck_progress;
+        if (played) cairo_set_source_rgb(cr, 0.98, 0.72, 0.42);
+        else cairo_set_source_rgb(cr, 0.48, 0.85, 0.81);
+        cairo_rectangle(cr, i * bar_space + 2.0, (height - bar_height) / 2.0,
+                        MAX(2.0, bar_space - 4.0), bar_height);
+        cairo_fill(cr);
+    }
+}
+
+static void gtk4_voice_deck_stop_process(GSubprocess **process, gboolean graceful) {
+    if (!*process) return;
+    if (graceful) g_subprocess_send_signal(*process, SIGINT);
+    else g_subprocess_force_exit(*process);
+    g_subprocess_wait(*process, NULL, NULL);
+    g_clear_object(process);
+}
+
+static gboolean gtk4_voice_deck_tick(gpointer user_data) {
+    Gtk4State *state = user_data;
+    gdouble elapsed = (g_get_monotonic_time() - state->voice_deck_started_us) / 1000000.0;
+    if (state->voice_deck_recorder) {
+        gtk4_voice_deck_read_wave(state);
+        if (!g_subprocess_get_identifier(state->voice_deck_recorder)) {
+            gtk4_voice_deck_stop_process(&state->voice_deck_recorder, FALSE);
+            gtk_label_set_text(GTK_LABEL(state->voice_deck_status),
+                               "Recorder stopped unexpectedly. Check the microphone and try again.");
+            gtk_widget_set_sensitive(state->voice_deck_record, TRUE);
+            gtk_widget_set_sensitive(state->voice_deck_stop, FALSE);
+            gtk_widget_set_sensitive(state->voice_deck_play, state->voice_deck_duration >= 0.1);
+            state->voice_deck_tick_id = 0;
+            return G_SOURCE_REMOVE;
+        }
+        gchar *status = g_strdup_printf("Recording  %02d:%02d  |  local preview only",
+                                        (gint)elapsed / 60, (gint)elapsed % 60);
+        gtk_label_set_text(GTK_LABEL(state->voice_deck_status), status);
+        g_free(status);
+        if (elapsed >= 60.0) {
+            gtk4_voice_deck_stop_process(&state->voice_deck_recorder, TRUE);
+            gtk4_voice_deck_read_wave(state);
+            gtk_label_set_text(GTK_LABEL(state->voice_deck_status), "Recording stopped at the 60-second limit. Nothing was sent.");
+            gtk_widget_set_sensitive(state->voice_deck_record, TRUE);
+            gtk_widget_set_sensitive(state->voice_deck_stop, FALSE);
+            gtk_widget_set_sensitive(state->voice_deck_play, state->voice_deck_duration >= 0.1);
+            state->voice_deck_tick_id = 0;
+            return G_SOURCE_REMOVE;
+        }
+    } else if (state->voice_deck_player) {
+        state->voice_deck_progress = MIN(1.0, elapsed / MAX(0.1, state->voice_deck_duration));
+        gtk_widget_queue_draw(state->voice_deck_wave);
+        gboolean exited = !g_subprocess_get_identifier(state->voice_deck_player);
+        if (exited || elapsed >= state->voice_deck_duration + 1.0) {
+            gboolean successful = FALSE;
+            if (exited) {
+                g_subprocess_wait(state->voice_deck_player, NULL, NULL);
+                successful = g_subprocess_get_successful(state->voice_deck_player);
+                g_clear_object(&state->voice_deck_player);
+            } else {
+                gtk4_voice_deck_stop_process(&state->voice_deck_player, FALSE);
+            }
+            gtk_label_set_text(GTK_LABEL(state->voice_deck_status),
+                               successful ? "Replay finished. Recording stayed on this device."
+                                          : "Playback stopped early. Check the speaker and try again.");
+            gtk_widget_set_sensitive(state->voice_deck_record, TRUE);
+            gtk_widget_set_sensitive(state->voice_deck_stop, FALSE);
+            gtk_widget_set_sensitive(state->voice_deck_play, TRUE);
+            state->voice_deck_tick_id = 0;
+            return G_SOURCE_REMOVE;
+        }
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static void gtk4_voice_deck_stop(GtkButton *button, gpointer user_data) {
+    Gtk4State *state = user_data;
+    (void)button;
+    if (state->voice_deck_recorder) {
+        gtk4_voice_deck_stop_process(&state->voice_deck_recorder, TRUE);
+        gtk4_voice_deck_read_wave(state);
+        gchar *status = state->voice_deck_duration >= 0.1
+            ? g_strdup_printf("Captured %.1f seconds. Replay locally or start the separate Voice Agent.",
+                              state->voice_deck_duration)
+            : g_strdup("No usable audio was captured. Check the microphone and try again.");
+        gtk_label_set_text(GTK_LABEL(state->voice_deck_status), status);
+        g_free(status);
+    } else if (state->voice_deck_player) {
+        gtk4_voice_deck_stop_process(&state->voice_deck_player, FALSE);
+        gtk_label_set_text(GTK_LABEL(state->voice_deck_status), "Replay stopped. Nothing was sent.");
+    }
+    if (state->voice_deck_tick_id) {
+        g_source_remove(state->voice_deck_tick_id);
+        state->voice_deck_tick_id = 0;
+    }
+    gtk_widget_set_sensitive(state->voice_deck_record, TRUE);
+    gtk_widget_set_sensitive(state->voice_deck_stop, FALSE);
+    gtk_widget_set_sensitive(state->voice_deck_play, state->voice_deck_duration >= 0.1);
+    state->voice_deck_progress = 0;
+    gtk_widget_queue_draw(state->voice_deck_wave);
+}
+
+static void gtk4_voice_deck_record(GtkButton *button, gpointer user_data) {
+    Gtk4State *state = user_data;
+    (void)button;
+    if (state->voice_deck_recorder || state->voice_deck_player) return;
+    if (!gtk4_accessibility_has_program("pw-record")) {
+        gtk_label_set_text(GTK_LABEL(state->voice_deck_status), "Recorder unavailable: install PipeWire pw-record.");
+        return;
+    }
+    if (!state->voice_deck_dir) {
+        gchar *dir_template = g_build_filename(g_get_user_runtime_dir(),
+                                                "linuxutilities-voice-XXXXXX", NULL);
+        if (g_mkdtemp(dir_template)) {
+            state->voice_deck_dir = dir_template;
+            state->voice_deck_path = g_build_filename(state->voice_deck_dir, "preview.wav", NULL);
+        } else {
+            g_free(dir_template);
+        }
+    }
+    if (!state->voice_deck_path) {
+        gtk_label_set_text(GTK_LABEL(state->voice_deck_status), "Could not create private recording storage.");
+        return;
+    }
+    g_unlink(state->voice_deck_path);
+    gchar *argv[] = {"pw-record", "--rate", "16000", "--channels", "1",
+                     "--format", "s16", state->voice_deck_path, NULL};
+    GError *error = NULL;
+    state->voice_deck_recorder = g_subprocess_newv((const gchar * const *)argv,
+                                                   G_SUBPROCESS_FLAGS_STDERR_SILENCE, &error);
+    if (!state->voice_deck_recorder) {
+        gtk_label_set_text(GTK_LABEL(state->voice_deck_status), "Microphone recording could not start.");
+        g_clear_error(&error);
+        return;
+    }
+    memset(state->voice_deck_levels, 0, sizeof(state->voice_deck_levels));
+    state->voice_deck_duration = 0;
+    state->voice_deck_progress = 0;
+    state->voice_deck_started_us = g_get_monotonic_time();
+    state->voice_deck_tick_id = g_timeout_add(100, gtk4_voice_deck_tick, state);
+    gtk_label_set_text(GTK_LABEL(state->voice_deck_status), "Recording  00:00  |  local preview only");
+    gtk_widget_set_sensitive(state->voice_deck_record, FALSE);
+    gtk_widget_set_sensitive(state->voice_deck_stop, TRUE);
+    gtk_widget_set_sensitive(state->voice_deck_play, FALSE);
+    gtk_widget_queue_draw(state->voice_deck_wave);
+}
+
+static void gtk4_voice_deck_play(GtkButton *button, gpointer user_data) {
+    Gtk4State *state = user_data;
+    (void)button;
+    if (state->voice_deck_recorder || state->voice_deck_player ||
+        state->voice_deck_duration < 0.1) return;
+    if (!gtk4_accessibility_has_program("pw-play")) {
+        gtk_label_set_text(GTK_LABEL(state->voice_deck_status), "Playback unavailable: install PipeWire pw-play.");
+        return;
+    }
+    const gchar *argv[] = {"pw-play", state->voice_deck_path, NULL};
+    GError *error = NULL;
+    state->voice_deck_player = g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDERR_SILENCE, &error);
+    if (!state->voice_deck_player) {
+        gtk_label_set_text(GTK_LABEL(state->voice_deck_status), "Could not play the recording.");
+        g_clear_error(&error);
+        return;
+    }
+    state->voice_deck_started_us = g_get_monotonic_time();
+    state->voice_deck_progress = 0;
+    state->voice_deck_tick_id = g_timeout_add(100, gtk4_voice_deck_tick, state);
+    gtk_label_set_text(GTK_LABEL(state->voice_deck_status), "Replaying local recording. Stop is available.");
+    gtk_widget_set_sensitive(state->voice_deck_record, FALSE);
+    gtk_widget_set_sensitive(state->voice_deck_stop, TRUE);
+    gtk_widget_set_sensitive(state->voice_deck_play, FALSE);
+}
+
+static GtkWidget *gtk4_build_accessibility_tab(Gtk4State *state) {
+    GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    GtkWidget *deck = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    GtkWidget *deck_header = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
+    GtkWidget *deck_controls = gtk_flow_box_new();
+    GtkWidget *deck_title = gtk_label_new("VOICE DECK  /  LOCAL PREVIEW");
+    GtkWidget *deck_status = gtk_label_new("Ready. Record a short microphone check; nothing is sent to an agent.");
+    GtkWidget *deck_note = gtk_label_new("Real microphone waveform. Your Voice Agent still opens separately in Terminator.");
+    GtkWidget *deck_wave = gtk_drawing_area_new();
+    GtkWidget *deck_record = gtk_button_new_with_label("Record");
+    GtkWidget *deck_stop = gtk_button_new_with_label("Stop");
+    GtkWidget *deck_play = gtk_button_new_with_label("Replay");
+    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    GtkWidget *panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    GtkWidget *target_panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    GtkWidget *send_panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    GtkWidget *diagnostics = gtk_expander_new("Advanced: pane delivery test");
+    GtkWidget *page_scroller = gtk_scrolled_window_new();
+    GtkWidget *runtime_expander = gtk_expander_new("Audio and agent settings");
+    GtkWidget *flow = gtk_grid_new();
+    GtkWidget *flow_scan = gtk_label_new("1  Preview microphone");
+    GtkWidget *flow_select = gtk_label_new("2  Open Voice Agent");
+    GtkWidget *flow_text = gtk_label_new("3  Review transcript there");
+    GtkWidget *flow_voice = gtk_label_new("4  Hear the answer");
+    GtkWidget *title = gtk_label_new("Accessibility / Voice Agent");
+    GtkWidget *runtime_heading = gtk_label_new("VOICE RUNTIME");
+    GtkWidget *target_heading = gtk_label_new("01  CHOOSE A TERMINATOR PANE");
+    GtkWidget *send_heading = gtk_label_new("02  TEST TEXT DELIVERY");
+    GtkWidget *intro = gtk_label_new("One-agent workflow: record, transcribe with CKE Whisper, confirm the request, then hear Codex's final answer. Speech output currently uses system TTS, not experimental CKE Kokoro. Read-only by default.");
+    GtkWidget *cke_label = gtk_label_new("CKE checkout");
+    GtkWidget *repo_label = gtk_label_new("Voice agent project (new Codex session)");
+    GtkWidget *gamepad_label = gtk_label_new("Gamepad push-to-talk button number (optional)");
+    GtkWidget *gamepad_entry = gtk_entry_new();
+    GtkWidget *shells = gtk_label_new("Refresh to discover Terminator windows and panes. The voice agent currently opens a separate read-only Codex session.");
+    GtkWidget *shell_list = gtk_list_box_new();
+    GtkWidget *selected_shell = gtk_label_new("No pane selected.");
+    GtkWidget *pane_message = gtk_entry_new();
+    GtkWidget *pane_send = gtk_button_new_with_label("Send text to selected pane receiver");
+    GtkWidget *pane_status = gtk_label_new("To test delivery, run the pane receiver inside a Terminator shell first. This does not message Codex.");
+    GtkWidget *pane_help = gtk_label_new("");
+    GtkWidget *shell_scroller = gtk_scrolled_window_new();
+    GtkWidget *cke_entry = gtk_entry_new();
+    GtkWidget *repo_entry = gtk_entry_new();
+    GtkWidget *status = gtk_label_new("");
+    GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *tools = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *refresh = gtk_button_new_with_label("Check runtimes");
+    GtkWidget *voice = gtk_button_new_with_label("Open Voice Agent");
+    GtkWidget *basic = gtk_button_new_with_label("Start basic typed");
+    GtkWidget *audio = gtk_button_new_with_label("Open Audio setup");
+    GtkWidget *mic_check = gtk_button_new_with_label("Test microphone");
+    GtkWidget *probe = gtk_button_new_with_label("Find gamepad button");
+    GtkWidget *read_shells = gtk_button_new_with_label("Scan Terminator windows and panes");
+    gchar *default_cke = g_build_filename(g_get_home_dir(), "Workspace", "C-Kernel-Engine", NULL);
+
+    gtk_widget_set_margin_top(page, 10);
+    gtk_widget_set_margin_start(page, 12);
+    gtk_widget_set_margin_end(page, 12);
+    gtk_widget_add_css_class(deck, "lcu-voice-deck");
+    gtk_widget_add_css_class(deck_title, "lcu-voice-deck-title");
+    gtk_widget_add_css_class(deck_status, "lcu-voice-deck-status");
+    gtk_widget_add_css_class(deck_note, "lcu-voice-deck-note");
+    gtk_widget_add_css_class(deck_record, "lcu-record");
+    gtk_label_set_xalign(GTK_LABEL(deck_title), 0.0f);
+    gtk_label_set_xalign(GTK_LABEL(deck_status), 0.0f);
+    gtk_label_set_xalign(GTK_LABEL(deck_note), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(deck_status), TRUE);
+    gtk_label_set_wrap(GTK_LABEL(deck_note), TRUE);
+    gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(deck_controls), GTK_SELECTION_NONE);
+    gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(deck_controls), 8);
+    gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(deck_controls), 8);
+    gtk_widget_set_size_request(deck_wave, -1, 54);
+    gtk_widget_set_tooltip_text(deck_wave, "Waveform from the current local microphone recording");
+    gtk_accessible_update_property(GTK_ACCESSIBLE(deck_wave),
+                                   GTK_ACCESSIBLE_PROPERTY_LABEL, "Microphone waveform",
+                                   GTK_ACCESSIBLE_PROPERTY_DESCRIPTION,
+                                   "Visual audio levels; the recording status is written above.", -1);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(deck_wave), gtk4_voice_deck_draw, state, NULL);
+    gtk_widget_set_sensitive(deck_stop, FALSE);
+    gtk_widget_set_sensitive(deck_play, FALSE);
+    gtk_box_append(GTK_BOX(deck_header), deck_title);
+    gtk_box_append(GTK_BOX(deck_header), deck_status);
+    gtk_flow_box_append(GTK_FLOW_BOX(deck_controls), deck_record);
+    gtk_flow_box_append(GTK_FLOW_BOX(deck_controls), deck_stop);
+    gtk_flow_box_append(GTK_FLOW_BOX(deck_controls), deck_play);
+    gtk_flow_box_append(GTK_FLOW_BOX(deck_controls), voice);
+    gtk_box_append(GTK_BOX(deck), deck_header);
+    gtk_box_append(GTK_BOX(deck), deck_wave);
+    gtk_box_append(GTK_BOX(deck), deck_controls);
+    gtk_box_append(GTK_BOX(deck), deck_note);
+    gtk_box_append(GTK_BOX(page), deck);
+    gtk_box_append(GTK_BOX(page), page_scroller);
+    state->voice_deck_wave = deck_wave;
+    state->voice_deck_status = deck_status;
+    state->voice_deck_record = deck_record;
+    state->voice_deck_stop = deck_stop;
+    state->voice_deck_play = deck_play;
+    g_signal_connect(deck_record, "clicked", G_CALLBACK(gtk4_voice_deck_record), state);
+    g_signal_connect(deck_stop, "clicked", G_CALLBACK(gtk4_voice_deck_stop), state);
+    g_signal_connect(deck_play, "clicked", G_CALLBACK(gtk4_voice_deck_play), state);
+    gtk_widget_set_margin_top(root, 12);
+    gtk_widget_set_margin_bottom(root, 12);
+    gtk_widget_set_margin_start(root, 12);
+    gtk_widget_set_margin_end(root, 12);
+    gtk_widget_add_css_class(panel, "lcu-panel");
+    gtk_widget_add_css_class(target_panel, "lcu-access-card");
+    gtk_widget_add_css_class(send_panel, "lcu-access-card");
+    gtk_widget_add_css_class(send_panel, "lcu-access-send");
+    gtk_widget_add_css_class(shell_list, "lcu-access-list");
+    gtk_widget_add_css_class(selected_shell, "lcu-access-selected");
+    gtk_widget_add_css_class(runtime_heading, "lcu-section-label");
+    gtk_widget_add_css_class(target_heading, "lcu-section-label");
+    gtk_widget_add_css_class(send_heading, "lcu-section-label");
+    gtk_widget_add_css_class(title, "title-2");
+    gtk_widget_add_css_class(voice, "lcu-primary-action");
+    gtk_widget_add_css_class(pane_send, "lcu-primary-action");
+    gtk_widget_add_css_class(flow_scan, "lcu-access-step");
+    gtk_widget_add_css_class(flow_select, "lcu-access-step");
+    gtk_widget_add_css_class(flow_text, "lcu-access-step");
+    gtk_widget_add_css_class(flow_voice, "lcu-access-step");
+    gtk_grid_set_row_spacing(GTK_GRID(flow), 8);
+    gtk_grid_set_column_spacing(GTK_GRID(flow), 8);
+    gtk_grid_attach(GTK_GRID(flow), flow_scan, 0, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(flow), flow_select, 1, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(flow), flow_text, 0, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(flow), flow_voice, 1, 1, 1, 1);
+    gtk_label_set_xalign(GTK_LABEL(title), 0.0f);
+    gtk_label_set_xalign(GTK_LABEL(runtime_heading), 0.0f);
+    gtk_label_set_xalign(GTK_LABEL(target_heading), 0.0f);
+    gtk_label_set_xalign(GTK_LABEL(send_heading), 0.0f);
+    gtk_label_set_xalign(GTK_LABEL(intro), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(intro), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(status), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(status), TRUE);
+    gtk_label_set_selectable(GTK_LABEL(status), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(cke_label), 0.0f);
+    gtk_label_set_xalign(GTK_LABEL(repo_label), 0.0f);
+    gtk_label_set_xalign(GTK_LABEL(gamepad_label), 0.0f);
+    gtk_label_set_xalign(GTK_LABEL(shells), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(shells), TRUE);
+    gtk_label_set_selectable(GTK_LABEL(shells), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(selected_shell), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(selected_shell), TRUE);
+    gtk_label_set_selectable(GTK_LABEL(selected_shell), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(pane_status), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(pane_status), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(pane_help), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(pane_help), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(pane_help), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_selectable(GTK_LABEL(pane_help), TRUE);
+    gchar *receiver_path = g_build_filename(state->launch_dir, "scripts", "voice_pane_bridge.py", NULL);
+    gchar *receiver_help = g_strdup_printf("In a free Terminator shell, run: python3 %s listen. Then scan, select that shell, and send a test message.", receiver_path);
+    gtk_label_set_text(GTK_LABEL(pane_help), receiver_help);
+    g_free(receiver_help);
+    g_free(receiver_path);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(pane_message), "Type a short test message; it will not execute");
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(shell_list), GTK_SELECTION_SINGLE);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(shell_scroller), 180);
+    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(shell_scroller), 260);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(shell_scroller), shell_list);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(gamepad_entry), "Leave blank for Enter-to-record");
+    gtk_editable_set_text(GTK_EDITABLE(cke_entry), default_cke);
+    gtk_editable_set_text(GTK_EDITABLE(repo_entry), default_cke);
+    gtk_box_append(GTK_BOX(buttons), refresh);
+    gtk_box_append(GTK_BOX(buttons), basic);
+    gtk_box_append(GTK_BOX(buttons), audio);
+    gtk_box_append(GTK_BOX(tools), mic_check);
+    gtk_box_append(GTK_BOX(tools), probe);
+    gtk_box_append(GTK_BOX(panel), runtime_heading);
+    gtk_box_append(GTK_BOX(panel), intro);
+    gtk_box_append(GTK_BOX(panel), cke_label);
+    gtk_box_append(GTK_BOX(panel), cke_entry);
+    gtk_box_append(GTK_BOX(panel), repo_label);
+    gtk_box_append(GTK_BOX(panel), repo_entry);
+    gtk_box_append(GTK_BOX(panel), gamepad_label);
+    gtk_box_append(GTK_BOX(panel), gamepad_entry);
+    gtk_box_append(GTK_BOX(panel), status);
+    gtk_box_append(GTK_BOX(panel), buttons);
+    gtk_box_append(GTK_BOX(panel), tools);
+    gtk_box_append(GTK_BOX(target_panel), target_heading);
+    gtk_box_append(GTK_BOX(target_panel), read_shells);
+    gtk_box_append(GTK_BOX(target_panel), shells);
+    gtk_box_append(GTK_BOX(target_panel), shell_scroller);
+    gtk_box_append(GTK_BOX(target_panel), selected_shell);
+    gtk_box_append(GTK_BOX(send_panel), send_heading);
+    gtk_box_append(GTK_BOX(send_panel), pane_help);
+    gtk_box_append(GTK_BOX(send_panel), pane_message);
+    gtk_box_append(GTK_BOX(send_panel), pane_send);
+    gtk_box_append(GTK_BOX(send_panel), pane_status);
+    gtk_box_append(GTK_BOX(root), title);
+    gtk_box_append(GTK_BOX(root), flow);
+    gtk_box_append(GTK_BOX(root), target_panel);
+    gtk_expander_set_child(GTK_EXPANDER(diagnostics), send_panel);
+    gtk_box_append(GTK_BOX(root), diagnostics);
+    gtk_expander_set_child(GTK_EXPANDER(runtime_expander), panel);
+    gtk_box_append(GTK_BOX(root), runtime_expander);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(page_scroller), root);
+    gtk_widget_set_vexpand(page_scroller, TRUE);
+
+    state->accessibility_cke_entry = cke_entry;
+    state->accessibility_repo_entry = repo_entry;
+    state->accessibility_status = status;
+    state->accessibility_shells = shells;
+    state->accessibility_shell_list = shell_list;
+    state->accessibility_selected_shell = selected_shell;
+    state->accessibility_pane_message = pane_message;
+    state->accessibility_pane_status = pane_status;
+    state->accessibility_gamepad_entry = gamepad_entry;
+    g_object_set_data(G_OBJECT(voice), "voice-mode", "voice");
+    g_object_set_data(G_OBJECT(basic), "voice-mode", "typed");
+    g_signal_connect(refresh, "clicked", G_CALLBACK(gtk4_on_accessibility_refresh), state);
+    g_signal_connect(voice, "clicked", G_CALLBACK(gtk4_on_accessibility_launch), state);
+    g_signal_connect(basic, "clicked", G_CALLBACK(gtk4_on_accessibility_launch), state);
+    g_signal_connect(audio, "clicked", G_CALLBACK(gtk4_on_accessibility_audio), state);
+    g_signal_connect(mic_check, "clicked", G_CALLBACK(gtk4_on_accessibility_mic_check), state);
+    g_signal_connect(probe, "clicked", G_CALLBACK(gtk4_on_accessibility_gamepad_probe), state);
+    g_signal_connect(read_shells, "clicked", G_CALLBACK(gtk4_on_accessibility_shells), state);
+    g_signal_connect(shell_list, "row-selected", G_CALLBACK(gtk4_on_accessibility_shell_selected), state);
+    g_signal_connect(pane_send, "clicked", G_CALLBACK(gtk4_on_accessibility_send_pane_text), state);
+    gtk4_accessibility_refresh(state);
+    gtk4_on_accessibility_shells(NULL, state);
+    g_free(default_cke);
+    return page;
+}
+
 static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     static const char *themes[] = { "Dark", "Light", NULL };
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -6396,6 +7213,7 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     GtkWidget *global_status = gtk_label_new("Ready.");
     GtkWidget *tab_night = gtk4_build_night_tab(state);
     GtkWidget *tab_audio = gtk4_build_audio_tab(state);
+    GtkWidget *tab_accessibility = gtk4_build_accessibility_tab(state);
     GtkWidget *tab_connectivity = gtk4_build_connectivity_tab(state);
     GtkWidget *tab_storage = gtk4_build_storage_tab(state);
     GtkWidget *tab_deps = gtk4_build_deps_tab(state);
@@ -6425,6 +7243,7 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
 
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_night, gtk_label_new("Night Light"));
     state->audio_page = gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_audio, gtk_label_new("Audio"));
+    state->accessibility_page = gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_accessibility, gtk_label_new("Accessibility"));
     state->connectivity_page = gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_connectivity, gtk_label_new("Connectivity"));
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_storage, gtk_label_new("Drives"));
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_deps, gtk_label_new("Dependencies"));
@@ -6435,6 +7254,9 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     if (g_strcmp0(state->initial_panel, "audio") == 0 ||
         g_strcmp0(state->initial_panel, "bluetooth") == 0) {
         gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook), state->audio_page);
+    } else if (g_strcmp0(state->initial_panel, "accessibility") == 0 ||
+               g_strcmp0(state->initial_panel, "voice") == 0) {
+        gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook), state->accessibility_page);
     } else if (g_strcmp0(state->initial_panel, "network") == 0 ||
                g_strcmp0(state->initial_panel, "connectivity") == 0) {
         gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook), state->connectivity_page);
@@ -6503,6 +7325,15 @@ static void gtk4_state_free(Gtk4State *state) {
     if (!state) {
         return;
     }
+    if (state->voice_deck_tick_id) {
+        g_source_remove(state->voice_deck_tick_id);
+    }
+    gtk4_voice_deck_stop_process(&state->voice_deck_recorder, TRUE);
+    gtk4_voice_deck_stop_process(&state->voice_deck_player, FALSE);
+    if (state->voice_deck_path) g_unlink(state->voice_deck_path);
+    if (state->voice_deck_dir) g_rmdir(state->voice_deck_dir);
+    g_free(state->voice_deck_path);
+    g_free(state->voice_deck_dir);
     gtk4_thumb_cancel_animation(state);
     gtk4_thumb_load_cancel(state);
     if (state->night_apply_source_id != 0) {

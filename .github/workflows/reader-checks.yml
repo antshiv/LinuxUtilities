@@ -17,6 +17,11 @@ jobs:
           python-version: '3.12'
       - name: Reader protocol and documentation policy tests
         run: python3 -m unittest -v tests.test_cke_kokoro_reader tests.test_docs_policy
+      - name: Test the accessibility workspace
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends terminator python3-dbus xvfb xauth
+          xvfb-run -a /usr/bin/python3 -m unittest discover -s tests -p '*_test.py'
       - name: Documentation policy
         if: github.event_name == 'pull_request'
         env:

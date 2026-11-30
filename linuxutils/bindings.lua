@@ -202,6 +202,20 @@ local function build_global_keys(opts)
             { description = "show world clock (local, Mumbai, Vancouver)", group = "launcher" }),
         awful.key({ modkey, "Control" }, "i", actions.set_timezone_mumbai,
             { description = "set timezone to Mumbai (Asia/Kolkata)", group = "launcher" }),
+        awful.key({ modkey }, "v", function()
+            local c = client_global.focus
+            if c then
+                awful.spawn({ "/usr/bin/python3", (os.getenv("LINUXUTILITIES_DIR") or os.getenv("HOME") .. "/Workspace/LinuxUtilities") .. "/scripts/voice_split.py",
+                              "--active-window", tostring(c.window) }, false)
+            end
+        end, { description = "open voice pane for current agent", group = "accessibility" }),
+        awful.key({ modkey, "Shift" }, "v", function()
+            local c = client_global.focus
+            if c then
+                awful.spawn({ "/usr/bin/python3", (os.getenv("LINUXUTILITIES_DIR") or os.getenv("HOME") .. "/Workspace/LinuxUtilities") .. "/scripts/voice_split.py",
+                              "--summary", "--active-window", tostring(c.window) }, false)
+            end
+        end, { description = "hear a fresh agent summary", group = "accessibility" }),
         awful.key({ modkey, "Control" }, "v", actions.set_timezone_vancouver,
             { description = "set timezone to Vancouver (America/Vancouver)", group = "launcher" }),
         awful.key({ }, "F6", actions.toggle_gromit_draw,

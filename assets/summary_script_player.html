@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Voice desk | Agent update</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #101513;
+      --panel: #1b2420;
+      --edge: #35443b;
+      --text: #f4f3e9;
+      --muted: #afbbad;
+      --accent: #d8ef8e;
+      --focus: #ffb770;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0; min-height: 100vh; background: radial-gradient(circle at 90% 5%, #263e2e 0, transparent 34rem),
+        linear-gradient(130deg, #141a17, var(--ink) 65%);
+      color: var(--text); font-family: "Noto Sans", "DejaVu Sans", sans-serif;
+      padding-bottom: 11rem;
+    }
+    button, select, input { font: inherit; }
+    button:focus-visible, select:focus-visible, input:focus-visible, .phrase:focus-visible {
+      outline: 3px solid var(--focus); outline-offset: 4px;
+    }
+    .shell { max-width: 1450px; margin: auto; padding: clamp(1.25rem, 3vw, 3rem); }
+    header { display: flex; align-items: flex-end; gap: 1rem; justify-content: space-between; border-bottom: 1px solid var(--edge); padding-bottom: 1.5rem; }
+    .eyebrow { color: var(--accent); text-transform: uppercase; letter-spacing: .18em; font-weight: 800; font-size: .72rem; }
+    h1 { font-size: clamp(2rem, 4vw, 4rem); line-height: 1.05; letter-spacing: -.055em; margin: .45rem 0 0; }
+    .tag { border: 1px solid var(--edge); color: var(--muted); border-radius: 999px; padding: .5rem .8rem; white-space: nowrap; }
+    .grid { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: clamp(2rem, 5vw, 5rem); align-items: start; margin-top: 2.4rem; }
+    .intro { max-width: 70ch; color: var(--muted); line-height: 1.55; margin: 0 0 1.5rem; }
+    .script { max-width: 38ch; font-size: clamp(1.45rem, 2.4vw, 2.2rem); line-height: 1.68; letter-spacing: -.025em; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .phrase { border-radius: .18em; cursor: pointer; transition: background .16s ease; }
+    .phrase:hover { background: #334336; }
+    .phrase.active { background: #38513a; box-shadow: 0 0 0 .13em #38513a; }
+    .phrase.active .word.spoken { color: var(--accent); font-weight: 750; }
+    .phrase.active .word.current { background: var(--accent); color: var(--ink); border-radius: .14em; }
+    aside { position: sticky; top: 2rem; border: 1px solid var(--edge); background: #19221e; padding: 1.4rem; border-radius: 1.2rem; }
+    aside h2 { margin: 0 0 .75rem; font-size: 1rem; color: var(--accent); letter-spacing: .08em; text-transform: uppercase; }
+    aside p { color: var(--muted); line-height: 1.5; margin: 0 0 1.2rem; }
+    aside .fact { display: flex; justify-content: space-between; gap: .8rem; border-top: 1px solid var(--edge); padding: .75rem 0; font-size: .9rem; }
+    aside .fact span:first-child { color: var(--muted); }
+    label.follow { display: flex; gap: .7rem; align-items: center; margin-top: 1.2rem; font-weight: 650; }
+    .player {
+      position: fixed; z-index: 5; bottom: 0; left: 0; right: 0;
+      background: #19221ff7; border-top: 2px solid var(--accent); backdrop-filter: blur(14px);
+      box-shadow: 0 -1rem 3rem #0008;
+    }
+    .player-inner { max-width: 1450px; margin: auto; padding: .9rem clamp(1.25rem, 3vw, 3rem) 1.1rem; }
+    .player-top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .7rem; }
+    .now { min-width: 0; font-size: .9rem; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .now strong { color: var(--text); }
+    .seek { width: 100%; accent-color: var(--accent); cursor: pointer; min-height: 1.3rem; }
+    .controls { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; margin-top: .4rem; }
+    .controls button, .controls select { background: #25332a; border: 1px solid #536352; color: var(--text); border-radius: .7rem; padding: .55rem .8rem; cursor: pointer; }
+    .controls button:hover, .controls select:hover { border-color: var(--accent); }
+    .controls .primary { color: var(--ink); background: var(--accent); border-color: var(--accent); font-weight: 800; min-width: 6rem; }
+    .clock { color: var(--muted); margin-left: auto; font-variant-numeric: tabular-nums; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
+    @media (max-width: 850px) { .grid { grid-template-columns: 1fr; } aside { position: static; } header { align-items: start; flex-direction: column; } .script { max-width: none; } }
+    @media (max-width: 520px) { body { padding-bottom: 14rem; } .controls { gap: .4rem; } .clock { width: 100%; margin-left: 0; } .controls button, .controls select { padding: .5rem .6rem; } }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .phrase { transition: none; } }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div><div class="eyebrow">LinuxUtilities / Voice desk</div><h1 id="title">Agent update</h1></div>
+      <div class="tag">Local audio + full text</div>
+    </header>
+    <div class="grid">
+      <main>
+        <p class="intro">Read while you listen. Click any part of the script to jump there. The highlighted phrase follows the audio; individual words are estimated within each phrase, not force-aligned.</p>
+        <div class="script" id="script" aria-label="Full spoken script"></div>
+      </main>
+      <aside>
+        <h2>Reading guide</h2>
+        <p>The whole original update stays visible. Use Previous and Next to move between spoken phrases, or select a phrase in the script.</p>
+        <div class="fact"><span>Current phrase</span><strong id="cue-count">1 / 1</strong></div>
+        <div class="fact"><span>Text tracking</span><strong>Phrase exact</strong></div>
+        <div class="fact"><span>Word tracking</span><strong>Estimated</strong></div>
+        <label class="follow"><input type="checkbox" id="follow" checked> Follow spoken phrase</label>
+      </aside>
+    </div>
+  </div>
+  <div class="player" role="region" aria-label="Speech playback controls">
+    <div class="player-inner">
+      <div class="player-top"><div class="now"><strong id="status">Ready</strong> <span id="now-text"></span></div><span class="eyebrow">Listen / read</span></div>
+      <label class="sr-only" for="seek">Playback position</label>
+      <input class="seek" type="range" id="seek" min="0" max="1000" value="0">
+      <div class="controls">
+        <button type="button" id="prev" aria-label="Previous spoken phrase">Previous</button>
+        <button type="button" id="play" class="primary">Play</button>
+        <button type="button" id="next" aria-label="Next spoken phrase">Next</button>
+        <label for="speed">Speed</label><select id="speed" aria-label="Playback speed"><option value="0.8">0.8x</option><option value="1" selected>1x</option><option value="1.2">1.2x</option><option value="1.5">1.5x</option></select>
+        <span class="clock" id="clock">0:00 / 0:00</span>
+      </div>
+    </div>
+  </div>
+  <audio id="audio" preload="metadata" src="__AUDIO_FILE__"></audio>
+  <script id="reader-data" type="application/json">__READER_DATA__</script>
+  <script>
+    (() => {
+      const data = JSON.parse(document.getElementById('reader-data').textContent);
+      const audio = document.getElementById('audio');
+      const script = document.getElementById('script');
+      const seek = document.getElementById('seek');
+      const play = document.getElementById('play');
+      const status = document.getElementById('status');
+      const phrases = [];
+      const words = [];
+      let active = -1;
+      document.getElementById('title').textContent = data.title;
+      document.title = data.title + ' | Voice desk';
+      for (const [index, cue] of data.cues.entries()) {
+        const phrase = document.createElement('span');
+        phrase.className = 'phrase';
+        phrase.tabIndex = 0;
+        phrase.setAttribute('role', 'button');
+        phrase.setAttribute('aria-label', `Seek to phrase ${index + 1}: ${data.source.slice(cue.from, cue.to).trim()}`);
+        const parts = data.source.slice(cue.from, cue.to).split(/(\s+)/);
+        const cueWords = [];
+        for (const part of parts) {
+          if (!part) continue;
+          if (/^\s+$/.test(part)) phrase.append(document.createTextNode(part));
+          else {
+            const word = document.createElement('span');
+            word.className = 'word'; word.textContent = part;
+            cueWords.push(word); phrase.append(word);
+          }
+        }
+        phrase.addEventListener('click', () => jump(index));
+        phrase.addEventListener('keydown', event => {
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); jump(index); }
+        });
+        script.append(phrase); phrases.push(phrase); words.push(cueWords);
+      }
+      const clock = document.getElementById('clock');
+      const format = seconds => {
+        if (!Number.isFinite(seconds)) return '0:00';
+        const n = Math.floor(seconds);
+        return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+      };
+      const cueAt = time => {
+        let lo = 0, hi = data.cues.length - 1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (data.cues[mid].start <= time) lo = mid + 1;
+          else hi = mid - 1;
+        }
+        return Math.max(0, Math.min(hi, data.cues.length - 1));
+      };
+      function update() {
+        const i = cueAt(audio.currentTime);
+        if (i !== active) {
+          if (active >= 0) phrases[active].classList.remove('active');
+          active = i; phrases[i].classList.add('active');
+          document.getElementById('cue-count').textContent = `${i + 1} / ${data.cues.length}`;
+          document.getElementById('now-text').textContent = ' / ' + data.source.slice(data.cues[i].from, data.cues[i].to).trim();
+          if (document.getElementById('follow').checked) phrases[i].scrollIntoView({block: 'center', behavior: 'smooth'});
+        }
+        const cue = data.cues[i];
+        const fraction = Math.max(0, Math.min(0.9999, (audio.currentTime - cue.start) / (cue.end - cue.start)));
+        const wordIndex = Math.floor(fraction * words[i].length);
+        words[i].forEach((word, n) => {
+          word.classList.toggle('spoken', n < wordIndex);
+          word.classList.toggle('current', n === wordIndex);
+        });
+        seek.value = Number.isFinite(audio.duration) && audio.duration > 0 ? Math.round(audio.currentTime / audio.duration * 1000) : 0;
+        clock.textContent = `${format(audio.currentTime)} / ${format(audio.duration)}`;
+      }
+      function jump(index) { audio.currentTime = data.cues[index].start; update(); }
+      function toggle() {
+        if (audio.paused) audio.play().catch(() => { status.textContent = 'Playback unavailable'; });
+        else audio.pause();
+      }
+      play.addEventListener('click', toggle);
+      document.getElementById('prev').addEventListener('click', () => jump(Math.max(0, cueAt(audio.currentTime - .05) - 1)));
+      document.getElementById('next').addEventListener('click', () => jump(Math.min(data.cues.length - 1, cueAt(audio.currentTime) + 1)));
+      document.getElementById('speed').addEventListener('change', event => { audio.playbackRate = Number(event.target.value); });
+      seek.addEventListener('input', () => { if (Number.isFinite(audio.duration)) audio.currentTime = Number(seek.value) / 1000 * audio.duration; update(); });
+      audio.addEventListener('timeupdate', update);
+      audio.addEventListener('loadedmetadata', update);
+      audio.addEventListener('play', () => { play.textContent = 'Pause'; status.textContent = 'Playing'; });
+      audio.addEventListener('pause', () => { play.textContent = 'Play'; status.textContent = audio.ended ? 'Finished' : 'Paused'; });
+      audio.addEventListener('error', () => { status.textContent = 'Audio unavailable'; });
+      document.addEventListener('keydown', event => {
+        if (event.target.matches('input, select, button, .phrase')) return;
+        if (event.key.toLowerCase() === 'k') { event.preventDefault(); toggle(); }
+        if (event.key.toLowerCase() === 'j') jump(Math.max(0, cueAt(audio.currentTime - .05) - 1));
+        if (event.key.toLowerCase() === 'l') jump(Math.min(data.cues.length - 1, cueAt(audio.currentTime) + 1));
+      });
+      update();
+    })();
+  </script>
+</body>
+</html>
