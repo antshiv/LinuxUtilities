@@ -162,10 +162,14 @@ def focused_row():
 
 def joystick(device, remap=False):
     name, axes, count, identity = controller_layout(device)
-    volume = subprocess.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"],
-                            capture_output=True, text=True, check=False)
-    if "[MUTED]" in volume.stdout:
-        print("Speaker output is muted. Unmute your audio to hear navigation.", flush=True)
+    try:
+        volume = subprocess.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"],
+                                capture_output=True, text=True, check=False)
+    except FileNotFoundError:
+        print("Volume status unavailable. Continuing with controller navigation.", flush=True)
+    else:
+        if "[MUTED]" in volume.stdout:
+            print("Speaker output is muted. Unmute your audio to hear navigation.", flush=True)
     print(f"{name}. Right stick: left/right workspace, up/down tab. Left stick: up/down window, left/right split.", flush=True)
     talk, summary, cancel, choose = button_map(device, identity, count, remap)
     buttons = {talk:"talk", summary:"summary", cancel:"exit", choose:"select"}

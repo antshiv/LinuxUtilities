@@ -45,6 +45,7 @@ class DesktopTest(unittest.TestCase):
             focus.assert_called_once_with(ROWS[1])
 
     def test_tab_split_and_buttons_follow_physical_focus(self):
+        self.enterContext(patch.object(d.subprocess, "run", side_effect=FileNotFoundError("wpctl")))
         actions = [("tab",1), ("shell",-1), "select", "summary", "talk", "exit"]
         with patch.object(d,"controller_layout",return_value=("Logitech",{},12,"test")), \
              patch.object(d,"button_map",return_value=[1,2,3,4]), patch.object(d,"describe",side_effect=d.label), \
