@@ -184,6 +184,16 @@ class VoiceAgentTest(unittest.TestCase):
             with patch.object(voice_agent, "run_checked", side_effect=fake_run):
                 self.assertEqual(voice_agent.transcribe(base / "input.wav", report, base,
                                                         "hf://openai/whisper-base", base / "run"), "hello")
+            audio = base / "dictation.wav"
+            for samples, expect_seek in ((16000 * 30, False), (16000 * 30 + 1, True)):
+                with self.subTest(samples=samples):
+                    with wave.open(str(audio), "wb") as wav:
+                        wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+                        wav.writeframes(bytes(samples * 2))
+                    with patch.object(voice_agent, "run_checked", side_effect=fake_run) as run:
+                        self.assertEqual(voice_agent.transcribe(audio, report, base,
+                                                                voice_agent.DEFAULT_MODEL, base / "run"), "hello")
+                    self.assertEqual("--timestamps" in run.call_args.args[0], expect_seek)
             report.write_text("{}")
             with patch.object(voice_agent, "run_checked"):
                 with self.assertRaises(voice_agent.VoiceError):

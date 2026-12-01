@@ -398,10 +398,14 @@ def transcribe(audio: Path, report: Path, cke: Path, model: str, run_dir: Path, 
             duration = wav.getnframes() / wav.getframerate()
     except (EOFError, OSError, wave.Error):
         duration = 0  # Let the CKE frontend report unsupported input formats.
+    # For multi-window audio, advance from Whisper's decoded time boundaries.
+    # A decoder that ends early can otherwise skip the rest of a 30-second window.
+    seek_options = ["--timestamps"] if duration > 30 else []
     run_checked([str(python), str(runner), "run",
                  "--encoder-run-dir", str(encoder), "--decoder-run-dir", str(decoder),
                  "--wav", str(audio), "--language", "en", "--task", "transcribe",
-                 "--max-tokens", "224", "--output", str(report)], timeout=max(600, math.ceil(duration * 3) + 120))
+                 *seek_options, "--max-tokens", "224", "--output", str(report)],
+                timeout=max(600, math.ceil(duration * 3) + 120))
     try:
         data = json.loads(report.read_text(encoding="utf-8"))
         transcript = data["decoder"]["transcript_text"]
