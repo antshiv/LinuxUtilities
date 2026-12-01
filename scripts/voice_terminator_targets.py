@@ -41,7 +41,14 @@ def discover_terminals():
         api = dbus.Interface(proxy, name)
         for terminal_id in api.get_terminals():
             terminal_id = str(terminal_id)
-            window_id = str(api.get_window(terminal_id))
+            try:
+                window_id = str(api.get_window(terminal_id))
+            except dbus.DBusException as exc:
+                # Detached GTK splits can remain in Terminator's pane list.
+                # Offer only panes for which Terminator can identify a window.
+                if exc.get_dbus_name() == "org.freedesktop.DBus.Python.AttributeError":
+                    continue
+                raise
             try:
                 window_title = str(api.get_window_title(terminal_id) or "")
             except dbus.DBusException:
@@ -187,9 +194,8 @@ def focused_window_terminals():
         focused = preferred if preferred in terminal_ids else str(api.get_focused_terminal() or "")
         if focused not in terminal_ids:
             continue
-        window_id = str(api.get_window(focused))
         terminals = discover_terminals()
-        if not any(terminal[0] == window_id and terminal[1] == focused for terminal in terminals):
+        if not any(terminal[1] == focused for terminal in terminals):
             continue
         return terminals, focused
     raise RuntimeError("No focused Terminator pane found")
