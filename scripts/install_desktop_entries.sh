@@ -82,6 +82,11 @@ write_entry "linuxutilities-shortcuts.desktop" \
   "Open LinuxUtilities keyboard/mouse shortcut docs" \
   "bash -lc 'cd \"${BASE_DIR}\" && xdg-open SHORTCUTS_CHEATSHEET.md'"
 
+write_entry "linuxutilities-voice-agent.desktop" \
+  "LinuxUtilities Voice Agent" \
+  "CKE Whisper to one read-only Codex agent, with spoken replies" \
+  "terminator -T \"LinuxUtilities Voice Agent\" -x python3 \"${BASE_DIR}/scripts/voice_agent.py\" --repo \"$HOME/Workspace/C-Kernel-Engine\""
+
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "${APPS_DIR}" >/dev/null 2>&1 || true
 fi

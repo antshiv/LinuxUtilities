@@ -18,3 +18,7 @@ docs/assets/screenshots/
 
 # Python test and CLI bytecode
 __pycache__/
+
+# Per-user recording and agent reply artifacts
+/VoiceNotes/
+/.codex_local/

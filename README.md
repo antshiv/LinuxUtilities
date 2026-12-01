@@ -9,6 +9,16 @@ This repository is best understood as three connected pieces rather than a gener
 
 The primary objective is to streamline daily tasks, automate repetitive actions, and keep those workflows documented and reproducible.
 
+## Accessible voice workspace
+
+Press **Super+V** in a Terminator agent pane to dictate, or **Super+Shift+V** to hear a fresh status update. You can also dictate a long note to disk or navigate by controller. Start by recording four seconds and listening to your own microphone:
+
+```bash
+/usr/bin/python3 scripts/voice_microphone_check.py
+```
+
+The [voice workspace guide](https://antshiv.github.io/LinuxUtilities/voice-workspace.html) covers setup, local CKE Whisper, optional Kokoro speech, shortcuts and recovering a take. The [guide source](docs/_pages/voice-workspace.html) travels with this checkout. Recordings and transcripts are saved under `~/VoiceNotes/`.
+
 ## My Setup
 
 ![My awesomeWM setup](assets/awesomeWMTerminal.png)

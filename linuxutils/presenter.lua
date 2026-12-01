@@ -64,7 +64,7 @@ function M.new(opts)
             bin=""
             for candidate in \
                 "$HOME/Programs/bin/cursor_spotlight" \
-                "$HOME/Workspace/LinuxUtilities/build/bin/cursor_spotlight"; do
+                "${LINUXUTILITIES_DIR:-$HOME/Workspace/LinuxUtilities}/build/bin/cursor_spotlight"; do
                 if [ -x "$candidate" ]; then
                     bin="$candidate"
                     break
@@ -236,7 +236,7 @@ function M.new(opts)
 
     local function run_presenter_dash(mode)
         awful.spawn.easy_async_with_shell(string.format([[
-            script="$HOME/Workspace/LinuxUtilities/presenter_dash.sh"
+            script="${LINUXUTILITIES_DIR:-$HOME/Workspace/LinuxUtilities}/presenter_dash.sh"
             if [ ! -x "$script" ]; then
                 echo missing
                 exit 2
