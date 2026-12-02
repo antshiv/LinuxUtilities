@@ -133,6 +133,8 @@ def send_to_shell(transcript: str, window: int | None, shell: int | None, submit
                 print("Waiting up to one hour for this agent’s summary. Ctrl+C stops listening.", flush=True)
                 command = [sys.executable, str(Path(__file__).with_name("agent_summary_inbox.py")),
                            "--id", record["id"], "--wait", "3600", "--play"]
+                if keep_latest:
+                    command.append("--buffered")
                 try:
                     subprocess.run(command, check=True)
                 except (OSError, subprocess.CalledProcessError, KeyboardInterrupt) as exc:
