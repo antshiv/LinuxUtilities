@@ -18,6 +18,28 @@ SPEC.loader.exec_module(targets)
 
 
 class TerminatorTargetsTest(unittest.TestCase):
+    def test_detached_split_does_not_hide_other_windows(self):
+        import dbus
+        from unittest.mock import Mock
+        service = "net.tenshu.Terminator2"
+        bus = Mock()
+        bus.list_names.return_value = [service]
+        api = Mock()
+        api.get_terminals.return_value = ["first", "detached", "last"]
+        error = dbus.DBusException("HPaned has no uuid",
+                                   name="org.freedesktop.DBus.Python.AttributeError")
+        api.get_window.side_effect = ["window-a", error, "window-b"]
+        api.get_window_title.return_value = "Terminal"
+        api.get_tab_title.return_value = ""
+        with patch.object(dbus, "SessionBus", return_value=bus), patch.object(dbus, "Interface", return_value=api):
+            self.assertEqual(targets.discover_terminals(), [
+                ("window-a", "first", "Terminal", ""),
+                ("window-b", "last", "Terminal", ""),
+            ])
+            api.get_window.side_effect = dbus.DBusException(name="org.freedesktop.DBus.Error.NoReply")
+            with self.assertRaises(dbus.DBusException):
+                targets.discover_terminals()
+
     def test_numbering_is_stable_for_one_snapshot(self):
         labels = targets.label_terminals([
             ("window-b", "shell-2", "Window B", ""),
