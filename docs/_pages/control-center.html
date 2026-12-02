@@ -3,7 +3,19 @@
 
 <h1>Control Center</h1>
 
-<p>A native GTK4 desktop utility focused on screenshot workflow: browse images, filter/select/delete quickly, and annotate in-place using event-controller driven canvas tools.</p>
+<p>Open the Control Center with Logitech button 9 in the supplied AwesomeWM configuration. Button 8 opens Flameshot. Open a project first to have Screenshot Studio browse its <code>Screenshots/</code> folder. The tabs also take you to display temperature, audio routing and a local microphone check.</p>
+
+<h2>Watch a screenshot go from capture to annotation</h2>
+<video controls preload="metadata" width="1120" style="max-width:100%;height:auto" poster="assets/screenshots/control-center/studio.png" aria-label="Silent tour of Night Light, drawing an arrow in Screenshot Studio, and opening the microphone preview"><source src="assets/screenshots/control-center/desktop-tour.mp4" type="video/mp4"></video>
+<p>The silent tour starts in Night Light. In Screenshots, select a thumbnail, press <kbd>2</kbd> for Arrow, drag on the image and press <kbd>Ctrl+S</kbd>. The app writes a separate annotated PNG. The last tab shows the microphone preview.</p>
+
+<h2>Set a display temperature</h2>
+<figure><img src="assets/screenshots/control-center/night-light.png" alt="Night Light with a 4,200 kelvin setting and an amber to daylight scale" width="1400" style="max-width:100%;height:auto"></figure>
+<p>Moving the slider applies a manual setting after a short pause. Warmer and Cooler move by 200 kelvin per press. Choose Resume Auto to return control to Redshift. The number shows the requested temperature.</p>
+
+<h2>Check your mic, then dictate</h2>
+<figure><img src="assets/screenshots/control-center/voice.png" alt="Accessibility tab with Record, Stop and Replay above the terminal target list" width="1400" style="max-width:100%;height:auto"></figure>
+<p>Use Record, Stop and Replay for a local microphone check. Focus the intended agent in Terminator and press <kbd>Super+V</kbd> to dictate. For a spoken status update, press <kbd>Super+Shift+V</kbd>. See the <a href="voice-workspace.html">voice workspace guide</a> for choosing a pane, recovering a take and controlling Kokoro playback.</p>
 
 <h2>Build &amp; Run</h2>
 

@@ -1049,13 +1049,13 @@ static void gtk4_apply_css(Gtk4State *state) {
     static const gchar *css =
         "window { background: rgba(4,10,20,0.88); }\n"
         ".lcu-root { background: linear-gradient(145deg, rgba(7,17,33,0.91), rgba(12,28,48,0.86)); color: #d8e8ff; }\n"
-        ".lcu-header { background: rgba(10,25,44,0.70); border-bottom: 1px solid rgba(130,190,235,0.25); padding: 11px 13px; }\n"
-        ".lcu-title { font-weight: 700; font-size: 18px; }\n"
+        ".lcu-header { background: linear-gradient(105deg,#133949,#0d2238 72%); border-bottom: 1px solid #365568; padding: 11px 17px; }\n"
+        ".lcu-title { color: #f1f6fa; font-weight: 700; font-size: 20px; }\n"
         "notebook, notebook > stack { background: transparent; }\n"
         "notebook > header { background: rgba(7,16,29,0.58); border-bottom: 1px solid rgba(125,185,230,0.18); }\n"
         "notebook > header tab { padding: 5px 10px; border-bottom: 2px solid transparent; transition: 140ms ease-out; }\n"
         "notebook > header tab:hover { background: rgba(76,139,194,0.13); }\n"
-        "notebook > header tab:checked { background: rgba(54,119,178,0.15); border-bottom-color: #63c9f5; }\n"
+        "notebook > header tab:checked { background: rgba(54,119,178,0.15); border-bottom-color: #7ae3d2; color: #c1ffef; }\n"
         ".lcu-panel { background: rgba(17,35,58,0.57); border: 1px solid rgba(120,190,235,0.25); border-radius: 14px; padding: 12px; box-shadow: 0 12px 30px rgba(0,0,0,0.18); }\n"
         ".lcu-surface { background: rgba(8,23,40,0.60); border: 1px solid rgba(120,190,235,0.24); border-radius: 12px; }\n"
         ".lcu-section-label { color: #75d7ff; font-family: monospace; font-weight: 700; font-size: 11px; letter-spacing: 0.08em; margin-top: 8px; }\n"
@@ -1070,6 +1070,12 @@ static void gtk4_apply_css(Gtk4State *state) {
         ".lcu-access-window { background: rgba(42,88,125,0.40); color: #a8e5ff; font-weight: 800; padding: 6px 10px; }\n"
         ".lcu-access-step { background: rgba(28,76,105,0.38); border: 1px solid rgba(117,215,255,0.32); border-radius: 9px; padding: 8px; font-weight: 700; }\n"
         ".lcu-access-step-pending { background: rgba(40,49,63,0.46); color: #a9b8c9; border-color: rgba(169,184,201,0.20); }\n"
+        ".night-temperature { margin: 12px 16px; }\n"
+        ".night-temperature value { color: #ffe2b4; font-size: 28px; font-weight: 700; }\n"
+        ".night-temperature trough { min-height: 10px; border-radius: 8px; background: linear-gradient(to right,#f29d50,#ffe2bd 55%,#d7edff); }\n"
+        ".night-temperature highlight { background: transparent; }\n"
+        ".night-temperature slider { min-width: 18px; min-height: 18px; border: 2px solid #162638; background: white; }\n"
+        ".night-temperature:focus-visible slider { outline: 2px solid #6fe5e0; outline-offset: 2px; }\n"
         ".lcu-voice-deck { background: linear-gradient(100deg, #092534, #123f4e 58%, #1b3f42); border: 1px solid #579ba1; border-radius: 15px; padding: 12px 16px; box-shadow: 0 10px 24px rgba(0,0,0,0.22); }\n"
         ".lcu-voice-deck-title { color: #f8e3b7; font-weight: 800; font-size: 17px; letter-spacing: 0.03em; }\n"
         ".lcu-voice-deck-status { color: #d7f2ed; font-family: monospace; font-size: 14px; }\n"
@@ -4660,9 +4666,15 @@ static void gtk4_shortcuts_append_markdown_widget(GtkWidget *content, const gcha
     g_strfreev(lines);
 }
 
+static gchar *gtk4_kelvin_value(GtkScale *scale, double value, gpointer data) {
+    (void)scale;
+    (void)data;
+    return g_strdup_printf("%.0f K", value);
+}
+
 static GtkWidget *gtk4_build_night_tab(Gtk4State *state) {
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
-    GtkWidget *title = gtk_label_new("Night Light Control");
+    GtkWidget *title = gtk_label_new("Display temperature");
     GtkWidget *panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     GtkWidget *status = gtk_label_new("Night Light ready.");
     GtkWidget *auto_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -4691,7 +4703,14 @@ static GtkWidget *gtk4_build_night_tab(Gtk4State *state) {
     gtk_switch_set_active(GTK_SWITCH(auto_switch), TRUE);
     gtk_range_set_value(GTK_RANGE(scale), 4200);
     gtk_scale_set_draw_value(GTK_SCALE(scale), TRUE);
-    gtk_scale_set_value_pos(GTK_SCALE(scale), GTK_POS_LEFT);
+    gtk_scale_set_value_pos(GTK_SCALE(scale), GTK_POS_TOP);
+    gtk_scale_set_format_value_func(GTK_SCALE(scale), gtk4_kelvin_value, NULL, NULL);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(scale), GTK_ACCESSIBLE_PROPERTY_LABEL, "Manual display temperature in kelvin", -1);
+    gtk_widget_add_css_class(scale, "night-temperature");
+    gtk_widget_add_css_class(apply, "lcu-primary-action");
+    gtk_scale_add_mark(GTK_SCALE(scale), 1500, GTK_POS_BOTTOM, "1500 K · Amber");
+    gtk_scale_add_mark(GTK_SCALE(scale), 4000, GTK_POS_BOTTOM, "4000 K · Warm white");
+    gtk_scale_add_mark(GTK_SCALE(scale), 6500, GTK_POS_BOTTOM, "6500 K · Daylight");
 
     gtk_box_append(GTK_BOX(auto_row), auto_label);
     gtk_box_append(GTK_BOX(auto_row), auto_switch);
@@ -4702,8 +4721,8 @@ static GtkWidget *gtk4_build_night_tab(Gtk4State *state) {
     gtk_box_append(GTK_BOX(buttons), disable);
     gtk_box_append(GTK_BOX(buttons), refresh);
 
-    gtk_box_append(GTK_BOX(panel), status);
     gtk_box_append(GTK_BOX(panel), auto_row);
+    gtk_box_append(GTK_BOX(panel), status);
     gtk_box_append(GTK_BOX(panel), scale);
     gtk_box_append(GTK_BOX(panel), buttons);
 
@@ -7004,7 +7023,7 @@ static GtkWidget *gtk4_build_accessibility_tab(Gtk4State *state) {
     GtkWidget *runtime_heading = gtk_label_new("VOICE RUNTIME");
     GtkWidget *target_heading = gtk_label_new("01  CHOOSE A TERMINATOR PANE");
     GtkWidget *send_heading = gtk_label_new("02  TEST TEXT DELIVERY");
-    GtkWidget *intro = gtk_label_new("One-agent workflow: record, transcribe with CKE Whisper, confirm the request, then hear Codex's final answer. Speech output currently uses system TTS, not experimental CKE Kokoro. Read-only by default.");
+    GtkWidget *intro = gtk_label_new("Use the microphone preview to check your input. In an agent terminal, Super + V dictates a request. Super + Shift + V asks for a summary and opens the Kokoro player.");
     GtkWidget *cke_label = gtk_label_new("CKE checkout");
     GtkWidget *repo_label = gtk_label_new("Voice agent project (new Codex session)");
     GtkWidget *gamepad_label = gtk_label_new("Gamepad push-to-talk button number (optional)");
@@ -7201,6 +7220,15 @@ static GtkWidget *gtk4_build_accessibility_tab(Gtk4State *state) {
     return page;
 }
 
+static GtkWidget *gtk4_panel_tab(const char *label, const char *icon_name) {
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
+    GtkWidget *icon = gtk_image_new_from_icon_name(icon_name);
+    gtk_widget_set_halign(icon, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(box), icon);
+    gtk_box_append(GTK_BOX(box), gtk_label_new(label));
+    return box;
+}
+
 static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     static const char *themes[] = { "Dark", "Light", NULL };
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -7236,22 +7264,27 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     gtk_widget_set_hexpand(spacer, TRUE);
     gtk_widget_set_halign(theme_dd, GTK_ALIGN_END);
 
+    GtkWidget *app_icon = gtk_image_new_from_icon_name("preferences-system-symbolic");
+    gtk_image_set_pixel_size(GTK_IMAGE(app_icon), 26);
+    gtk_box_append(GTK_BOX(header), app_icon);
     gtk_box_append(GTK_BOX(header), title);
     gtk_box_append(GTK_BOX(header), spacer);
     gtk_box_append(GTK_BOX(header), theme_label);
     gtk_box_append(GTK_BOX(header), theme_dd);
 
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_night, gtk_label_new("Night Light"));
-    state->audio_page = gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_audio, gtk_label_new("Audio"));
-    state->accessibility_page = gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_accessibility, gtk_label_new("Accessibility"));
-    state->connectivity_page = gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_connectivity, gtk_label_new("Connectivity"));
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_storage, gtk_label_new("Drives"));
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_deps, gtk_label_new("Dependencies"));
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_utils, gtk_label_new("Utilities"));
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_commands, gtk_label_new("Commands"));
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_shortcuts, gtk_label_new("Shortcuts"));
-    state->screenshots_page = gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_screens, gtk_label_new("Screenshots"));
-    if (g_strcmp0(state->initial_panel, "audio") == 0 ||
+    int night_page = gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_night, gtk4_panel_tab("Night Light", "weather-clear-night-symbolic"));
+    state->audio_page = gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_audio, gtk4_panel_tab("Audio", "audio-volume-high-symbolic"));
+    state->accessibility_page = gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_accessibility, gtk4_panel_tab("Accessibility", "preferences-desktop-accessibility-symbolic"));
+    state->connectivity_page = gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_connectivity, gtk4_panel_tab("Connectivity", "network-wireless-symbolic"));
+    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_storage, gtk4_panel_tab("Drives", "drive-harddisk-symbolic"));
+    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_deps, gtk4_panel_tab("Dependencies", "system-software-install-symbolic"));
+    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_utils, gtk4_panel_tab("Utilities", "applications-utilities-symbolic"));
+    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_commands, gtk4_panel_tab("Commands", "utilities-terminal-symbolic"));
+    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_shortcuts, gtk4_panel_tab("Shortcuts", "input-keyboard-symbolic"));
+    state->screenshots_page = gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_screens, gtk4_panel_tab("Screenshots", "camera-photo-symbolic"));
+    if (g_strcmp0(state->initial_panel, "night-light") == 0) {
+        gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook), night_page);
+    } else if (g_strcmp0(state->initial_panel, "audio") == 0 ||
         g_strcmp0(state->initial_panel, "bluetooth") == 0) {
         gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook), state->audio_page);
     } else if (g_strcmp0(state->initial_panel, "accessibility") == 0 ||
