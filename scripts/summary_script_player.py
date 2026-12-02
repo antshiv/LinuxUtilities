@@ -12,6 +12,22 @@ import wave
 TEMPLATE = Path(__file__).resolve().parents[1] / "assets/summary_script_player.html"
 
 
+def checked_span(source, digest, row, index, text_pos, audio_pos):
+    start = row.get("source_start")
+    end = row.get("source_end")
+    audio_start = row.get("audio_start_sample")
+    audio_end = row.get("audio_end_sample")
+    if (row.get("type") != "chunk" or row.get("index") != index or
+            row.get("source_sha256") != digest or start != text_pos or
+            not isinstance(end, int) or end <= start or end > len(source) or
+            source[start:end].strip() != row.get("source_text", "").strip() or
+            audio_start != audio_pos or not isinstance(audio_end, int) or
+            audio_end <= audio_start or
+            row.get("samples") != audio_end - audio_start):
+        raise ValueError(f"speech chunk {index} has inconsistent text or audio spans")
+    return end, audio_end
+
+
 def checked_cues(source: str, events: Path, audio: Path) -> list[dict]:
     rows = [json.loads(line) for line in events.read_text(encoding="utf-8").splitlines()]
     if len(rows) < 3 or rows[0].get("type") != "started" or rows[-1].get("type") != "complete":
@@ -36,18 +52,8 @@ def checked_cues(source: str, events: Path, audio: Path) -> list[dict]:
     cues = []
     text_pos = audio_pos = 0
     for index, row in enumerate(chunks):
-        start = row.get("source_start")
-        end = row.get("source_end")
-        audio_start = row.get("audio_start_sample")
-        audio_end = row.get("audio_end_sample")
-        if (row.get("type") != "chunk" or row.get("index") != index or
-                row.get("source_sha256") != digest or start != text_pos or
-                not isinstance(end, int) or end <= start or end > len(source) or
-                source[start:end].strip() != row.get("source_text", "").strip() or
-                audio_start != audio_pos or not isinstance(audio_end, int) or
-                audio_end <= audio_start or audio_end > frame_count or
-                row.get("samples") != audio_end - audio_start):
-            raise ValueError(f"speech chunk {index} has inconsistent text or audio spans")
+        start, audio_start = text_pos, audio_pos
+        end, audio_end = checked_span(source, digest, row, index, text_pos, audio_pos)
         cues.append({"start": audio_start / 24000, "end": audio_end / 24000,
                      "from": start, "to": end})
         text_pos, audio_pos = end, audio_end

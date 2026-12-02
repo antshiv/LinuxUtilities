@@ -81,7 +81,7 @@ def pronounce(body, path):
     return re.sub(r"(?<!\w)(?:" + choices + r")(?!\w)", lambda match: terms[match[0]], body)
 
 
-def build_or_reuse_reader(record, completed, dictionary=None):
+def build_or_reuse_reader(record, completed, dictionary=None, *, play=False):
     body, digest = completed
     spoken = pronounce(body, dictionary)
     speech_digest = hashlib.sha256(spoken.encode("utf-8")).hexdigest()
@@ -89,14 +89,18 @@ def build_or_reuse_reader(record, completed, dictionary=None):
     if reader and record.get("speech_hash", digest) == speech_digest:
         return reader, False
     summary_path = Path(record["summary_path"])
+    def check_summary():
+        current = completed_summary(record)
+        if current is None or current[1] != digest:
+            raise ValueError("Summary changed during synthesis")
+
     print("Generating speech with CKE Kokoro…", flush=True)
     with tempfile.TemporaryDirectory(dir=summary_path.parent, prefix=".spoken-") as tmp:
         speech_text = Path(tmp) / "summary.txt"
         speech_text.write_text(spoken + "\n", encoding="utf-8")
-        page, count = make_reader(speech_text, summary_path.parent, f"{record['target']} - agent summary")
-    current = completed_summary(record)
-    if current is None or current[1] != digest:
-        raise ValueError("Summary changed during synthesis; reader was not linked to this request")
+        options = {"before_play": check_summary} if play else {}
+        page, count = make_reader(speech_text, summary_path.parent, f"{record['target']} - agent summary", **options)
+    check_summary()
     update_request(record["id"], summary_hash=digest, reader_hash=digest,
                    reader_path=str(page), speech_phrases=count, speech_hash=speech_digest)
     return page, True
@@ -114,9 +118,12 @@ def main():
     parser.add_argument("--listen", action="store_true", help="Create or reuse a synchronized Kokoro reader")
     parser.add_argument("--open", action="store_true", help="Open the reader in your browser; implies --listen")
     parser.add_argument("--play", action="store_true", help="Play in this terminal with pause, seek and speed controls (q closes)")
+    parser.add_argument("--buffered", action="store_true", help="Wait for the complete WAV and open the player")
     parser.add_argument("--speed", type=float, metavar="RATE", help="Initial playback rate, 0.5 to 3 (default 1)")
     parser.add_argument("--pronunciations", type=Path, metavar="JSON", help="Use this pronunciation dictionary for synthesis")
     args = parser.parse_args()
+    if args.buffered and not args.play:
+        parser.error("--buffered requires --play")
     if args.play and args.speed is None:
         try:
             args.speed = float(os.environ.get("LINUXUTILS_PLAYBACK_SPEED", "1"))
@@ -162,9 +169,10 @@ def main():
         if record.get("keep_latest"):
             print(f"Latest pane summary: {publish_latest_summary(record, completed[0])}", flush=True)
         if args.listen or args.open or args.play:
-            page, built = build_or_reuse_reader(record, completed, args.pronunciations)
+            live = args.play and not args.buffered and args.speed == 1.0
+            page, built = build_or_reuse_reader(record, completed, args.pronunciations, play=live)
             print(f"Reader: {page} ({'newly synthesized' if built else 'unchanged, reused'})")
-            if args.play:
+            if args.play and (not live or not built):
                 wav = reader_audio(page)
                 if not wav.is_file():
                     raise ValueError("The saved reader audio is missing")
