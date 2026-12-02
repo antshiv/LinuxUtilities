@@ -1,0 +1,25 @@
+Linux Utilities Control Center
+
+0:00 · Night Light
+
+I open Linux Utilities with the side button on my mouse. Here in Night Light, the number is the screen temperature in kelvin. Move toward amber for a warmer screen. Resume Auto gives control back to the schedule.
+
+0:17 · Microphones and Bluetooth
+
+This is the tab I reach for when I can hear a meeting but nobody can hear me. Audio lets me select the external microphone and route recording apps to it. For a Bluetooth headset, I can choose mic mode for a call, switch back to music mode, or use Fix Headset Now to recover the connection.
+
+0:41 · Desktop utilities
+
+Utilities brings together the small tools I use throughout the day. Here's the cursor spotlight for a presentation, the drawing tools, and a shortcut cheat sheet when I've forgotten a key.
+
+0:55 · Import a capture
+
+Let's give an agent something it can see. I've captured the display panel. In my project terminal I type the letter i and press Enter. The importer moves the new capture into this project's Screenshots folder and copies a prompt. Here I paste it so you can see the exact file the agent would receive.
+
+1:21 · Annotate and share
+
+Sometimes the whole screen is too much context. I open Screenshots, select the picture, press two for the arrow, and drag to the control I mean. Control S saves a separate copy. I select that new picture and press I. When I paste again, the file name says annotated. The original is still there.
+
+1:47 · Dictate and listen
+
+The Accessibility tab lets me record a few words and play them back to check my microphone. For actual dictation, I focus the agent's terminal and press Super V. For a spoken summary I use Super Shift V. Once the audio is ready, Space pauses, the arrows seek, and the square brackets change speed. That's how I move between a picture, a spoken question, and a reply.

@@ -1,5 +1,7 @@
 # Linux Utilities
 
+[Linux Utilities manual](https://linuxutilities.antshiv.com/) · [Dictate a request](https://linuxutilities.antshiv.com/guides/record-a-voice-note) · [Hear the reply](https://linuxutilities.antshiv.com/guides/hear-an-agent-reply)
+
 ![Linux Terminal](assets/linuxterminal.png)
 
 This repository is best understood as three connected pieces rather than a generic utilities dump:
