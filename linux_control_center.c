@@ -1070,6 +1070,11 @@ static void gtk4_apply_css(Gtk4State *state) {
         ".lcu-access-window { background: rgba(42,88,125,0.40); color: #a8e5ff; font-weight: 800; padding: 6px 10px; }\n"
         ".lcu-access-step { background: rgba(28,76,105,0.38); border: 1px solid rgba(117,215,255,0.32); border-radius: 9px; padding: 8px; font-weight: 700; }\n"
         ".lcu-access-step-pending { background: rgba(40,49,63,0.46); color: #a9b8c9; border-color: rgba(169,184,201,0.20); }\n"
+        ".lcu-root .title-2 { font-size: 22px; font-weight: 700; margin: 3px 0 4px; }\n"
+        ".lcu-root button:focus-visible { outline: 2px solid #81ded2; outline-offset: 1px; }\n"
+        ".lcu-panel { padding: 12px 16px; border-radius: 10px; }\n"
+        ".lcu-root button.suggested-action { background: #8ee3d5; color: #10272a; font-weight: 700; }\n"
+        ".lcu-root notebook > header tab:checked { box-shadow: inset 0 -2px #78d9c8; }\n"
         ".night-temperature { margin: 12px 16px; }\n"
         ".night-temperature value { color: #ffe2b4; font-size: 28px; font-weight: 700; }\n"
         ".night-temperature trough { min-height: 10px; border-radius: 8px; background: linear-gradient(to right,#f29d50,#ffe2bd 55%,#d7edff); }\n"
@@ -5486,6 +5491,18 @@ static gboolean gtk4_on_window_key(GtkEventControllerKey *controller,
         return FALSE;
     }
 
+    GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(app->window));
+    for (GtkWidget *target = focus; target; target = gtk_widget_get_parent(target)) {
+        if (GTK_IS_EDITABLE(target) || GTK_IS_TEXT_VIEW(target)) {
+            return FALSE;
+        }
+    }
+    if ((state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK)) == 0 &&
+        (keyval == GDK_KEY_i || keyval == GDK_KEY_I)) {
+        gtk4_copy_selected_payload(app, TRUE);
+        return TRUE;
+    }
+
     if ((state & GDK_CONTROL_MASK) && (keyval == GDK_KEY_a || keyval == GDK_KEY_A)) {
         for (GtkWidget *child = gtk_widget_get_first_child(app->thumb_flow); child; child = gtk_widget_get_next_sibling(child)) {
             if (GTK_IS_FLOW_BOX_CHILD(child)) {
@@ -5559,7 +5576,7 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     GtkWidget *btn_refresh = gtk_button_new_with_label("Refresh");
     GtkWidget *btn_open_folder = gtk_button_new_with_label("Open Folder");
     GtkWidget *btn_copy_paths = gtk_button_new_with_label("Copy Path(s)");
-    GtkWidget *btn_copy_prompt = gtk_button_new_with_label("Copy Prompt");
+    GtkWidget *btn_copy_prompt = gtk_button_new_with_label("Copy Prompt  ·  I");
     GtkWidget *btn_delete = gtk_button_new_with_label("Delete Selected");
     GtkWidget *search = gtk_search_entry_new();
     GtkWidget *split = gtk_paned_new(GTK_ORIENTATION_VERTICAL);
@@ -5749,6 +5766,8 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(toolbar_actions), 8);
     gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(toolbar_actions), 6);
     gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(toolbar_actions), 6);
+    gtk_widget_add_css_class(btn_capture, "suggested-action");
+    gtk_widget_set_tooltip_text(btn_copy_prompt, "Copy the selection as a prompt (I), then paste into your agent.");
     gtk_flow_box_insert(GTK_FLOW_BOX(toolbar_actions), btn_capture, -1);
     gtk_flow_box_insert(GTK_FLOW_BOX(toolbar_actions), btn_edit, -1);
     gtk_flow_box_insert(GTK_FLOW_BOX(toolbar_actions), btn_open_folder, -1);
@@ -5779,7 +5798,9 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     gtk_flow_box_insert(GTK_FLOW_BOX(editor_top_actions), btn_thumbs_smaller, -1);
     gtk_flow_box_insert(GTK_FLOW_BOX(editor_top_actions), btn_zoom_reset, -1);
     gtk_box_append(GTK_BOX(editor_top_row), tool_row_scroller);
-    gtk_box_append(GTK_BOX(editor_top_row), editor_top_actions);
+    GtkWidget *canvas_options = gtk_expander_new("Canvas layout");
+    gtk_expander_set_child(GTK_EXPANDER(canvas_options), editor_top_actions);
+    gtk_box_append(GTK_BOX(editor_top_row), canvas_options);
 
     gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(thumb_flow), GTK_SELECTION_MULTIPLE);
     gtk_flow_box_set_activate_on_single_click(GTK_FLOW_BOX(thumb_flow), FALSE);
@@ -6131,7 +6152,7 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
 
     gtk_widget_set_hexpand(editor_area, TRUE);
     gtk_widget_set_vexpand(editor_area, TRUE);
-    gtk_widget_set_size_request(editor_area, -1, 320);
+    gtk_widget_set_size_request(editor_area, -1, 140);
     gtk_widget_add_css_class(editor_area, "lcu-surface");
     gtk_box_append(GTK_BOX(editor_box), editor_top_row);
     gtk_box_append(GTK_BOX(editor_box), quick_styles_scroller);
@@ -7446,7 +7467,7 @@ int main(int argc, char **argv) {
     state->split_pos_saved = 430;
     state->studio_split_pos_saved = 840;
     state->studio_dock_width_saved = 280;
-    state->editor_styles_visible = TRUE;
+    state->editor_styles_visible = FALSE;
     state->editor_thumbs_visible = TRUE;
     state->editor_dock_right = TRUE;
     state->ui_state_file = gtk4_default_ui_state_path();
