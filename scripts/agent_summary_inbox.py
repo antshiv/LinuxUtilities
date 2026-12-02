@@ -2,15 +2,20 @@
 """Poll request-matched agent summaries and build CKE speech readers on change."""
 
 import argparse
+import hashlib
+import json
 import os
 from pathlib import Path
+import re
 import subprocess
+import tempfile
 import sys
 import time
 
 from agent_reply_ledger import completed_summary, load_ledger, publish_latest_summary, update_request
 from cke_summary_reader import make_reader
 from voice_send_pane import resolve_target
+from terminal_speech_player import play_audio
 
 
 def select_request(records, request_id=None, pane_id=None):
@@ -60,28 +65,47 @@ def wait_for_summary(record, seconds):
         time.sleep(min(2, max(0, deadline - time.monotonic())))
 
 
-def build_or_reuse_reader(record, completed):
+def pronounce(body, path):
+    if path is None:
+        path = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "linuxutilities/pronunciations.json"
+        if not path.exists():
+            return body
+    terms = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(terms, dict) or any(not k.strip() or not isinstance(v, str) or not v.strip()
+                                          for k, v in terms.items()):
+        raise ValueError("Pronunciations must be a JSON object mapping terms to spoken text")
+    if not terms:
+        return body
+    # Longest complete term wins. A replacement is never expanded a second time.
+    choices = "|".join(re.escape(k) for k in sorted(terms, key=len, reverse=True))
+    return re.sub(r"(?<!\w)(?:" + choices + r")(?!\w)", lambda match: terms[match[0]], body)
+
+
+def build_or_reuse_reader(record, completed, dictionary=None):
     body, digest = completed
+    spoken = pronounce(body, dictionary)
+    speech_digest = hashlib.sha256(spoken.encode("utf-8")).hexdigest()
     reader = cached_reader(record, digest)
-    if reader:
+    if reader and record.get("speech_hash", digest) == speech_digest:
         return reader, False
     summary_path = Path(record["summary_path"])
-    speech_text = summary_path.with_suffix(".spoken.txt")
-    speech_text.write_text(body + "\n", encoding="utf-8")
-    speech_text.chmod(0o600)
-    page, count = make_reader(speech_text, summary_path.parent,
-                              f"{record['target']} - agent summary")
+    print("Generating speech with CKE Kokoro…", flush=True)
+    with tempfile.TemporaryDirectory(dir=summary_path.parent, prefix=".spoken-") as tmp:
+        speech_text = Path(tmp) / "summary.txt"
+        speech_text.write_text(spoken + "\n", encoding="utf-8")
+        page, count = make_reader(speech_text, summary_path.parent, f"{record['target']} - agent summary")
     current = completed_summary(record)
     if current is None or current[1] != digest:
         raise ValueError("Summary changed during synthesis; reader was not linked to this request")
     update_request(record["id"], summary_hash=digest, reader_hash=digest,
-                   reader_path=str(page), speech_phrases=count)
+                   reader_path=str(page), speech_phrases=count, speech_hash=speech_digest)
     return page, True
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--list", action="store_true", help="Show recent requests and whether a new summary exists")
+    parser.add_argument("--latest", action="store_true", help="Select the most recent completed reply in the local inbox")
     parser.add_argument("--id", help="Exact request ID from voice_note.py")
     parser.add_argument("--pane-window", type=int, help="Select the latest request for a current Terminator window")
     parser.add_argument("--pane-shell", type=int, help="Shell number within --pane-window")
@@ -89,14 +113,25 @@ def main():
                         help="Poll for a matching completed summary before returning")
     parser.add_argument("--listen", action="store_true", help="Create or reuse a synchronized Kokoro reader")
     parser.add_argument("--open", action="store_true", help="Open the reader in your browser; implies --listen")
-    parser.add_argument("--play", action="store_true", help="Play the matched CKE summary in this terminal (Ctrl+C stops playback)")
+    parser.add_argument("--play", action="store_true", help="Play in this terminal with pause, seek and speed controls (q closes)")
+    parser.add_argument("--speed", type=float, metavar="RATE", help="Initial playback rate, 0.5 to 3 (default 1)")
+    parser.add_argument("--pronunciations", type=Path, metavar="JSON", help="Use this pronunciation dictionary for synthesis")
     args = parser.parse_args()
+    if args.play and args.speed is None:
+        try:
+            args.speed = float(os.environ.get("LINUXUTILS_PLAYBACK_SPEED", "1"))
+        except ValueError:
+            parser.error("LINUXUTILS_PLAYBACK_SPEED must be a number from 0.5 to 3")
+    if args.speed is not None and (not args.play or not 0.5 <= args.speed <= 3):
+        parser.error("--speed requires --play and a rate from 0.5 to 3")
+    if args.latest and (args.id or args.pane_window is not None or args.wait):
+        parser.error("--latest selects an already completed reply; use it without --id, --pane-window or --wait")
     if (args.pane_window is None) != (args.pane_shell is None):
         parser.error("--pane-window and --pane-shell must be used together")
     if args.wait < 0 or args.wait > 3600:
         parser.error("--wait must be between 0 and 3600 seconds")
-    if not args.list and not (args.id or args.pane_window is not None):
-        parser.error("Select --id or --pane-window/--pane-shell; use --list to see requests")
+    if not args.list and not (args.latest or args.id or args.pane_window is not None):
+        parser.error("Select --latest, --id or --pane-window/--pane-shell; use --list to see requests")
     try:
         records = load_ledger()["requests"]
         if args.list:
@@ -109,7 +144,12 @@ def main():
         pane_id = None
         if args.pane_window is not None:
             pane_id = resolve_target(args.pane_window, args.pane_shell)[1]
-        record = select_request(records, args.id, pane_id)
+        if args.latest:
+            record = next((row for row in reversed(records) if summary_state(row)[1] is not None), None)
+            if record is None:
+                raise ValueError("No completed voice reply in the local inbox")
+        else:
+            record = select_request(records, args.id, pane_id)
         print(f"Request: {record['id']} | {record['target']}")
         print(f"Expected file: {record['summary_path']}")
         if args.wait:
@@ -122,13 +162,13 @@ def main():
         if record.get("keep_latest"):
             print(f"Latest pane summary: {publish_latest_summary(record, completed[0])}", flush=True)
         if args.listen or args.open or args.play:
-            page, built = build_or_reuse_reader(record, completed)
+            page, built = build_or_reuse_reader(record, completed, args.pronunciations)
             print(f"Reader: {page} ({'newly synthesized' if built else 'unchanged, reused'})")
             if args.play:
                 wav = reader_audio(page)
                 if not wav.is_file():
                     raise ValueError("The saved reader audio is missing")
-                subprocess.run(["pw-play", str(wav)], check=True)
+                play_audio(wav, args.speed or 1.0)
             if args.open:
                 subprocess.run(["xdg-open", str(page)], check=True)
         else:
