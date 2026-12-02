@@ -1049,7 +1049,7 @@ static void gtk4_apply_css(Gtk4State *state) {
     static const gchar *css =
         "window { background: rgba(4,10,20,0.88); }\n"
         ".lcu-root { background: linear-gradient(145deg, rgba(7,17,33,0.91), rgba(12,28,48,0.86)); color: #d8e8ff; }\n"
-        ".lcu-header { background: linear-gradient(105deg,#133949,#0d2238 72%); border-bottom: 1px solid #365568; padding: 11px 17px; }\n"
+        ".lcu-header { background: linear-gradient(105deg,#133949,#0d2238 72%); border-bottom: 1px solid #365568; padding: 15px 20px; }\n"
         ".lcu-title { color: #f1f6fa; font-weight: 700; font-size: 20px; }\n"
         "notebook, notebook > stack { background: transparent; }\n"
         "notebook > header { background: rgba(7,16,29,0.58); border-bottom: 1px solid rgba(125,185,230,0.18); }\n"
@@ -1075,6 +1075,7 @@ static void gtk4_apply_css(Gtk4State *state) {
         ".lcu-panel { padding: 12px 16px; border-radius: 10px; }\n"
         ".lcu-root button.suggested-action { background: #8ee3d5; color: #10272a; font-weight: 700; }\n"
         ".lcu-root notebook > header tab:checked { box-shadow: inset 0 -2px #78d9c8; }\n"
+        ".lcu-navigation > header tab { padding: 9px 12px 8px; }\n"
         ".night-temperature { margin: 12px 16px; }\n"
         ".night-temperature value { color: #ffe2b4; font-size: 28px; font-weight: 700; }\n"
         ".night-temperature trough { min-height: 10px; border-radius: 8px; background: linear-gradient(to right,#f29d50,#ffe2bd 55%,#d7edff); }\n"
@@ -6455,7 +6456,8 @@ static void gtk4_on_notebook_switch_page(GtkNotebook *notebook,
                                          guint page_num,
                                          gpointer user_data) {
     Gtk4State *state = user_data;
-    const gchar *tab_text = gtk_notebook_get_tab_label_text(notebook, page);
+    GtkWidget *tab = gtk_notebook_get_tab_label(notebook, page);
+    const gchar *tab_text = tab ? g_object_get_data(G_OBJECT(tab), "panel-name") : NULL;
     gchar *msg = g_strdup_printf("Active tab: %s (%u)", tab_text ? tab_text : "unknown", page_num);
     gtk4_set_global_status(state, msg);
     gtk4_start_page_fade(state, page);
@@ -7242,8 +7244,11 @@ static GtkWidget *gtk4_build_accessibility_tab(Gtk4State *state) {
 }
 
 static GtkWidget *gtk4_panel_tab(const char *label, const char *icon_name) {
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     GtkWidget *icon = gtk_image_new_from_icon_name(icon_name);
+    gtk_image_set_pixel_size(GTK_IMAGE(icon), 22);
+    gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
+    g_object_set_data_full(G_OBJECT(box), "panel-name", g_strdup(label), g_free);
     gtk_widget_set_halign(icon, GTK_ALIGN_CENTER);
     gtk_box_append(GTK_BOX(box), icon);
     gtk_box_append(GTK_BOX(box), gtk_label_new(label));
@@ -7272,6 +7277,7 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     GtkWidget *tab_screens = gtk4_build_screenshots_tab(state);
 
     gtk_widget_add_css_class(root, "lcu-root");
+    gtk_widget_add_css_class(notebook, "lcu-navigation");
     gtk_widget_add_css_class(header, "lcu-header");
     gtk_widget_add_css_class(title, "lcu-title");
     gtk_label_set_xalign(GTK_LABEL(title), 0.0f);

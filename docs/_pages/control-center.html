@@ -5,16 +5,26 @@
 
 <p>Open the Control Center with Logitech button 9 in the supplied AwesomeWM configuration. Button 8 opens Flameshot. Open a project first to have Screenshot Studio browse its <code>Screenshots/</code> folder. The tabs also take you to display temperature, audio routing and a local microphone check.</p>
 
-<h2>Watch the Control Center in use</h2>
-<video controls preload="metadata" width="1120" style="max-width:100%;height:auto" poster="assets/screenshots/control-center/studio.png" aria-label="Silent tour of Night Light, drawing an arrow in Screenshot Studio, pasting its file path into a terminal, and opening the microphone preview"><source src="assets/screenshots/control-center/desktop-tour.mp4" type="video/mp4"><track kind="captions" srclang="en" label="English" src="assets/screenshots/control-center/desktop-tour.vtt"></video>
+<h2>Watch the narrated desktop tour</h2>
+<video controls playsinline preload="metadata" width="1440" style="max-width:100%;height:auto" poster="assets/screenshots/control-center/night-light.png" aria-label="Narrated Linux Utilities walkthrough">
+    <source src="assets/screenshots/control-center/narrated-tour.mp4" type="video/mp4">
+    <track kind="captions" srclang="en" label="English" src="assets/screenshots/control-center/narrated-tour.vtt">
+    <a href="assets/screenshots/control-center/narrated-tour.mp4">Download the narrated tour</a>
+</video>
+<p><a href="assets/screenshots/control-center/narrated-tour-transcript.txt">Read the timed transcript</a> · <a href="assets/screenshots/control-center/desktop-tour.mp4">Watch the short, silent screenshot walkthrough</a></p>
 <ol>
-<li><strong>0–4 seconds.</strong> Start in Night Light, open Screenshots, then select the picture in the gallery.</li>
-<li><strong>4–8 seconds.</strong> Press <kbd>2</kbd> for Arrow and drag on the canvas. Press <kbd>Ctrl+S</kbd> to save a separate annotated PNG.</li>
-<li><strong>8–14 seconds.</strong> Select the new PNG, press <kbd>I</kbd> to copy a prompt with its file path, then paste into the terminal. In Terminator use <kbd>Ctrl+Shift+V</kbd>.</li>
-<li><strong>14–26 seconds.</strong> Open Accessibility to find the local microphone controls.</li>
+<li><strong>0:00 · Night Light.</strong> Find the current temperature and return to the automatic schedule.</li>
+<li><strong>0:17 · Audio.</strong> Find the external mic, recording-app routing, Bluetooth mic and music profiles, and headset recovery.</li>
+<li><strong>0:41 · Utilities.</strong> Find the cursor spotlight, presentation drawing tools and shortcut cheat sheet.</li>
+<li><strong>0:55 · Import.</strong> Run <code>i</code> in the project shell. The importer moves the new capture into <code>Screenshots/</code> and copies a prompt containing its path.</li>
+<li><strong>1:21 · Screenshot Studio.</strong> Select the image, press <kbd>2</kbd> and drag an arrow. Press <kbd>Ctrl+S</kbd>, select the annotated copy, and press <kbd>I</kbd>. Paste into Terminator with <kbd>Ctrl+Shift+V</kbd>.</li>
+<li><strong>1:47 · Accessibility.</strong> Find the microphone preview, read a CKE Whisper transcript, and watch the terminal player pause, seek and change speed. The demo uses a recorded sample. CKE Kokoro narrates the tour.</li>
 </ol>
-<figure><img src="assets/screenshots/control-center/share.png" alt="A terminal showing the pasted prompt and the annotated PNG's path" width="1400" style="max-width:100%;height:auto"></figure>
-<p>Working from the shell? On a workstation with the screenshot importer configured, type <code>i</code> and press Enter to import new captures into the current project and copy their paths. Inside Screenshot Studio, <kbd>I</kbd> copies the images you selected. Use the Capture button or Logitech button 8 to take a new screenshot.</p>
+<figure><img src="assets/screenshots/control-center/share.png" alt="Pasted prompt in a terminal showing the path to the annotated copy" width="1440" style="max-width:100%;height:auto"></figure>
+
+<h2>When a Bluetooth headset plays music but the mic is missing</h2>
+<p>Open Audio. Use <strong>BT Mic Mode</strong> for calls and <strong>BT Music Mode</strong> to return to high-quality playback. If the wrong microphone is active, choose <strong>Use External Mic</strong> and <strong>Route Audacity / Teams</strong>. <strong>BT Status</strong> shows the current profile and connection. <strong>Fix Headset Now</strong> runs the recovery helper.</p>
+<figure><img src="assets/screenshots/control-center/audio.png" alt="Audio controls showing headset recovery above the input routing buttons" width="1440" style="max-width:100%;height:auto"></figure>
 
 <h2>Set a display temperature</h2>
 <figure><img src="assets/screenshots/control-center/night-light.png" alt="Night Light with a 4,200 kelvin setting and an amber to daylight scale" width="1400" style="max-width:100%;height:auto"></figure>
