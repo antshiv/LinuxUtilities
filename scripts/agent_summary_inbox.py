@@ -60,7 +60,7 @@ def wait_for_summary(record, seconds):
         time.sleep(min(2, max(0, deadline - time.monotonic())))
 
 
-def build_or_reuse_reader(record, completed):
+def build_or_reuse_reader(record, completed, *, play=False):
     body, digest = completed
     reader = cached_reader(record, digest)
     if reader:
@@ -69,11 +69,16 @@ def build_or_reuse_reader(record, completed):
     speech_text = summary_path.with_suffix(".spoken.txt")
     speech_text.write_text(body + "\n", encoding="utf-8")
     speech_text.chmod(0o600)
+
+    def check_summary():
+        current = completed_summary(record)
+        if current is None or current[1] != digest:
+            raise ValueError("Summary changed during synthesis")
+
+    options = {"before_play": check_summary} if play else {}
     page, count = make_reader(speech_text, summary_path.parent,
-                              f"{record['target']} - agent summary")
-    current = completed_summary(record)
-    if current is None or current[1] != digest:
-        raise ValueError("Summary changed during synthesis; reader was not linked to this request")
+                              f"{record['target']} - agent summary", **options)
+    check_summary()
     update_request(record["id"], summary_hash=digest, reader_hash=digest,
                    reader_path=str(page), speech_phrases=count)
     return page, True
@@ -90,7 +95,10 @@ def main():
     parser.add_argument("--listen", action="store_true", help="Create or reuse a synchronized Kokoro reader")
     parser.add_argument("--open", action="store_true", help="Open the reader in your browser; implies --listen")
     parser.add_argument("--play", action="store_true", help="Play the matched CKE summary in this terminal (Ctrl+C stops playback)")
+    parser.add_argument("--buffered", action="store_true", help="with --play, wait for the complete WAV before playback")
     args = parser.parse_args()
+    if args.buffered and not args.play:
+        parser.error("--buffered requires --play")
     if (args.pane_window is None) != (args.pane_shell is None):
         parser.error("--pane-window and --pane-shell must be used together")
     if args.wait < 0 or args.wait > 3600:
@@ -122,9 +130,10 @@ def main():
         if record.get("keep_latest"):
             print(f"Latest pane summary: {publish_latest_summary(record, completed[0])}", flush=True)
         if args.listen or args.open or args.play:
-            page, built = build_or_reuse_reader(record, completed)
+            live = args.play and not args.buffered
+            page, built = build_or_reuse_reader(record, completed, play=live)
             print(f"Reader: {page} ({'newly synthesized' if built else 'unchanged, reused'})")
-            if args.play:
+            if args.play and (not built or not live):
                 wav = reader_audio(page)
                 if not wav.is_file():
                     raise ValueError("The saved reader audio is missing")
