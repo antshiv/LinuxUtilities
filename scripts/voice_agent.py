@@ -207,7 +207,7 @@ def probe_gamepad(path: Path) -> None:
 
 def record_audio(path: Path, target: str | None, *, max_seconds: int | None = 90,
                  gamepad_fd: int | None = None, ptt_button: int | None = None,
-                 gamepad_toggle: bool = False, require_sony: bool = False) -> None:
+                 gamepad_toggle: bool = False, require_sony: bool = False, preview=None) -> None:
     held = False
     if target is None:
         connected, source = sony_audio_status()
@@ -220,7 +220,7 @@ def record_audio(path: Path, target: str | None, *, max_seconds: int | None = 90
                 raise VoiceError("Sony headset is not connected. Connect it, use --mic-target ID, or pass --allow-default-mic.")
             print(f"Microphone: {microphone_label(target)}", flush=True)
             _capture_audio(path, target, max_seconds=max_seconds, gamepad_fd=gamepad_fd,
-                           ptt_button=ptt_button, gamepad_toggle=gamepad_toggle)
+                           ptt_button=ptt_button, gamepad_toggle=gamepad_toggle, preview=preview)
         finally:
             if held:
                 subprocess.run(["bash", str(BT_PROFILE_SCRIPT), "mic-release"],
@@ -228,7 +228,7 @@ def record_audio(path: Path, target: str | None, *, max_seconds: int | None = 90
     else:
         print(f"Microphone: {microphone_label(target)}", flush=True)
         _capture_audio(path, target, max_seconds=max_seconds, gamepad_fd=gamepad_fd,
-                       ptt_button=ptt_button, gamepad_toggle=gamepad_toggle)
+                       ptt_button=ptt_button, gamepad_toggle=gamepad_toggle, preview=preview)
 
 
 def recording_level(path: Path) -> tuple[float, bool] | None:
@@ -266,6 +266,12 @@ def recording_level(path: Path) -> tuple[float, bool] | None:
         return None
 
 
+def tone(text, code="1;36"):
+    if not sys.stdout.isatty() or "NO_COLOR" in os.environ or os.getenv("TERM") == "dumb":
+        return text
+    return f"\033[{code}m{text}\033[0m"
+
+
 def microphone_meter(level: tuple[float, bool] | None, elapsed: int, remaining: int | None = None) -> str:
     if level is None:
         bars, status = 0, "waiting for mic"
@@ -275,12 +281,26 @@ def microphone_meter(level: tuple[float, bool] | None, elapsed: int, remaining: 
         bars = max(0, min(20, round((db + 55) / 52 * 20)))
         status = "CLIPPING" if clipped else "sound" if db > -45 else "silence"
     timer = "open-ended" if remaining is None else f"{remaining // 60}:{remaining % 60:02d} remaining"
+    if sys.stdout.isatty():
+        import shutil
+        width = shutil.get_terminal_size().columns
+        color = "1;31" if status == "CLIPPING" else "1;32" if status == "sound" else "33"
+        clock = f"{elapsed//60:02}:{elapsed%60:02}"
+        if width < 45:
+            return tone(f"REC {clock} {status}"[:max(1,width-1)], color)
+        n = min(20, width-44)
+        fill = round(n*bars/20)
+        gauge = tone("━"*fill, color) + tone("─"*(n-fill), "2")
+        end = "  Enter stops" if width >= 60 else ""
+        if remaining is not None and width >= 75:
+            end = f"  {timer}" + end
+        return f"{tone('● REC','1;31')}  {clock}  {gauge}  {tone(status,color)}{end}"
     return f"Mic [{'#' * bars}{'-' * (20 - bars)}] {status:<15} {elapsed:>3}s | {timer} | Enter: stop"
 
 
 def _capture_audio(path: Path, target: str | None, *, max_seconds: int | None,
                    gamepad_fd: int | None, ptt_button: int | None,
-                   gamepad_toggle: bool) -> None:
+                   gamepad_toggle: bool, preview=None) -> None:
     path.unlink(missing_ok=True)
     command = ["pw-record", "--rate", "16000", "--channels", "1", "--format", "s16"]
     if target:
@@ -303,6 +323,7 @@ def _capture_audio(path: Path, target: str | None, *, max_seconds: int | None,
             started = time.monotonic()
             showing_meter = sys.stdout.isatty()
             signal_observed = False
+            previous_preview = None
             while True:
                 elapsed = time.monotonic() - started
                 remaining = None if max_seconds is None else max_seconds - elapsed
@@ -323,9 +344,14 @@ def _capture_audio(path: Path, target: str | None, *, max_seconds: int | None,
                         print()
                     break
                 if showing_meter:
+                    if preview is not None:
+                        line = preview()
+                        if line != previous_preview:
+                            print("\r\033[2K" + tone(line, "1;32" if line.startswith("Segment") else "36"), flush=True)
+                            previous_preview = line
                     level = recording_level(path)
                     signal_observed |= level is not None and level[0] > 10 ** (-45 / 20)
-                    print("\r" + microphone_meter(level, int(elapsed), None if remaining is None else math.ceil(remaining)),
+                    print("\r\033[2K" + microphone_meter(level, int(elapsed), None if remaining is None else math.ceil(remaining)),
                           end="", flush=True)
             if showing_meter:
                 status = "detected" if signal_observed else "not detected by sampled meter"
