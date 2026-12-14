@@ -21,6 +21,10 @@ On **Linux Mint, Ubuntu or Debian** with Git, sudo and a working PipeWire deskto
 git clone --depth 1 https://github.com/antshiv/LinuxUtilities.git && LinuxUtilities/install-voice
 ```
 
+For listening and speaking together, run `./install-voice --model parakeet --full` in the checkout. This installs the package and starts both services. From a second terminal, try `cke-voice demo` for a synthetic speech round trip without a microphone. Then use `cke-voice connect` to dictate. The model downloads and native build happen under your account. An existing managed CKE checkout without the resident server is fast-forwarded from the official repository.
+
+Kokoro uses a separate environment with Python 3.11–3.13 and the pinned CKE source revisions for Kokoro and Misaki. The tested CPU configuration is x86-64 with AVX2 and FMA. Install the matching Python venv package if your distro ships another Python version. Allow several GB for models, conversion tools and build output.
+
 Already cloned? Run `./install-voice`. APT installs the desktop and build dependencies after you approve the transaction. The installer then runs as your regular user, fetches C-Kernel-Engine and Whisper Base, compiles the CPU runtime, checks it and opens the picker. Allow several minutes and several GB on first use. Press Enter to record and Enter again to stop.
 
 To start with a different model, run `./install-voice --model parakeet`. Choose `cohere-nano` or `cohere-2` for Cohere Transcribe 2 on an AVX-512 BF16 host. Original `cohere` uses the [cstr community GGUF](https://huggingface.co/cstr/cohere-transcribe-03-2026-GGUF). Check the model terms before downloading. The installer fetches just the requested model. Allow extra build time for oneDNN with Transcribe 2.
@@ -35,8 +39,12 @@ Next time, open **CKE Voice** from the applications menu or run `cke-voice` from
 | `./voice models` | List models and local installation status |
 | `./voice setup --model cohere-nano` | Add a verified local option to the picker |
 | `./voice --model parakeet` | Prepare Parakeet if needed and record locally |
-| `./voice serve --model cohere-2` | Serve one model on loopback. Omit the flag for Whisper Base |
+| `./voice serve --model cohere-2` | Serve installed models on loopback with Cohere 2 as the default |
 | `./voice connect` | Record using the server on this computer |
+| `./voice serve --tts` | Start CKE ASR on 8110 and Kokoro speech on 8111 |
+| `./voice demo --output sample.wav` | Synthesize a sentence and transcribe it back without using a microphone |
+| `./voice speak --text "Hello there."` | Stream Kokoro to PipeWire. Use `--output hello.wav` to save instead |
+| `./voice connect studio --model parakeet` | Select an installed model per request through SSH |
 | `./voice connect studio` | Use the server on your SSH host named studio |
 | `./voice pane` | Open dictation beside a supported Terminator prompt |
 | `./voice pane studio` | Use that SSH speech host for pane dictation |

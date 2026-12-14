@@ -20,87 +20,57 @@ def request(port, path, body=None):
         conn.close()
 
 
-def identity(port):
+def describe(port, model=None):
     from voice_models import NAMES
     info = request(port, "/health")
     caps = info.get("capabilities", {})
-    if (not info.get("ready") or not info.get("service_instance_id")
-            or not (caps.get("schema") == "cke.whisper.capabilities.v1" or
-                    (caps.get("schema") == "linuxutilities.cke.asr.v1" and info.get("model") in NAMES))
-            or caps.get("audio", {}).get("max_seconds", 0) < 28):
-        raise ValueError("Expected a ready CKE server supporting 28-second windows")
-    label = NAMES[info["model"]] if caps["schema"] == "linuxutilities.cke.asr.v1" else "Whisper"
-    return info["service_instance_id"], "CKE " + label + " server"
+    instance = info.get("service_instance_id")
+    if not info.get("ready"):
+        if info.get("startup_error"):
+            raise ValueError("CKE could not load its default model. Check the server log.")
+        raise ConnectionError("CKE speech worker is starting")
+    if not instance or caps.get("audio", {}).get("max_seconds", 0) < 28:
+        raise ValueError("Expected a CKE server supporting 28-second windows")
+    schema = caps.get("schema")
+    if schema == "cke.asr.capabilities.v1":
+        selected = model or info.get("model")
+        options = info.get("models", [])
+        if not isinstance(options, list) or selected not in options or not valid_key(selected):
+            raise ValueError("Model unavailable. Server offers " +
+                             ", ".join(k for k in options if valid_key(k)))
+        return instance, "CKE " + NAMES.get(selected, selected) + " server", selected
+    if schema == "cke.whisper.capabilities.v1" and model in (None, "whisper"):
+        return instance, "CKE Whisper server", ""
+    if schema == "linuxutilities.cke.asr.v1" and info.get("model") in NAMES and model in (None, info["model"]):
+        return instance, "CKE " + NAMES[info["model"]] + " server", ""
+    raise ValueError("Incompatible CKE service or unsupported model")
+
+
+def valid_key(key):
+    import re
+    return isinstance(key, str) and bool(re.fullmatch(r"[a-z0-9_-]{1,64}", key))
+
+
+def identity(port):
+    return describe(port)[:2]
 
 
 def health(port):
     return identity(port)[0]
 
 
-def decode(path, port, instance):
+def decode(path, port, instance, model=""):
     if health(port) != instance:
         raise ValueError("ASR service changed")
+    if model and not valid_key(model):
+        raise ValueError("Invalid model name")
     start = time.monotonic()
-    obj = request(port, "/audio/transcriptions", path.read_bytes())
+    route = "/audio/transcriptions" + (f"?model={model}" if model else "")
+    obj = request(port, route, path.read_bytes())
     if (obj.get("service_instance_id") != instance or obj.get("complete") is not True
+            or (model and obj.get("model") != model)
             or obj.get("stop") != "eos" or not isinstance(obj.get("text"), str)):
         raise ValueError("Incomplete or mismatched server transcription")
-    return ({"model": "CKE server", "seconds": round(time.monotonic()-start, 3)},
+    return ({"model": model or "CKE server", "seconds": round(time.monotonic()-start, 3),
+             "worker_generation": obj.get("worker_generation")},
             {"transcript_text": obj["text"], "stop": "eos"})
-
-
-def serve(port, key):
-    """Called inside CKE's environment. Share its HTTP queue and WAV validation."""
-    from pathlib import Path
-    import tempfile
-    import threading
-    import uvicorn
-    from fastapi import Request
-    from fastapi.responses import JSONResponse
-    from server.whisper_http import create_app
-    import voice_models
-
-    class Backend:
-        def __init__(self):
-            stamp = json.loads((voice_models.HOME/"engines"/key/"ready.json").read_text())
-            self.identity = dict(model=key, source=stamp["source"], cke=stamp["cke"])
-            self.cancelled = threading.Event()
-
-        def run(self, wav):
-            with tempfile.TemporaryDirectory() as d:
-                path = Path(d)/"clip.wav"
-                path.write_bytes(wav)
-                enc, dec = voice_models.decode(path, key, self.cancelled)
-            return dict(text=dec["transcript_text"], stop=dec["stop"], complete=True,
-                        inference_seconds=enc["seconds"])
-
-        def abort(self):
-            self.cancelled.set()
-
-        close = abort
-
-    app = create_app(Backend, preload=True, max_seconds=28, worker_timeout_seconds=100)
-
-    # CKE currently hardcodes Whisper in discovery even with a custom factory.
-    @app.middleware("http")
-    async def describe(request: Request, call_next):
-        response = await call_next(request)
-        if response.status_code != 200 or request.url.path not in ("/health", "/audio/discovery"):
-            return response
-        info = json.loads(b"".join([chunk async for chunk in response.body_iterator]))
-        if request.url.path == "/health":
-            info["model"] = key
-            info["capabilities"] = dict(schema="linuxutilities.cke.asr.v1",
-                                        audio=info["capabilities"]["audio"], resident=False)
-        else:
-            info["http_endpoints"][0].update(model_family=key, model=voice_models.NAMES[key])
-        return JSONResponse(info)
-
-    uvicorn.run(app, host="127.0.0.1", port=port)
-
-
-if __name__ == "__main__":
-    import sys
-    from pathlib import Path
-    sys.path.insert(0, str(Path.cwd()))
-    serve(int(sys.argv[1]), sys.argv[2])

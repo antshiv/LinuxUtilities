@@ -11,15 +11,16 @@ if [[ ${1:-} == --model ]]; then
 fi
 mode=${1:---install}
 case "$mode" in
-    --install|--client|--build-only|--check) ;;
+    --full|--install|--client|--build-only|--check) ;;
     -h|--help)
-        echo 'Usage: ./install-voice [--model NAME | --install | --client | --build-only | --check]'
+        echo 'Usage: ./install-voice [--model NAME] [--full | --install | --client | --build-only | --check]'
+        echo '--full installs and serves the selected model and Kokoro on this computer.'
         echo 'Default: install the Debian package, prepare Whisper Base and open the picker.'
         echo '--client skips the local model download. --check simulates APT only.'
         exit 0 ;;
     *) echo "Unknown option: $mode" >&2; exit 2 ;;
 esac
-if [[ $mode == --install && $EUID == 0 ]]; then
+if [[ ( $mode == --install || $mode == --full ) && $EUID == 0 ]]; then
     echo "Run as your desktop user. The installer invokes sudo only for APT." >&2
     exit 1
 fi
@@ -35,13 +36,13 @@ app="$root/usr/lib/cke-voice"
 mkdir -p "$root/DEBIAN" "$root/usr/bin" "$app/scripts" "$app/assets"
 cat > "$root/DEBIAN/control" <<'CONTROL'
 Package: cke-voice
-Version: 0.1.0
+Version: 0.2.0
 Architecture: all
 Section: sound
 Priority: optional
 Maintainer: LinuxUtilities contributors <antshiv@users.noreply.github.com>
 Homepage: https://github.com/antshiv/LinuxUtilities
-Depends: python3 (>= 3.10), python3-venv, python3-dbus, python3-numpy, ca-certificates, git, build-essential, cmake, libsleef3, pipewire-bin, wireplumber, pulseaudio-utils, openssh-client, xclip, xdotool, wmctrl, libnotify-bin
+Depends: python3 (>= 3.10), python3-venv, python3-dbus, python3-numpy, ca-certificates, git, curl, ffmpeg, libssl-dev, libsndfile1, build-essential, cmake, libsleef3, pipewire-bin, wireplumber, pulseaudio-utils, openssh-client, xclip, xdotool, wmctrl, libnotify-bin
 Suggests: terminator, mpv
 Description: Linux terminal dictation with C-Kernel-Engine
  Record locally, connect to CKE through SSH or recover a recent note.
@@ -51,7 +52,7 @@ install -m755 voice "$app/voice"
 # Use the system Python that owns the APT-installed D-Bus bindings.
 sed -i '1c#!/usr/bin/python3' "$app/voice"
 ln -s ../lib/cke-voice/voice "$root/usr/bin/cke-voice"
-install -m644 scripts/voice_{agent,http,live,models,note,picker,ryzen,send_pane,split,terminator_targets}.py \
+install -m644 scripts/voice_{agent,http,live,models,note,picker,ryzen,send_pane,speech,split,terminator_targets}.py \
     scripts/{agent_reply_ledger,agent_summary_inbox,cke_summary_reader,summary_script_player,terminal_speech_player,terminator_pane_titles}.py \
     scripts/summary_player.lua "$app/scripts/"
 install -m755 scripts/{audio_bt_profile,test_terminator_send}.sh "$app/scripts/"
@@ -67,7 +68,7 @@ Exec=/usr/bin/cke-voice menu
 Terminal=true
 Categories=Utility;Accessibility;
 DESKTOP
-deb=cke-voice_0.1.0_all.deb
+deb=cke-voice_0.2.0_all.deb
 dpkg-deb --root-owner-group --build "$root" "$tmp/$deb"
 if [[ $mode == --build-only ]]; then
     mkdir -p build
@@ -87,4 +88,7 @@ if [[ $mode == --client ]]; then
     exit 0
 fi
 echo 'Starting CKE Voice. The first CPU build downloads several GB and may take a few minutes.'
+if [[ $mode == --full ]]; then
+    exec /usr/bin/cke-voice serve --tts "${model[@]}"
+fi
 /usr/bin/cke-voice "${model[@]}"
