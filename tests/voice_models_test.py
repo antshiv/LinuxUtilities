@@ -73,7 +73,7 @@ class ModelTest(unittest.TestCase):
             self.assertEqual(voice_http.health(8110), "abc")
 
     def test_catalog_selects_request_model_and_rejects_wrong_reply(self):
-        data = dict(ready=True, service_instance_id="abc", model="whisper",
+        data = dict(ready=True, service_instance_id="abc", model="whisper", model_family="whisper",
                     models=["whisper", "cohere-2"],
                     capabilities=dict(schema="cke.asr.capabilities.v1", audio=dict(max_seconds=28)))
         reply = dict(service_instance_id="abc", model="whisper", text="wrong", complete=True, stop="eos")
@@ -113,3 +113,20 @@ class ModelTest(unittest.TestCase):
             with self.assertRaises(OSError):
                 voice_speech.serve({}, sock.getsockname()[1])
             child.assert_not_called()
+
+    def test_catalog_uses_default_even_if_another_model_is_loaded(self):
+        data = dict(ready=True, service_instance_id="boot", model="cohere-nano",
+                    model_family="cohere_asr_v2", models=["cohere-nano", "parakeet"],
+                    loaded_model="parakeet",
+                    capabilities=dict(schema="cke.asr.capabilities.v1", audio=dict(max_seconds=28)))
+        with patch.object(voice_http, "request", return_value=data):
+            self.assertEqual(voice_http.identity(8110), ("boot", "CKE Cohere 2 Nano server"))
+            self.assertEqual(voice_http.describe(8110, "parakeet")[2], "parakeet")
+            data["model_family"] = "parakeet_tdt"
+            with self.assertRaises(ValueError):
+                voice_http.identity(8110)
+            data["model"] = "parakeet"
+            self.assertEqual(voice_http.identity(8110), ("boot", "CKE Parakeet TDT v3 server"))
+            data["models"] = []
+            with self.assertRaises(ValueError):
+                voice_http.identity(8110)
