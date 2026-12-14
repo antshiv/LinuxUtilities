@@ -66,7 +66,7 @@ def request_summary(target):
     return 0
 
 
-def voice_turn(origin, summary=False):
+def voice_turn(origin, summary=False, server=None, port=8110):
     rows = focused_window_rows(discover_terminals(), origin)
     agents = local_agent_panes()
     ssh = foreground_ssh_panes()
@@ -91,12 +91,22 @@ def voice_turn(origin, summary=False):
         return request_summary(target)
     print(f"Voice to {target[2]}, {target[3]} [{agents[target[1]]}]", flush=True)
     mode = ["--ssh-session", ssh[target[1]]] if target[1] in ssh else ["--read-reply"]
+    if server:
+        return subprocess.call([sys.executable, str(HERE.parent.parent/"voice"), "connect", server,
+                                "--port", str(port), "--pane-id", target[1],
+                                *(mode if target[1] in ssh else [])])
+    kit = Path(os.environ.get("VOICE_HOME", Path.home()/".local/share/linuxutilities/voice")).expanduser()
+    if (kit/"ready").is_file() and not any(os.environ.get(k) for k in ("LINUXUTILS_CKE_ROOT", "LINUXUTILS_WHISPER_RUN_DIR")):
+        mode.extend(["--cke", str(kit/"cke"), "--run-dir", str(kit/"run")])
     return subprocess.call([sys.executable, str(HERE.with_name("voice_note.py")),
                             "--pane-id", target[1], "--allow-default-mic", *mode])
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--server", help="CKE SSH destination")
+    parser.add_argument("--port", type=int, default=8110)
+    parser.add_argument("--origin-xid", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--summary", action="store_true", help="Ask the selected agent for a fresh spoken status update")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--active-window", type=int, help="AwesomeWM invoking X11 window ID")
@@ -104,13 +114,19 @@ def main():
     args = parser.parse_args()
     try:
         if args.record_for:
-            return voice_turn(args.record_for, args.summary)
+            if args.origin_xid:
+                os.environ["LINUXUTILS_VOICE_XID"] = str(args.origin_xid)
+            return voice_turn(args.record_for, args.summary, args.server, args.port)
         origin = active_origin(args.active_window) if args.active_window else os.environ.get("TERMINATOR_UUID")
         if not origin:
             raise DeliveryError("Run from a Terminator shell, or press Super+V in Terminator.")
         resolve_pane_id(origin)
         api = _api_for(origin)
         command = [sys.executable, str(HERE), "--record-for", origin]
+        if args.server:
+            command.extend(["--server", args.server, "--port", str(args.port)])
+        if args.active_window:
+            command.extend(["--origin-xid", str(args.active_window)])
         if args.summary:
             command.append("--summary")
         title = "Agent summary" if args.summary else "Voice to agent"

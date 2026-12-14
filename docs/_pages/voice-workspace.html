@@ -3,6 +3,22 @@
 <main class="container">
 <h1>Dictate to a terminal and hear the reply</h1>
 <p>I use this when I have several terminal panes open and want to talk to the agent in just one of them. Start with a microphone check. Once you can hear your own test recording, try a local transcript. Add the agent shortcuts and speech service when you want the round trip.</p>
+<h2 id="quickstart">Start with one command</h2>
+<p>On Debian or Ubuntu, install missing prerequisites for the standalone recorder and local CPU build. Use a desktop session with PipeWire and WirePlumber running.</p>
+<pre><code>sudo apt install git build-essential python3-venv python3-dbus python3-numpy pipewire-bin wireplumber pulseaudio-utils xclip
+git clone https://github.com/antshiv/LinuxUtilities.git &amp;&amp; cd LinuxUtilities &amp;&amp; ./voice</code></pre>
+<p>Already cloned? Run <code>./voice</code> in the repository. The first local setup downloads C-Kernel-Engine, builds a Python environment, downloads the Whisper Base checkpoint from Hugging Face, compiles the CPU runtime and checks a generated WAV. Conversion uses CPU PyTorch. Inference runs in CKE. Budget several GB and a few minutes for the first build. The tested platform is Linux x86-64 with Python 3.12. The default installation is <code>~/.local/share/linuxutilities/voice</code>. Set <code>VOICE_HOME</code> to choose another directory. A verified paired lab installation also works with the picker.</p>
+<p>For dictation without an agent, press Enter to record and Enter again to finish. Notes go to <code>~/VoiceNotes/</code>. The steps below cover manual setup and the optional Terminator workflow.</p>
+<h3>Run speech recognition on another computer</h3>
+<p>On the host with the CPU, install Git, build-essential and python3-venv. Clone the same repository and run <code>./voice serve</code>. It performs setup if needed. Leave it running on 127.0.0.1 port 8110. Use Ctrl+C to stop it. The server has no public authentication layer. Keep it on a trusted host.</p>
+<p>On the desktop, install the recording dependencies and OpenSSH client. Clone LinuxUtilities. Replace <code>studio</code> with your trusted SSH alias. The command checks CKE health through a temporary loopback tunnel before recording. Audio is sent while you speak. Use a trusted machine, even if you plan to cancel before sending text.</p>
+<pre><code>./voice connect studio
+# Or use a second terminal on the server computer
+./voice connect</code></pre>
+<p>Use <code>--port 8120</code> on both commands if 8110 is busy. Server mode uses English Whisper. Parakeet and Cohere remain separate prepared lab options. The connection command does not install weights on the client. If a server transcription fails, the client tries local Whisper when available. Check the saved WAV if there is no local model.</p>
+<h3>Bind a shortcut and recover a note</h3>
+<p>With Terminator D-Bus enabled on X11, install <code>terminator</code>, <code>xdotool</code> and <code>wmctrl</code>. Bind Super+V to the absolute path of <code>voice pane</code> in your window manager, or use the bundled AwesomeWM bindings. Run <code>./voice setup</code> first for local recognition. Bind <code>voice pane studio</code> for a remote speech host. The speech host and the agent receiving text are separate choices.</p>
+<p>The shortcut tracks the original X11 window and Terminator pane ID. If delivery stops, inspect the target before retrying. It might already contain part of the message. Type <code>COPY</code> at the recovery prompt or run <code>./voice recover</code> in a new terminal. Choose a note and type <code>COPY</code> to place only the transcript on the clipboard. Paste manually with Ctrl+Shift+V. Recovery never submits a message.</p>
 <h2>1. Hear a four-second microphone check</h2>
 <p>Use a Linux desktop with PipeWire. The keyboard and controller workflows below use an unlocked X11 session, Terminator with its D-Bus interface enabled, and AwesomeWM for the Super shortcuts. On Debian or Ubuntu the desktop tools include <code>pipewire-bin</code>, <code>wireplumber</code>, <code>pulseaudio-utils</code>, <code>terminator</code>, <code>python3-dbus</code>, <code>xdotool</code> and <code>wmctrl</code>. Use the distribution Python for desktop integration.</p>
 <pre><code>mkdir -p ~/Workspace

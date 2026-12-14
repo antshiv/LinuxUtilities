@@ -15,6 +15,24 @@ The primary objective is to streamline daily tasks, automate repetitive actions,
 
 ### Talk to your terminal
 
+On Linux with the [desktop dependencies](docs/_pages/voice-workspace.html#quickstart) installed, run this from a terminal.
+
+```bash
+git clone https://github.com/antshiv/LinuxUtilities.git && cd LinuxUtilities && ./voice
+```
+
+The first run fetches C-Kernel-Engine and Whisper Base, builds the CPU runtime in your home directory and opens the picker. Allow a few minutes and several GB of disk space. Press Enter to record and Enter again to stop. Standalone dictation saves a file without sending anything to an agent.
+
+| Command | What it does |
+| --- | --- |
+| `./voice setup` | Prepare Whisper Base without opening the microphone |
+| `./voice serve` | Start the CKE Whisper server on loopback |
+| `./voice connect` | Record using the server on this computer |
+| `./voice connect studio` | Use the server on your SSH host named studio |
+| `./voice pane` | Open dictation beside a supported Terminator prompt |
+| `./voice pane studio` | Use that SSH speech host for pane dictation |
+| `./voice recover` | Review and copy a recent saved transcript |
+
 Press **Super+V** in a supported Terminator pane. Choose a speech model, speak, then press **Enter** to stop and review the transcript. You can use your own speech recognition even when your terminal agent has no voice mode.
 
 ![Super+V demo. Search for Parakeet, watch live drafts appear and review the completed transcript.](docs/assets/voice/super-v.gif)

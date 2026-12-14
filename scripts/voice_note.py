@@ -91,6 +91,20 @@ def send_to_window(transcript: str, window: str, submit: bool) -> None:
     subprocess.run(command, check=True)
 
 
+def offer_copy(transcript):
+    """Never retry typing automatically after an ambiguous delivery."""
+    if not sys.stdin.isatty():
+        return
+    try:
+        print("Delivery uncertain. Inspect the target for partial text first.")
+        if input("Type COPY to copy your words without sending, or Enter to keep the file: ").strip().upper() == "COPY":
+            subprocess.run(["xclip", "-selection", "clipboard", "-in"], input=transcript.rstrip("\r\n"),
+                           text=True, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            print("Copied. Paste with Ctrl+Shift+V in the intended pane.")
+    except (EOFError, OSError, subprocess.SubprocessError) as error:
+        print(f"Clipboard unavailable ({error}). The transcript is still saved.")
+
+
 def send_to_shell(transcript: str, window: int | None, shell: int | None, submit: bool,
                   summary_return: bool = False, pane_id: str | None = None, read_reply: bool = False,
                   *, review=None, verify_agent=None, keep_latest=False, ssh_session=None) -> None:
@@ -223,7 +237,11 @@ def main() -> int:
     parser.add_argument("--max-seconds", type=int, help="Microphone recording limit, positive seconds (default: until Enter)")
     parser.add_argument("--cke", type=Path, default=DEFAULT_CKE)
     parser.add_argument("--run-dir", type=Path, default=DEFAULT_RUN_DIR)
+    parser.add_argument("--server-port", type=int, help="Use CKE Whisper on a local port or SSH forward")
     args = parser.parse_args()
+    if args.server_port is not None and (not 0 < args.server_port < 65536 or args.live is False
+            or args.audio_file or args.send_file or args.narrate):
+        parser.error("--server-port requires live recording and a valid TCP port")
 
     if args.list_windows:
         return subprocess.run(["bash", str(SEND_SCRIPT), "--list"], check=False).returncode
@@ -292,9 +310,16 @@ def main() -> int:
                 and re.fullmatch("[a-f0-9]{40}", active.name) and (active/"verified.json").is_file()):
             args.cke = args.run_dir = active
             revision = active.name
+        server = ""
+        if args.server_port:
+            import voice_http
+            server = f"http:{args.server_port}:{voice_http.health(args.server_port)}"
+            args.live = True
         mic = args.mic_target
         if not args.audio_file:
-            if args.narrate:
+            if server:
+                input("CKE Whisper server · Enter to stream microphone audio, Ctrl+C to cancel. ")
+            elif args.narrate:
                 input("Narration. Press Enter to start recording to a local file. ")
             else:
                 allow_remote = (bool(revision) or os.environ.get("VOICE_RYZEN") == "1") and args.live is not False and (args.live or os.environ.get("VOICE_LIVE", "1") != "0")
@@ -327,7 +352,7 @@ def main() -> int:
                 bool(args.pane_id or args.pane_window) and os.environ.get("VOICE_LIVE", "1") != "0")
             if use_live and not args.narrate:
                 try:
-                    live = LiveNote(args.cke, args.run_dir, audio, remote_model, revision)
+                    live = LiveNote(args.cke, args.run_dir, audio, server or remote_model, revision)
                 except OSError:
                     print("Live preview unavailable. Will transcribe on stop.", flush=True)
             try:
@@ -336,7 +361,7 @@ def main() -> int:
                              preview=live.line if live else None)
                 stopped = time.monotonic()
                 if live:
-                    print("Finishing on Ryzen…" if remote_model else "Finishing the last phrase locally…", flush=True)
+                    print("Finishing the last phrase…", flush=True)
                     live_text = live.finish(report)
             finally:
                 if live:
@@ -347,14 +372,19 @@ def main() -> int:
         if live_text:
             transcript = live_text if args.verbatim else technical_dictation(live_text)
         else:
+            if server:
+                print(f"Server transcript incomplete. Recording saved in {audio}")
+                if not (args.run_dir/"encoder/libmodel.so").exists():
+                    raise VoiceError("No local model for fallback. No partial transcript sent.")
             if remote_model:
                 print("Ryzen result unavailable. Falling back to local Whisper.", flush=True)
             print("Transcribing the full recording with CKE Whisper. No agent is contacted.", flush=True)
             transcript = transcribe(audio, report, args.cke, DEFAULT_MODEL, args.run_dir, verbatim=args.verbatim)
-        actual = MODELS[remote_model] if live_text and remote_model else "Whisper Base"
+        requested = "CKE Whisper server" if server else MODELS.get(remote_model, "Whisper Base")
+        actual = requested if live_text else "Whisper Base"
         elapsed = round(time.monotonic() - stopped, 2)
-        atomic(note_dir/"asr.json", dict(engine_revision=revision or "custom or legacy",
-               requested=MODELS.get(remote_model, "Whisper Base"), model=actual,
+        atomic(note_dir/"asr.json", dict(engine_revision="server" if server and live_text else revision or "custom or legacy",
+               requested=requested, model=actual,
                live=bool(live_text), fallback=bool(live and not live_text), finish_seconds=elapsed))
         print(tone(f"✓ {actual}  ·  {elapsed:.2f}s to finish", "1;32"))
         transcript_path.write_text(transcript + "\n", encoding="utf-8")
@@ -376,8 +406,13 @@ def main() -> int:
         if args.window:
             send_to_window(transcript, args.window, args.submit)
         elif args.pane_window or args.pane_id:
-            send_to_shell(transcript, args.pane_window, args.pane_shell, args.submit,
-                          args.summary_return, args.pane_id, args.read_reply, ssh_session=args.ssh_session)
+            try:
+                send_to_shell(transcript, args.pane_window, args.pane_shell, args.submit,
+                              args.summary_return, args.pane_id, args.read_reply, ssh_session=args.ssh_session)
+            except (DeliveryError, dbus.DBusException, OSError, subprocess.SubprocessError) as error:
+                print(f"Delivery failed ({error}). Saved transcript: {transcript_path}", file=sys.stderr)
+                offer_copy(transcript)
+                return 1
         return 0
     except (VoiceError, DeliveryError, dbus.DBusException, OSError, ValueError, subprocess.SubprocessError) as exc:
         print(f"Voice note failed: {exc}", file=sys.stderr)

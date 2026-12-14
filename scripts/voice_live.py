@@ -141,6 +141,13 @@ def worker(cke, run, audio, work, model="", revision=""):
                 raise EOFError("Recording cancelled")
             stopped = True
         return stopped
+    if model.startswith("http:"):
+        import voice_http
+        port, instance = model.split(":", 2)[1:]
+        result = stream(audio, work, lambda path: voice_http.decode(path, port, instance), finished)
+        result["model"] = "CKE Whisper server"
+        atomic(work/"complete.json", result)
+        return
     if model:
         import voice_ryzen
         result = stream(audio, work, lambda path: voice_ryzen.decode(path, model, revision),
@@ -178,7 +185,7 @@ class LiveNote:
         self.preview = ""
         try:
             self.process = subprocess.Popen(
-                [str(cke/".venv/bin/python"), str(Path(__file__).resolve()), str(cke.resolve()),
+                [sys.executable if model.startswith("http:") else str(cke/".venv/bin/python"), str(Path(__file__).resolve()), str(cke.resolve()),
                  str(run.resolve()), str(audio.resolve()), str(self.work.resolve()), model, revision],
                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 start_new_session=True)

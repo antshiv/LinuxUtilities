@@ -2,6 +2,7 @@
 """Type a confirmed draft into one verified Terminator pane on X11."""
 
 import argparse
+import os
 import dbus
 import re
 import subprocess
@@ -102,6 +103,26 @@ def resolve_pane_id(pane_id, terminals=None):
     return selected[0]
 
 
+def _verify_owner(xid, terminal_id):
+    # get_focused_terminal() returns last_focused_term even on inactive processes.
+    pid = int(_run("xdotool", "getwindowpid", xid))
+    bus = dbus.SessionBus()
+    daemon = dbus.Interface(bus.get_object("org.freedesktop.DBus", "/org/freedesktop/DBus"), "org.freedesktop.DBus")
+    for name in bus.list_names():
+        if (name.startswith("net.tenshu.Terminator") and
+                int(daemon.GetConnectionUnixProcessID(name)) == pid):
+            api = dbus.Interface(bus.get_object(name, "/net/tenshu/Terminator2"), name)
+            if terminal_id in {str(item) for item in api.get_terminals()}:
+                return
+    raise DeliveryError("Original window no longer owns the selected pane")
+
+
+def _require_focus(api, window_uuid, window_id, terminal_id):
+    if (_active_window() != int(window_id, 16) or
+            _focused_in_window(api, window_uuid) != terminal_id):
+        raise DeliveryError("Pane focus changed. Inspect the prompt before retrying.")
+
+
 def focus_target(target):
     window_uuid, terminal_id, _, label = target
     api = _api_for(terminal_id)
@@ -113,8 +134,17 @@ def focus_target(target):
 
     # The D-Bus window identifier is not an X11 XID. Match by activating each
     # Terminator X11 window and checking the UUID of its focused pane.
+    origin = os.environ.get("LINUXUTILS_VOICE_XID")
     matches = []
-    for attempt in range(2):
+    if origin:
+        window_id = hex(int(origin))
+        _verify_owner(window_id, terminal_id)
+        _focus_window(window_id)
+        for _ in range(3):
+            if _stable_focused_in_window(api, window_uuid, window_id):
+                matches.append(window_id)
+                break
+    for attempt in range(0 if origin else 2):
         matches = []
         for window_id in _x11_windows():
             try:
@@ -131,7 +161,8 @@ def focus_target(target):
     if len(matches) != 1:
         raise DeliveryError("Could not uniquely map the target window to an X11 window")
     window_id = matches[0]
-    _focus_window(window_id)
+    if not origin:
+        _focus_window(window_id)
 
     # Terminator's default cycle_next binding is Ctrl+Tab. Refuse to send if
     # the configured binding differs or the focused UUID never becomes exact.
@@ -158,7 +189,17 @@ def focus_target(target):
             seen.add(focused)
             key = "ctrl+Tab"
         _run("xdotool", "key", "--clearmodifiers", key)
-        time.sleep(0.15)
+        if origin:
+            # A delayed D-Bus update must not be mistaken for a completed tab cycle.
+            for _ in range(12):
+                time.sleep(.05)
+                if _active_window() != int(window_id, 16):
+                    raise DeliveryError("Focus changed while switching panes")
+                current = _focused_in_window(api, window_uuid)
+                if current and current != focused:
+                    break
+        else:
+            time.sleep(0.15)
     else:
         raise DeliveryError("Could not focus the exact requested pane")
 
@@ -174,6 +215,7 @@ def send_to_pane(target, message, *, submit=False, verify_agent=None):
     window_uuid, terminal_id, _, label = target
     if verify_agent:
         verify_agent()
+        _require_focus(api, window_uuid, window_id, terminal_id)
     _run("xdotool", "type", "--clearmodifiers", "--delay", "35", "--", message,
          timeout=max(5, len(message) * 0.05 + 5))
     if _active_window() != int(window_id, 16) or _focused_in_window(api, window_uuid) != terminal_id:
@@ -181,6 +223,7 @@ def send_to_pane(target, message, *, submit=False, verify_agent=None):
     if submit:
         if verify_agent:
             verify_agent()
+        _require_focus(api, window_uuid, window_id, terminal_id)
         _run("xdotool", "key", "--clearmodifiers", "Return")
     return f"{label}: {'Enter sent' if submit else 'draft typed'}"
 
