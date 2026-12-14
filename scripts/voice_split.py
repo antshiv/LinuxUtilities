@@ -106,6 +106,7 @@ def voice_turn(origin, summary=False, server=None, port=8110, server_model=None,
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--note", action="store_true")
     parser.add_argument("--server-model")
     parser.add_argument("--tts-port", type=int, default=8111)
     parser.add_argument("--server", help="CKE SSH destination")
@@ -120,6 +121,14 @@ def main():
         if args.record_for:
             if args.origin_xid:
                 os.environ["LINUXUTILS_VOICE_XID"] = str(args.origin_xid)
+            if args.note:
+                print("\033[1;36mCKE VOICE   /   LOCAL NOTE\033[0m", flush=True)
+                status = subprocess.call([sys.executable, str(HERE.with_name("voice_note.py")),
+                                        "--live", "--allow-default-mic", "--copy-note",
+                                        "--server-port", str(args.port), "--server-model", args.server_model or "whisper"])
+                if status and sys.stdin.isatty():
+                    input("Check your microphone in Pavucontrol. Press Enter to close. ")
+                return status
             return voice_turn(args.record_for, args.summary, args.server, args.port, args.server_model, args.tts_port)
         origin = active_origin(args.active_window) if args.active_window else os.environ.get("TERMINATOR_UUID")
         if not origin:
@@ -135,9 +144,11 @@ def main():
             command.extend(["--server-model", args.server_model])
         if args.active_window:
             command.extend(["--origin-xid", str(args.active_window)])
+        if args.note:
+            command.append("--note")
         if args.summary:
             command.append("--summary")
-        title = "Agent summary" if args.summary else "Voice to agent"
+        title = "Voice note" if args.note else ("Agent summary" if args.summary else "Voice to agent")
         child = str(api.hsplit(origin, {"execute": shlex.join(command), "title": title}))
         if not child.startswith("urn:uuid:"):
             raise DeliveryError(child)
@@ -150,7 +161,7 @@ def main():
     except (KeyboardInterrupt, EOFError):
         return 0
     finally:
-        if args.record_for and sys.stdin.isatty():
+        if args.record_for and sys.stdin.isatty() and not args.note:
             try:
                 input("Press Enter to close the voice pane. ")
             except (EOFError, KeyboardInterrupt):

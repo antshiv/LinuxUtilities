@@ -240,6 +240,7 @@ def main() -> int:
     parser.add_argument("--cke", type=Path, default=DEFAULT_CKE)
     parser.add_argument("--run-dir", type=Path, default=DEFAULT_RUN_DIR)
     parser.add_argument("--local-model", choices=voice_models.NAMES)
+    parser.add_argument("--copy-note", action="store_true")
     parser.add_argument("--server-model")
     parser.add_argument("--server-port", type=int, help="Use CKE on a local port or SSH forward")
     args = parser.parse_args()
@@ -323,11 +324,16 @@ def main() -> int:
             import voice_http
             instance, label, revision = voice_http.describe(args.server_port, args.server_model)
             server = f"http:{args.server_port}:{instance}"
+            if args.copy_note and revision == "whisper":
+                label = "CKE Whisper Base server"
             args.live = True
         mic = args.mic_target
         if not args.audio_file:
             if server:
-                input(f"{label} · Enter to stream microphone audio, Ctrl+C to cancel. ")
+                if args.copy_note:
+                    input(f"{label}  ·  Press Enter to start speaking  (Ctrl+C cancels) ")
+                else:
+                    input(f"{label} · Enter to stream microphone audio, Ctrl+C to cancel. ")
             elif local:
                 input(f"Local · {voice_models.NAMES[local]} · Enter to record, Ctrl+C to cancel. ")
             elif args.narrate:
@@ -404,12 +410,18 @@ def main() -> int:
         requested = label if server else MODELS.get(remote_model, "Whisper Base")
         actual = requested if live_text else "Whisper Base"
         elapsed = round(time.monotonic() - stopped, 2)
+        retry = report.with_suffix(".retry.json")
+        recovered = not live_text and retry.is_file()
         atomic(note_dir/"asr.json", dict(engine_revision="server" if args.server_port and live_text else revision or "custom or legacy",
                requested=requested, model=actual,
-               live=bool(live_text), fallback=bool(live and not live_text), finish_seconds=elapsed))
+               live=bool(live_text), fallback=bool(live and not live_text), finish_seconds=elapsed,
+               fallback_reason=getattr(live, "failure_reason", None), retried_windows=recovered))
         print(tone(f"✓ {actual}  ·  {elapsed:.2f}s to finish", "1;32"))
         transcript_path.write_text(transcript + "\n", encoding="utf-8")
-        raw = json.loads(report.read_text(encoding="utf-8"))["decoder"]["transcript_text"].strip()
+        if recovered:
+            raw = json.loads(retry.read_text(encoding="utf-8"))["transcript_text"].strip()
+        else:
+            raw = json.loads(report.read_text(encoding="utf-8"))["decoder"]["transcript_text"].strip()
         if raw != transcript:
             raw_path = note_dir / "transcript.raw.txt"
             raw_path.write_text(raw + "\n", encoding="utf-8")
@@ -423,6 +435,11 @@ def main() -> int:
             print(f"ASR report:       {report}")
         if args.narrate:
             print(narration_coverage(audio, report), flush=True)
+            return 0
+        if args.copy_note:
+            if input("Type COPY for clipboard, or Enter to keep the file › ").strip().upper() == "COPY":
+                subprocess.run(["xclip", "-selection", "clipboard", "-in"], input=transcript.rstrip("\r\n"),
+                               text=True, check=True, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return 0
         if args.window:
             send_to_window(transcript, args.window, args.submit)

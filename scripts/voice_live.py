@@ -221,19 +221,29 @@ class LiveNote:
         return self.preview or "Live · listening…"
 
     def finish(self, report):
+        from voice_agent import decoder_loop
+        self.failure_reason = "worker_unavailable"
         if self.process is None:
             return None
         try:
             self.process.communicate(input=b"finish\n", timeout=220 if self.extended else 18)
             if self.process.returncode:
+                self.failure_reason = "worker_exit_" + str(self.process.returncode)
                 return None
             result = json.loads((self.work/"complete.json").read_text())
             text = result["decoder"]["transcript_text"].strip()
+            if decoder_loop(text):
+                self.failure_reason = "repeated_phrase"
+                return None
             if text:
+                self.failure_reason = None
                 atomic(report, result)
                 return text
-        except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
-            pass
+            self.failure_reason = "empty_result"
+        except subprocess.TimeoutExpired:
+            self.failure_reason = "timeout"
+        except (OSError, ValueError, KeyError):
+            self.failure_reason = "invalid_result"
         return None
 
     def close(self):

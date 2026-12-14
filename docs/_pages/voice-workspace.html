@@ -4,13 +4,15 @@
 <h1>Dictate to a terminal and hear the reply</h1>
 <p>I use this when I have several terminal panes open and want to talk to the agent in just one of them. Start with a microphone check. Once you can hear your own test recording, try a local transcript. Add the agent shortcuts and speech service when you want the round trip.</p>
 <h2 id="quickstart">Install CKE Voice</h2>
-<p>On a Debian-based desktop with Git, sudo and PipeWire, run the following as your regular user. If you already have the repository, run <code>./install-voice</code> inside it.</p>
-<pre><code>git clone --depth 1 https://github.com/antshiv/LinuxUtilities.git &amp;&amp; LinuxUtilities/install-voice</code></pre>
-<p>The installer builds a Debian package locally. Review the APT transaction. Only package installation uses sudo. The first run downloads CKE, the CPU conversion tools and Whisper Base and opens the picker. Press Enter to start recording. Next time use the CKE Voice application menu entry or <code>cke-voice</code> in any terminal. To open a split from a window manager shortcut, bind <code>/usr/bin/cke-voice pane</code> to Super+V in your own configuration.</p>
+<p>On a Debian-based desktop with Git, sudo and PipeWire, run the following as your regular user. If you already have the repository, run <code>./install-voice --desktop</code> inside it.</p>
+<pre><code>git clone --depth 1 https://github.com/antshiv/LinuxUtilities.git &amp;&amp; LinuxUtilities/install-voice --desktop</code></pre>
+<p>Use X11 for this shortcut. Review the APT transaction for Terminator, Pavucontrol and CKE Voice. The installer downloads CKE and Whisper Base under your account, starts the local server and opens a practice note after the health check. Allow several minutes and several GB.</p>
+<p>Press Enter to speak and Enter again to finish. Recordings and text stay in <code>~/VoiceNotes</code>. Type COPY and press Enter to copy, then paste with Ctrl+Shift+V in your editor. Open Pavucontrol to choose the microphone.</p>
+<p>Keep the server terminal open. Super+V opens a new note in the focused Terminator window. If the key is taken, use <code>cke-voice note</code>. Ctrl+C in the server terminal stops the session. Run <code>cke-voice desktop</code> next time.</p>
 <ul>
 <li>To use an existing SSH speech host, run <code>./install-voice --client</code> and then <code>cke-voice connect studio</code>. This skips downloading the local model.</li>
 <li>To inspect dependencies first, use <code>./install-voice --check</code>. To build without installing, use <code>./install-voice --build-only</code>.</li>
-<li>Without Git, sign in to GitHub and open a successful <a href="https://github.com/antshiv/LinuxUtilities/actions/workflows/reader-checks.yml">trusted main branch build</a>. Download the <code>cke-voice-deb</code> artifact, unzip it and run <code>sudo apt install ./cke-voice_0.2.0_all.deb</code> in that directory. Start <code>cke-voice</code> as your regular user to prepare the model. Weights and CKE are downloaded on demand.</li>
+<li>Without Git, sign in to GitHub and open a successful <a href="https://github.com/antshiv/LinuxUtilities/actions/workflows/reader-checks.yml">trusted main branch build</a>. Download the <code>cke-voice-deb</code> artifact, unzip it and run <code>bash start.sh</code> in that directory. Run as a regular user. Weights and CKE are downloaded on demand.</li>
 <li>Remove the application with <code>sudo apt remove cke-voice</code>. Per-user models and recordings remain in your home directory.</li>
 </ul>
 <h3>Manual setup without the package</h3>
