@@ -240,6 +240,7 @@ def main() -> int:
     parser.add_argument("--cke", type=Path, default=DEFAULT_CKE)
     parser.add_argument("--run-dir", type=Path, default=DEFAULT_RUN_DIR)
     parser.add_argument("--local-model", choices=voice_models.NAMES)
+    parser.add_argument("--copy-note", action="store_true")
     parser.add_argument("--server-model")
     parser.add_argument("--server-port", type=int, help="Use CKE on a local port or SSH forward")
     args = parser.parse_args()
@@ -323,11 +324,16 @@ def main() -> int:
             import voice_http
             instance, label, revision = voice_http.describe(args.server_port, args.server_model)
             server = f"http:{args.server_port}:{instance}"
+            if args.copy_note and revision == "whisper":
+                label = "CKE Whisper Base server"
             args.live = True
         mic = args.mic_target
         if not args.audio_file:
             if server:
-                input(f"{label} · Enter to stream microphone audio, Ctrl+C to cancel. ")
+                if args.copy_note:
+                    input(f"{label}  ·  Press Enter to start speaking  (Ctrl+C cancels) ")
+                else:
+                    input(f"{label} · Enter to stream microphone audio, Ctrl+C to cancel. ")
             elif local:
                 input(f"Local · {voice_models.NAMES[local]} · Enter to record, Ctrl+C to cancel. ")
             elif args.narrate:
@@ -423,6 +429,11 @@ def main() -> int:
             print(f"ASR report:       {report}")
         if args.narrate:
             print(narration_coverage(audio, report), flush=True)
+            return 0
+        if args.copy_note:
+            if input("Type COPY for clipboard, or Enter to keep the file › ").strip().upper() == "COPY":
+                subprocess.run(["xclip", "-selection", "clipboard", "-in"], input=transcript.rstrip("\r\n"),
+                               text=True, check=True, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return 0
         if args.window:
             send_to_window(transcript, args.window, args.submit)

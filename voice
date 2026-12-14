@@ -96,7 +96,7 @@ def prepare_whisper():
     invoke("version/v8/scripts/ck_run_v8.py", "audio", weights, "--run", run,
            "--wav", sample, "--output", base/"check.json")
     (base/"ready").write_text(sp.check_output(["git","-C",cke,"rev-parse","HEAD"], text=True))
-    print("Ready. Use ./voice for dictation or ./voice serve for the server.")
+    print("Whisper Base passed the local encoder and decoder check.")
 
 
 @contextlib.contextmanager
@@ -130,9 +130,11 @@ def connection(host, port):
 
 
 def main():
-    p = argparse.ArgumentParser(description="Speak to a Linux terminal using CKE")
+    p = argparse.ArgumentParser(description="Speak to a Linux terminal using CKE", epilog=(
+        "desktop starts a local server, opens Terminator and binds Super+V on X11. "
+        "Use note inside Terminator for a manual split while the server runs."))
     p.add_argument("command", nargs="?", default="record",
-                   choices=["record","menu","setup","serve","connect","pane","recover","models","speak","demo"])
+                   choices=["record","menu","setup","serve","connect","pane","recover","models","speak","demo","desktop","note"])
     p.add_argument("host", nargs="?", help="Optional SSH destination for connect")
     p.add_argument("--pane-id", help=argparse.SUPPRESS)
     p.add_argument("--ssh-session", help=argparse.SUPPRESS)
@@ -143,13 +145,22 @@ def main():
     p.add_argument("--text", help="Sentence for speak, defaults to standard input")
     p.add_argument("--output", type=Path, help="Save a new Kokoro WAV for speak or demo")
     a = p.parse_args()
+    hotkey = a.command == "desktop"
+    if hotkey:
+        if not os.environ.get("DISPLAY") or os.getenv("XDG_SESSION_TYPE") == "wayland":
+            p.error("Desktop mode requires an X11 session and Terminator")
+        if not shutil.which("terminator"):
+            p.error("Install Terminator or use cke-voice serve and cke-voice connect")
+        sp.run([desktop, "-c", "import Xlib, dbus"], check=True)
+        a.command = "serve"
+        a.model = a.model or "whisper"
     if a.tts and a.command not in ("setup","serve"):
         p.error("--tts requires setup or serve")
     if not 0 < a.tts_port < 65536 or ((a.tts or a.command == "demo") and a.port == a.tts_port):
         p.error("Use distinct valid ASR and TTS ports")
     if (a.text and a.command != "speak") or (a.output and a.command not in ("speak","demo")):
         p.error("--text is for speak and --output is for speak or demo")
-    if a.model and a.command not in ("setup", "serve", "record", "connect", "pane", "demo"):
+    if a.model and a.command not in ("setup", "serve", "record", "connect", "pane", "demo","note"):
         p.error("This command does not take a model")
     if a.command == "models":
         for key, label in {"whisper": "Whisper Base", **models.NAMES}.items():
@@ -198,13 +209,19 @@ def main():
     if a.command == "serve" and not a.model and not whisper_ready():
         a.model = next(iter(models.installed().values()), None)
     if a.command in ("setup","serve") or (a.command == "record" and (a.model or not (existing or models.installed()))):
+        if hotkey:
+            print("\n  CKE VOICE    /    Preparing local speech recognition", flush=True)
         setup(a.model or "whisper", a.tts)
     if a.command == "setup":
         return 0
     if a.command == "serve":
         catalog = models.server_catalog(a.model or "whisper", whisper_ready())
-        speech.serve(catalog, a.port, a.tts_port if a.tts else None)
+        speech.serve(catalog, a.port, a.tts_port if a.tts else None, desktop=hotkey)
         return 0
+    if a.command == "note":
+        xid = sp.check_output(["xdotool", "getactivewindow"], text=True).strip()
+        return sp.call([desktop, scripts/"voice_split.py", "--active-window", xid, "--note",
+                        "--port", str(a.port), "--server-model", a.model or "whisper"])
     if a.command in ("record", "connect", "pane"):
         if not shutil.which("pw-record"):
             raise ValueError("Install pipewire-bin and wireplumber for microphone capture")

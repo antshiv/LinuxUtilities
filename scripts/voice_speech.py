@@ -91,7 +91,7 @@ def speak(host, port, text, output):
         os.link(wav, output)
 
 
-def serve(catalog, port, speech_port=None):
+def serve(catalog, port, speech_port=None, desktop=False):
     def stop(signum, frame):
         raise SystemExit(128+signum)
     env = dict(os.environ)
@@ -103,14 +103,21 @@ def serve(catalog, port, speech_port=None):
             with socket.socket() as check:
                 check.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 check.bind(("127.0.0.1", number))
+    shortcut = intro = None
     children = []
     def start(*command):
-        children.append(sp.Popen(command, cwd=CKE, env=env))
+        if desktop:
+            with (HOME/f"server-{port}.log").open("a") as log:
+                children.append(sp.Popen(command, cwd=CKE, env=env, stdout=log, stderr=sp.STDOUT))
+        else:
+            children.append(sp.Popen(command, cwd=CKE, env=env))
     with tempfile.TemporaryDirectory(dir=HOME) as work:
         path = Path(work)/"catalog.json"
         path.write_text(json.dumps(catalog))
         previous = signal.signal(signal.SIGTERM, stop)
         try:
+            if desktop:
+                print(f"  Starting speech server   ·   {HOME}/server-{port}.log", flush=True)
             start(CKE/".venv/bin/python", "-m", "server.asr_http", "--catalog", path, "--port", str(port))
             if speech_port:
                 start(TTS, "-m", "server.kokoro_http", "--config", MODEL/"config.json",
@@ -137,11 +144,32 @@ def serve(catalog, port, speech_port=None):
                     print("ASR ready on loopback", port, "·", ", ".join(catalog["models"]), flush=True)
                     if speech_port:
                         print("Kokoro ready on loopback", speech_port, flush=True)
+                    if desktop:
+                        from voice_shortcut import Shortcut
+                        try:
+                            shortcut = Shortcut(port, catalog["default"])
+                        except ValueError as exc:
+                            print(exc, flush=True)
+                        else:
+                            print("\n  \033[1;32m● Ready\033[0m   Super+V in Terminator   ·   Ctrl+C here to stop\n"
+                                  "  Opening a practice note. The microphone waits for Enter.\n", flush=True)
+                        start_welcome = ["terminator", "-T", "CKE Voice", "-x", "/usr/bin/python3",
+                                         str(Path(__file__).with_name("voice_shortcut.py")), str(port),
+                                         catalog["default"], "bound" if shortcut else "manual"]
+                        intro = sp.Popen(start_welcome)
                     deadline = None
-                time.sleep(.25)
+                if desktop and not deadline and intro is not None and intro.poll() is not None:
+                    if intro.returncode:
+                        print("Open Terminator and use Super+V or cke-voice note.", flush=True)
+                    intro = None
+                if shortcut:
+                    shortcut.poll()
+                time.sleep(.04 if shortcut else .25)
             raise ValueError("A CKE service exited. Check its log and port availability.")
         finally:
             signal.signal(signal.SIGTERM, previous)
+            if shortcut:
+                shortcut.close()
             for process in children:
                 if process.poll() is None:
                     process.terminate()

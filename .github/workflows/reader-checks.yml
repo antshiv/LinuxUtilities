@@ -20,7 +20,7 @@ jobs:
       - name: Test the accessibility workspace
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends terminator python3-dbus python3-numpy python3-pexpect xvfb xauth
+          sudo apt-get install -y --no-install-recommends terminator python3-xlib python3-dbus python3-numpy python3-pexpect xvfb xauth
           xvfb-run -a /usr/bin/python3 -m unittest discover -s tests -p '*_test.py'
       - name: Build and smoke-test the CKE Voice package
         run: |
@@ -34,7 +34,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: cke-voice-deb
-          path: build/cke-voice_*.deb
+          path: |
+            build/cke-voice_*.deb
+            build/start.sh
           if-no-files-found: error
       - name: Documentation policy
         if: github.event_name == 'pull_request'
