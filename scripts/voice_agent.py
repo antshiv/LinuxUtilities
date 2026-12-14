@@ -406,6 +406,76 @@ def technical_dictation(text: str) -> str:
     return "".join(parts)
 
 
+def decoder_loop(text):
+    # A short phrase repeated many times can exhaust Whisper's token budget.
+    words = re.findall(r"[\w-]+", text.casefold())
+    for size in range(1, 7):
+        for i in range(len(words) - 8 * size + 1):
+            if words[i:i+size] * 8 == words[i:i+8*size]:
+                return True
+    return False
+
+
+def retry_windows(audio, report, data, decode):
+    """Re-decode suspect audio once. Preserve the original CKE report."""
+    segments = data.get("segments") or []
+    def suspect(d):
+        return d.get("stop") == "max_tokens" or decoder_loop(d.get("transcript_text", ""))
+    if not segments and suspect(data["decoder"]):
+        with wave.open(str(audio), "rb") as wav:
+            segments = [dict(source_frame_start=0, source_frame_consumed_end=wav.getnframes(),
+                             decoder=data["decoder"])]
+    if not any(suspect(s["decoder"]) for s in segments):
+        if decoder_loop(data["decoder"]["transcript_text"]):
+            raise VoiceError("Unresolved Whisper repetition. Review the recording before sending.")
+        return data["decoder"]["transcript_text"]
+    pieces, retries = [], []
+    with wave.open(str(audio), "rb") as src, tempfile.TemporaryDirectory() as temp:
+        rate, cursor = src.getframerate(), 0
+        if (src.getnchannels(), src.getsampwidth(), rate) != (1, 2, 16000):
+            raise VoiceError("Cannot safely retry this audio format.")
+        for seg in segments:
+            start, end = seg["source_frame_start"], seg["source_frame_consumed_end"]
+            if start != cursor or not start < end <= src.getnframes():
+                raise VoiceError("Incomplete Whisper coverage. Review the recording.")
+            cursor = end
+            dec = seg["decoder"]
+            if not suspect(dec):
+                pieces.append(dec["transcript_text"].strip())
+                continue
+            print(f"Whisper stalled at {start/rate:.1f}–{end/rate:.1f}s. Retrying shorter windows.", flush=True)
+            src.setpos(start)
+            pcm = src.readframes(end-start)
+            if len(pcm) != 2*(end-start) or end-start < rate:
+                raise VoiceError("Insufficient audio to retry Whisper.")
+            # Choose a low-energy 100 ms interval near the middle of the window.
+            samples = array("h", pcm)
+            half = rate//20
+            cuts = range(len(samples)*2//5, len(samples)*3//5, rate//100)
+            split = min(cuts, key=lambda i: sum(x*x for x in samples[i-half:i+half]))
+            for lo, hi in ((0, split), (split, end-start)):
+                sample = Path(temp)/"part.wav"
+                output = Path(temp)/f"part-{start+lo}.json"
+                with wave.open(str(sample), "wb") as part:
+                    part.setparams(src.getparams())
+                    part.writeframes(pcm[2*lo:2*hi])
+                d = decode(sample, output)["decoder"]
+                text = d["transcript_text"].strip()
+                if not text or d.get("stop") != "eos" or suspect(d):
+                    raise VoiceError(f"Whisper retry failed at {(start+lo)/rate:.1f}s. Review {audio}.")
+                pieces.append(text)
+                retries.append(dict(start=start+lo, end=start+hi, text=text))
+        if cursor != src.getnframes() or not all(pieces) or decoder_loop(" ".join(pieces)):
+            raise VoiceError("Uncertain Whisper recovery. Review the recording before sending.")
+    result = " ".join(pieces)
+    sidecar = report.with_suffix(".retry.json")
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=report.parent, delete=False) as f:
+        json.dump(dict(retries=retries, transcript_text=result), f, ensure_ascii=False)
+    Path(f.name).replace(sidecar)
+    print(f"Recovered from audio. Review the transcript before sending. Details in {sidecar}", flush=True)
+    return result
+
+
 def transcribe(audio: Path, report: Path, cke: Path, model: str, run_dir: Path, *, verbatim: bool = False) -> str:
     if model != DEFAULT_MODEL:
         raise VoiceError("Prepared voice loop currently supports Whisper Base only")
@@ -427,15 +497,18 @@ def transcribe(audio: Path, report: Path, cke: Path, model: str, run_dir: Path, 
     # For multi-window audio, advance from Whisper's decoded time boundaries.
     # A decoder that ends early can otherwise skip the rest of a 30-second window.
     seek_options = ["--timestamps"] if duration > 30 else []
-    run_checked([str(python), str(runner), "run",
-                 "--encoder-run-dir", str(encoder), "--decoder-run-dir", str(decoder),
-                 "--wav", str(audio), "--language", "en", "--task", "transcribe",
-                 *seek_options, "--max-tokens", "224", "--output", str(report)],
-                timeout=max(600, math.ceil(duration * 3) + 120))
+    def decode(sample, output):
+        run_checked([str(python), str(runner), "run",
+                     "--encoder-run-dir", str(encoder), "--decoder-run-dir", str(decoder),
+                     "--wav", str(sample), "--language", "en", "--task", "transcribe",
+                     *(seek_options if sample == audio else []), "--max-tokens", "224", "--output", str(output)],
+                    timeout=max(600, math.ceil(duration * 3) + 120))
+        return json.loads(output.read_text(encoding="utf-8"))
+
     try:
-        data = json.loads(report.read_text(encoding="utf-8"))
-        transcript = data["decoder"]["transcript_text"]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+        data = decode(audio, report)
+        transcript = retry_windows(audio, report, data, decode)
+    except (OSError, ValueError, KeyError, TypeError, EOFError, wave.Error) as exc:
         raise VoiceError("CKE produced no readable transcript report") from exc
     if not isinstance(transcript, str) or not transcript.strip():
         raise VoiceError("CKE returned an empty transcript")

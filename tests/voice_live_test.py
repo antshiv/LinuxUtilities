@@ -106,7 +106,7 @@ class LiveTest(unittest.TestCase):
                 def fallback(audio,report,*args,**kwargs):
                     report.write_text(json.dumps({"decoder":{"transcript_text":"batch"}}))
                     return "batch"
-                worker = Mock()
+                worker = Mock(failure_reason="timeout" if mode=="failed" else None)
                 worker.finish.side_effect = complete
                 worker.line.return_value = "draft"
                 with patch.object(sys,'argv',['voice_note','--out-dir',directory,'--pane-id','test']), \

@@ -410,12 +410,18 @@ def main() -> int:
         requested = label if server else MODELS.get(remote_model, "Whisper Base")
         actual = requested if live_text else "Whisper Base"
         elapsed = round(time.monotonic() - stopped, 2)
+        retry = report.with_suffix(".retry.json")
+        recovered = not live_text and retry.is_file()
         atomic(note_dir/"asr.json", dict(engine_revision="server" if args.server_port and live_text else revision or "custom or legacy",
                requested=requested, model=actual,
-               live=bool(live_text), fallback=bool(live and not live_text), finish_seconds=elapsed))
+               live=bool(live_text), fallback=bool(live and not live_text), finish_seconds=elapsed,
+               fallback_reason=getattr(live, "failure_reason", None), retried_windows=recovered))
         print(tone(f"✓ {actual}  ·  {elapsed:.2f}s to finish", "1;32"))
         transcript_path.write_text(transcript + "\n", encoding="utf-8")
-        raw = json.loads(report.read_text(encoding="utf-8"))["decoder"]["transcript_text"].strip()
+        if recovered:
+            raw = json.loads(retry.read_text(encoding="utf-8"))["transcript_text"].strip()
+        else:
+            raw = json.loads(report.read_text(encoding="utf-8"))["decoder"]["transcript_text"].strip()
         if raw != transcript:
             raw_path = note_dir / "transcript.raw.txt"
             raw_path.write_text(raw + "\n", encoding="utf-8")
