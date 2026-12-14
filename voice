@@ -98,7 +98,7 @@ def connection(host, port):
 def main():
     p = argparse.ArgumentParser(description="Speak to a Linux terminal using CKE Whisper Base")
     p.add_argument("command", nargs="?", default="record",
-                   choices=["record","setup","serve","connect","pane","recover"])
+                   choices=["record","menu","setup","serve","connect","pane","recover"])
     p.add_argument("host", nargs="?", help="Optional SSH destination for connect")
     p.add_argument("--pane-id", help=argparse.SUPPRESS)
     p.add_argument("--ssh-session", help=argparse.SUPPRESS)
@@ -126,6 +126,10 @@ def main():
                 sp.run(["xclip","-selection","clipboard","-in"],input=text,text=True,check=True)
         return 0
     existing = (Path.home()/".local/share/voice-cke/current/verified.json").is_file()
+    if a.command == "menu":
+        if not sys.stdin.isatty():
+            raise ValueError("The application launcher requires an interactive terminal")
+        a.command = "record"
     if a.command in ("setup","serve") or (a.command == "record" and not existing):
         setup()
     if a.command == "setup":
@@ -157,7 +161,10 @@ def main():
 
 if __name__ == "__main__":
     try:
-        sys.exit(main())
+        status = main()
+        if sys.argv[1:] == ["menu"] and sys.stdin.isatty():
+            input("Press Enter to close. ")
+        sys.exit(status)
     except KeyboardInterrupt:
         sys.exit(130)
     except (OSError, ValueError, sp.SubprocessError) as exc:

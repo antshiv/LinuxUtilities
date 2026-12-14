@@ -3,7 +3,17 @@
 <main class="container">
 <h1>Dictate to a terminal and hear the reply</h1>
 <p>I use this when I have several terminal panes open and want to talk to the agent in just one of them. Start with a microphone check. Once you can hear your own test recording, try a local transcript. Add the agent shortcuts and speech service when you want the round trip.</p>
-<h2 id="quickstart">Start with one command</h2>
+<h2 id="quickstart">Install CKE Voice</h2>
+<p>On a Debian-based desktop with Git, sudo and PipeWire, run the following as your regular user. If you already have the repository, run <code>./install-voice</code> inside it.</p>
+<pre><code>git clone --depth 1 https://github.com/antshiv/LinuxUtilities.git &amp;&amp; LinuxUtilities/install-voice</code></pre>
+<p>The installer builds a Debian package locally. Review the APT transaction. Only package installation uses sudo. The first run downloads CKE, the CPU conversion tools and Whisper Base and opens the picker. Press Enter to start recording. Next time use the CKE Voice application menu entry or <code>cke-voice</code> in any terminal. To open a split from a window manager shortcut, bind <code>/usr/bin/cke-voice pane</code> to Super+V in your own configuration.</p>
+<ul>
+<li>To use an existing SSH speech host, run <code>./install-voice --client</code> and then <code>cke-voice connect studio</code>. This skips downloading the local model.</li>
+<li>To inspect dependencies first, use <code>./install-voice --check</code>. To build without installing, use <code>./install-voice --build-only</code>.</li>
+<li>Without Git, sign in to GitHub and open a successful <a href="https://github.com/antshiv/LinuxUtilities/actions/workflows/reader-checks.yml">trusted main branch build</a>. Download the <code>cke-voice-deb</code> artifact, unzip it and run <code>sudo apt install ./cke-voice_0.1.0_all.deb</code> in that directory. Start <code>cke-voice</code> as your regular user to prepare the model. The package does not bundle weights or a speech service.</li>
+<li>Remove the application with <code>sudo apt remove cke-voice</code>. Per-user models and recordings remain in your home directory.</li>
+</ul>
+<h3>Manual setup without the package</h3>
 <p>On Debian or Ubuntu, install missing prerequisites for the standalone recorder and local CPU build. Use a desktop session with PipeWire and WirePlumber running.</p>
 <pre><code>sudo apt install git build-essential python3-venv python3-dbus python3-numpy pipewire-bin wireplumber pulseaudio-utils xclip
 git clone https://github.com/antshiv/LinuxUtilities.git &amp;&amp; cd LinuxUtilities &amp;&amp; ./voice</code></pre>

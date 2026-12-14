@@ -1,0 +1,83 @@
+#!/bin/bash
+# Build with the checkout's files only. Only APT runs as root.
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")"
+mode=${1:---install}
+case "$mode" in
+    --install|--client|--build-only|--check) ;;
+    -h|--help)
+        echo 'Usage: ./install-voice [--install | --client | --build-only | --check]'
+        echo 'Default: install the Debian package, prepare Whisper Base and open the picker.'
+        echo '--client skips the local model download. --check simulates APT only.'
+        exit 0 ;;
+    *) echo "Unknown option: $mode" >&2; exit 2 ;;
+esac
+if [[ $mode == --install && $EUID == 0 ]]; then
+    echo "Run as your desktop user. The installer invokes sudo only for APT." >&2
+    exit 1
+fi
+if ! command -v dpkg-deb >/dev/null; then
+    echo "The installer needs a Debian-based system. See ./voice --help for manual setup." >&2
+    exit 1
+fi
+umask 022
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+root="$tmp/root"
+app="$root/usr/lib/cke-voice"
+mkdir -p "$root/DEBIAN" "$root/usr/bin" "$app/scripts" "$app/assets"
+cat > "$root/DEBIAN/control" <<'CONTROL'
+Package: cke-voice
+Version: 0.1.0
+Architecture: all
+Section: sound
+Priority: optional
+Maintainer: LinuxUtilities contributors <antshiv@users.noreply.github.com>
+Homepage: https://github.com/antshiv/LinuxUtilities
+Depends: python3 (>= 3.10), python3-venv, python3-dbus, python3-numpy, ca-certificates, git, build-essential, pipewire-bin, wireplumber, pulseaudio-utils, openssh-client, xclip, xdotool, wmctrl, libnotify-bin
+Suggests: terminator, mpv
+Description: Linux terminal dictation with C-Kernel-Engine
+ Record locally, connect to Whisper through SSH or recover a recent note.
+ First local use downloads CKE and Whisper Base into the user's home.
+CONTROL
+install -m755 voice "$app/voice"
+# Use the system Python that owns the APT-installed D-Bus bindings.
+sed -i '1c#!/usr/bin/python3' "$app/voice"
+ln -s ../lib/cke-voice/voice "$root/usr/bin/cke-voice"
+install -m644 scripts/voice_{agent,http,live,note,picker,ryzen,send_pane,split,terminator_targets}.py \
+    scripts/{agent_reply_ledger,agent_summary_inbox,cke_summary_reader,summary_script_player,terminal_speech_player,terminator_pane_titles}.py \
+    scripts/summary_player.lua "$app/scripts/"
+install -m755 scripts/{audio_bt_profile,test_terminator_send}.sh "$app/scripts/"
+install -m644 assets/summary_script_player.html "$app/assets/"
+mkdir -p "$root/usr/share/applications"
+cat > "$root/usr/share/applications/cke-voice.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=CKE Voice
+Comment=Dictate a note with local Whisper Base
+Icon=audio-input-microphone
+Exec=/usr/bin/cke-voice menu
+Terminal=true
+Categories=Utility;Accessibility;
+DESKTOP
+deb=cke-voice_0.1.0_all.deb
+dpkg-deb --root-owner-group --build "$root" "$tmp/$deb"
+if [[ $mode == --build-only ]]; then
+    mkdir -p build
+    install -m644 "$tmp/$deb" "build/$deb"
+    echo "$PWD/build/$deb"
+    exit 0
+fi
+chmod 711 "$tmp"
+if [[ $mode == --check ]]; then
+    apt-get -s --no-remove install "$tmp/$deb"
+    exit 0
+fi
+echo 'APT will show the desktop and build dependencies before installation.'
+sudo apt-get --no-remove install --reinstall "$tmp/$deb"
+if [[ $mode == --client ]]; then
+    echo 'Ready. Run cke-voice connect YOUR_SSH_HOST to use an existing server.'
+    exit 0
+fi
+echo 'Starting CKE Voice. The first CPU build downloads several GB and may take a few minutes.'
+/usr/bin/cke-voice

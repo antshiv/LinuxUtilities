@@ -15,13 +15,17 @@ The primary objective is to streamline daily tasks, automate repetitive actions,
 
 ### Talk to your terminal
 
-On Linux with the [desktop dependencies](docs/_pages/voice-workspace.html#quickstart) installed, run this from a terminal.
+On **Linux Mint, Ubuntu or Debian** with Git, sudo and a working PipeWire desktop, start in a directory without an existing LinuxUtilities checkout.
 
 ```bash
-git clone https://github.com/antshiv/LinuxUtilities.git && cd LinuxUtilities && ./voice
+git clone --depth 1 https://github.com/antshiv/LinuxUtilities.git && LinuxUtilities/install-voice
 ```
 
-The first run fetches C-Kernel-Engine and Whisper Base, builds the CPU runtime in your home directory and opens the picker. Allow a few minutes and several GB of disk space. Press Enter to record and Enter again to stop. Standalone dictation saves a file without sending anything to an agent.
+Already cloned? Run `./install-voice`. APT installs the desktop and build dependencies after you approve the transaction. The installer then runs as your regular user, fetches C-Kernel-Engine and Whisper Base, compiles the CPU runtime, checks it and opens the picker. Allow several minutes and several GB on first use. Press Enter to record and Enter again to stop.
+
+Next time, open **CKE Voice** from the applications menu or run `cke-voice` from any folder. The standalone recorder saves a file without submitting text to an agent. For an existing speech server, use `./install-voice --client` followed by `cke-voice connect studio` with your SSH alias.
+
+[Package download, removal and manual setup](docs/_pages/voice-workspace.html#quickstart). The commands below also work from a checkout with the prerequisites installed. After package installation, replace `./voice` with `cke-voice`.
 
 | Command | What it does |
 | --- | --- |
