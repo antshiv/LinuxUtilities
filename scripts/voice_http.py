@@ -24,12 +24,24 @@ def identity(port):
     from voice_models import NAMES
     info = request(port, "/health")
     caps = info.get("capabilities", {})
+    schema = caps.get("schema")
+    model = info.get("model")
+    if schema == "cke.whisper.capabilities.v1":
+        label = "Whisper"
+    elif schema == "linuxutilities.cke.asr.v1" and model in NAMES:
+        label = NAMES[model]
+    elif schema == "cke.asr.capabilities.v1" and model in info.get("models", []):
+        if info.get("model_family") == "whisper":
+            label = "Whisper"
+        elif model in NAMES and info.get("model_family") == family(model):
+            label = NAMES[model]
+        else:
+            raise ValueError("Unknown CKE ASR model")
+    else:
+        raise ValueError("Unknown CKE ASR service")
     if (not info.get("ready") or not info.get("service_instance_id")
-            or not (caps.get("schema") == "cke.whisper.capabilities.v1" or
-                    (caps.get("schema") == "linuxutilities.cke.asr.v1" and info.get("model") in NAMES))
             or caps.get("audio", {}).get("max_seconds", 0) < 28):
         raise ValueError("Expected a ready CKE server supporting 28-second windows")
-    label = NAMES[info["model"]] if caps["schema"] == "linuxutilities.cke.asr.v1" else "Whisper"
     return info["service_instance_id"], "CKE " + label + " server"
 
 
@@ -49,6 +61,13 @@ def decode(path, port, instance):
             {"transcript_text": obj["text"], "stop": "eos"})
 
 
+def family(key):
+    from voice_models import V2
+    if key in V2:
+        return "cohere_asr_v2"
+    return {"cohere": "cohere_transcribe", "parakeet": "parakeet_tdt"}[key]
+
+
 def serve(port, key):
     """Called inside CKE's environment. Share its HTTP queue and WAV validation."""
     from pathlib import Path
@@ -60,6 +79,14 @@ def serve(port, key):
     from server.whisper_http import create_app
     import voice_models
 
+    if (Path.cwd() / "server/asr_http.py").is_file():
+        from server.asr_http import create_asr_app
+        spec = {"family": family(key), "directory": str(voice_models.HOME/"engines"/key)}
+        app = create_asr_app({"default": key, "models": {key: spec}})
+        uvicorn.run(app, host="127.0.0.1", port=port, access_log=False)
+        return
+
+    # Keep existing installations working until their CKE checkout is upgraded.
     class Backend:
         def __init__(self):
             stamp = json.loads((voice_models.HOME/"engines"/key/"ready.json").read_text())
