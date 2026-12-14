@@ -21,14 +21,17 @@ from summary_script_player import checked_cues, checked_span, render
 
 def speech_command(source, request_id):
     payload = json.dumps({"text": source, "seed": 7, "technical_mode": "natural"}).encode()
-    remote = shlex.join([
-        "curl", "--no-buffer", "--fail-with-body", "--silent", "--show-error", "--max-time", "600",
+    command = [
+        "curl", "--noproxy", "*", "--no-buffer", "--fail-with-body", "--silent", "--show-error", "--max-time", "600",
         "-H", "Content-Type: application/json",
         "-H", f"X-CKE-Request-ID: {request_id}", "--data-binary", "@-",
         os.environ.get("LINUXUTILS_KOKORO_URL", "http://127.0.0.1:8111/audio/speech"),
-    ])
+    ]
+    host = os.environ.get("LINUXUTILS_KOKORO_SSH_HOST", "")
+    if not host:
+        return command, payload
     return (["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--",
-             os.environ.get("LINUXUTILS_KOKORO_SSH_HOST", "p3"), remote], payload)
+             host, shlex.join(command)], payload)
 
 
 def request_speech(source, request_id):

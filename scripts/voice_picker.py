@@ -1,14 +1,27 @@
 """Small keyboard picker for Super+V. No audio or network activity here."""
 import curses
+import voice_models
+from pathlib import Path
 import os
 import sys
 from voice_ryzen import MODELS
+
+
+def whisper_available():
+    paths = (voice_models.HOME/"run", Path.home()/".cache/ck-engine-v8/models/whisper-base-local",
+             Path.home()/".local/share/voice-cke/current")
+    return any(all((path/role/"libmodel.so").is_file() for role in ("encoder", "decoder"))
+               for path in paths)
 
 
 def choices(allow_remote, query=""):
     rows = [("", "Whisper Base", "Voice note"),
             ("b", "Whisper Base", "Batch"),
             ("n", "Whisper Base", "Long narration")]
+    installed = voice_models.installed()
+    if installed and not whisper_available():
+        rows = []
+    rows.extend((key, voice_models.NAMES[name], "Live") for key, name in installed.items())
     if allow_remote:
         rows.extend((key, name, "Live") for key, name in MODELS.items())
     words = query.lower().split()
@@ -57,7 +70,7 @@ def _menu(screen, allow_remote, revision):
             first = max(0, pos-count+1)
             for i, (key, name, purpose) in enumerate(rows[first:first+count], first):
                 remote = key in MODELS
-                label = name if remote else ("Whisper · " + purpose)
+                label = name if remote or key in voice_models.KEYS else ("Whisper · " + purpose)
                 if w < 40:
                     label = {"m": "Cohere 2 Nano", "c": "Cohere 2 (2B)",
                              "n": "Long narration", "": "Whisper Base"}.get(key, label)
@@ -112,7 +125,7 @@ def _menu(screen, allow_remote, revision):
             char = chr(k).lower()
             if query is not None:
                 query, pos = (query + char)[:60], 0
-            elif char in ("b", "n", *MODELS):
+            elif char in ("b", "n", *MODELS, *voice_models.KEYS):
                 for index, row in enumerate(rows):
                     if row[0] == char:
                         pos = index

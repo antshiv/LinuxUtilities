@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""LinuxUtilities voice entry point. Run ./voice --help for options."""
+import argparse
+import contextlib
+import fcntl
+import json
+import shutil
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess as sp
+import sys
+import time
+import wave
+
+scripts = Path(__file__).resolve().parent/"scripts"
+sys.path.insert(0, str(scripts))
+from voice_http import health
+import voice_models as models
+import voice_speech as speech
+
+base = Path(os.environ.get("VOICE_HOME", Path.home()/".local/share/linuxutilities/voice")).expanduser().resolve()
+cke, run = base/"cke", base/"run"
+py = cke/".venv/bin/python"
+desktop = "/usr/bin/python3"
+
+
+def setup(key="whisper", tts=False):
+    base.mkdir(parents=True, exist_ok=True)
+    with (base/".setup.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if (cke/".git").exists() and not (cke/"server/asr_http.py").is_file():
+            origin = sp.check_output(["git", "-C", cke, "remote", "get-url", "origin"], text=True).strip()
+            if origin != "https://github.com/C-Kernel-Engine/C-Kernel-Engine.git":
+                raise ValueError("Update the custom CKE checkout to include CKE #1600")
+            sp.run(["git", "-C", cke, "pull", "--ff-only", "origin", "main"], check=True)
+        prepare(key)
+        if tts:
+            speech.prepare_tts()
+
+
+def prepare(key):
+    if key != "whisper":
+        if models.ready(key):
+            return
+        models.preflight(key)
+    elif whisper_ready():
+        return
+    prepare_engine(key)
+    if key != "whisper":
+        models.install(key)
+    else:
+        prepare_whisper()
+
+
+def whisper_ready():
+    return py.exists() and (base/"ready").is_file() and all((run/r/"libmodel.so").is_file() for r in ("encoder", "decoder"))
+
+
+def prepare_engine(key):
+    missing = [exe for exe in ("git", "make", "gcc") if not shutil.which(exe)]
+    if missing:
+        raise ValueError("Install required build tools: " + ", ".join(missing))
+    print("1/3  Download C-Kernel-Engine", flush=True)
+    if not (cke/".git").exists():
+        sp.run(["git", "clone", "--depth=1", "https://github.com/C-Kernel-Engine/C-Kernel-Engine.git", cke], check=True)
+    if not py.exists():
+        sp.run([sys.executable, "-m", "venv", cke/".venv"], check=True)
+    def invoke(*cmd):
+        sp.run([py, *cmd], cwd=cke, check=True)
+    print("2/3  Install CPU conversion tools", flush=True)
+    if key != "cohere":
+        invoke("-m", "pip", "install", "--no-cache-dir", "--index-url", "https://download.pytorch.org/whl/cpu", "torch")
+    invoke("-m", "pip", "install", "numpy", "safetensors", "requests", "tqdm", "jsonschema", "huggingface_hub",
+           "gguf", "tokenizers", "tiktoken", "fastapi", "uvicorn")
+    os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+    os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "120")
+    if key != "whisper":
+        print("3/3  Fetch weights, build and test", models.NAMES[key], flush=True)
+
+
+def prepare_whisper():
+    def invoke(*cmd):
+        sp.run([py, *cmd], cwd=cke, check=True)
+    weights = base/"models/openai--whisper-base"
+    invoke("-c", "from huggingface_hub import snapshot_download; import sys; "
+           "snapshot_download('openai/whisper-base',local_dir=sys.argv[1],"
+           "allow_patterns=['*.json','*.txt','model.safetensors'])", weights)
+    print("3/3  Build CKE and test the encoder and decoder", flush=True)
+    sample = base/"silence.wav"
+    with wave.open(str(sample), "wb") as f:
+        f.setparams((1, 2, 16000, 0, "NONE", ""))
+        f.writeframes(bytes(32000))
+    os.environ.update(CK_CACHE_DIR=str(base/"models"), CK_ENABLE_OPENMP="1")
+    invoke("version/v8/scripts/ck_run_v8.py", "audio", weights, "--run", run,
+           "--wav", sample, "--output", base/"check.json")
+    (base/"ready").write_text(sp.check_output(["git","-C",cke,"rev-parse","HEAD"], text=True))
+    print("Ready. Use ./voice for dictation or ./voice serve for the server.")
+
+
+@contextlib.contextmanager
+def connection(host, port):
+    if not host:
+        health(port)
+        yield port
+        return
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*", host):
+        raise ValueError("Use an SSH alias or user@host")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        local = sock.getsockname()[1]
+    tunnel = sp.Popen(["ssh", "-NT", "-oExitOnForwardFailure=yes", "-oConnectTimeout=8",
+                       "-L", f"127.0.0.1:{local}:127.0.0.1:{port}", host])
+    try:
+        for _ in range(120):
+            if tunnel.poll() is not None:
+                raise ValueError("SSH tunnel closed")
+            try:
+                health(local)
+                break
+            except OSError:
+                time.sleep(.25)
+        else:
+            raise ValueError("CKE server did not respond")
+        yield local
+    finally:
+        tunnel.terminate()
+        tunnel.wait()
+
+
+def main():
+    p = argparse.ArgumentParser(description="Speak to a Linux terminal using CKE")
+    p.add_argument("command", nargs="?", default="record",
+                   choices=["record","menu","setup","serve","connect","pane","recover","models","speak","demo"])
+    p.add_argument("host", nargs="?", help="Optional SSH destination for connect")
+    p.add_argument("--pane-id", help=argparse.SUPPRESS)
+    p.add_argument("--ssh-session", help=argparse.SUPPRESS)
+    p.add_argument("--port", type=int, default=8110)
+    p.add_argument("--model", choices=["whisper", *models.NAMES], help="Install, serve, record or request a server model")
+    p.add_argument("--tts", action="store_true", help="Also install Kokoro and serve spoken replies")
+    p.add_argument("--tts-port", type=int, default=8111)
+    p.add_argument("--text", help="Sentence for speak, defaults to standard input")
+    p.add_argument("--output", type=Path, help="Save a new Kokoro WAV for speak or demo")
+    a = p.parse_args()
+    if a.tts and a.command not in ("setup","serve"):
+        p.error("--tts requires setup or serve")
+    if not 0 < a.tts_port < 65536 or ((a.tts or a.command == "demo") and a.port == a.tts_port):
+        p.error("Use distinct valid ASR and TTS ports")
+    if (a.text and a.command != "speak") or (a.output and a.command not in ("speak","demo")):
+        p.error("--text is for speak and --output is for speak or demo")
+    if a.model and a.command not in ("setup", "serve", "record", "connect", "pane", "demo"):
+        p.error("This command does not take a model")
+    if a.command == "models":
+        for key, label in {"whisper": "Whisper Base", **models.NAMES}.items():
+            ready = whisper_ready() if key == "whisper" else models.ready(key)
+            print(f"{key:14} {label:22}", "ready" if ready else f"setup --model {key}")
+        print("kokoro         Speech output         ", "ready" if speech.tts_ready() else "setup --tts")
+        return 0
+    if a.host and a.command not in ("connect", "pane", "speak", "demo") or not 0 < a.port < 65536:
+        p.error("Only connect, pane, speak and demo accept an SSH host. Use a TCP port from 1 to 65535.")
+    os.umask(0o077)
+    os.environ["VOICE_HOME"] = str(base)
+    if a.host and not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*", a.host):
+        p.error("Use a valid SSH alias or user@host")
+    if a.output and a.output.exists():
+        raise ValueError("Choose a new output file")
+    if a.command == "speak":
+        speech.speak(a.host, a.tts_port, a.text if a.text is not None else sys.stdin.read().strip(), a.output)
+        if a.output:
+            print(a.output.resolve())
+        return 0
+    if a.command == "demo":
+        with connection(a.host, a.port) as local:
+            speech.demo(a.host, a.tts_port, local, a.model, a.output)
+        return 0
+    if a.command == "recover":
+        files = sorted((Path.home()/"VoiceNotes").glob("*/transcript.txt"),
+                       key=lambda f: f.stat().st_mtime, reverse=True)[:8]
+        if not files:
+            raise ValueError("No saved transcripts")
+        for n, f in enumerate(files, 1):
+            print(n, f.parent.name, f.stat().st_size, "bytes")
+        n = input("Review number (Enter cancels) › ")
+        if n in map(str, range(1,len(files)+1)):
+            f = files[int(n)-1]
+            print(f)
+            text = f.read_text().rstrip("\r\n")
+            print("".join(ch for ch in text if ch.isprintable() or ch == "\n"))
+            if input("Type COPY to copy without sending › ") == "COPY":
+                sp.run(["xclip","-selection","clipboard","-in"],input=text,text=True,check=True)
+        return 0
+    existing = (Path.home()/".local/share/voice-cke/current/verified.json").is_file()
+    if a.command == "menu":
+        if not sys.stdin.isatty():
+            raise ValueError("The application launcher requires an interactive terminal")
+        a.command = "record"
+    if a.command == "serve" and not a.model and not whisper_ready():
+        a.model = next(iter(models.installed().values()), None)
+    if a.command in ("setup","serve") or (a.command == "record" and (a.model or not (existing or models.installed()))):
+        setup(a.model or "whisper", a.tts)
+    if a.command == "setup":
+        return 0
+    if a.command == "serve":
+        catalog = models.server_catalog(a.model or "whisper", whisper_ready())
+        speech.serve(catalog, a.port, a.tts_port if a.tts else None)
+        return 0
+    if a.command in ("record", "connect", "pane"):
+        if not shutil.which("pw-record"):
+            raise ValueError("Install pipewire-bin and wireplumber for microphone capture")
+        sp.run([desktop, "-c", "import dbus, numpy"], check=True)
+    if a.command == "pane":
+        xid = sp.check_output(["xdotool","getactivewindow"], text=True).strip()
+        args = ["--port", str(a.port), "--tts-port", str(a.tts_port)]
+        if a.host:
+            args += ["--server", a.host]
+        if a.model:
+            args += ["--server-model", a.model]
+        return sp.call([desktop, scripts/"voice_split.py", "--active-window", xid, *args])
+    cmd = [desktop, scripts/"voice_note.py", "--live", "--allow-default-mic"]
+    if a.command == "record" and a.model in models.NAMES:
+        cmd += ["--local-model", a.model]
+    if whisper_ready():
+        cmd += ["--cke", cke, "--run-dir", run]
+    if a.command == "connect":
+        if a.model:
+            cmd.extend(["--server-model", a.model])
+        if a.pane_id:
+            os.environ.setdefault("LINUXUTILS_KOKORO_SSH_HOST", a.host or "")
+            os.environ.setdefault("LINUXUTILS_KOKORO_URL", f"http://127.0.0.1:{a.tts_port}/audio/speech")
+            cmd.extend(["--pane-id", a.pane_id])
+            cmd.extend(["--ssh-session", a.ssh_session] if a.ssh_session else ["--read-reply"])
+        with connection(a.host, a.port) as local:
+            print("Audio destination:", a.host or "local CKE", "port", a.port, flush=True)
+            return sp.call(cmd+["--server-port", str(local)])
+    return sp.call(cmd)
+
+
+if __name__ == "__main__":
+    try:
+        status = main()
+        if sys.argv[1:] == ["menu"] and sys.stdin.isatty():
+            input("Press Enter to close. ")
+        sys.exit(status)
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except (OSError, ValueError, sp.SubprocessError) as exc:
+        sys.exit(f"Voice setup or connection failed: {exc}")
