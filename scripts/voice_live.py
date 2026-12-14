@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""One CKE ASR session per note. Only completed audio can become a message."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import select
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import wave
+
+RATE = 16000
+BLOCK = RATE // 50  # 20 ms
+LIMIT = 28 * RATE
+
+
+def read_pcm(path, start, final):
+    """pw-record patches the RIFF sizes on close. Ignore the provisional data length."""
+    try:
+        with path.open("rb") as f:
+            header = f.read(4096)
+            if header[:4] != b"RIFF" or header[8:12] != b"WAVE":
+                raise ValueError("Waiting for WAV")
+            pos = 12
+            while pos + 8 <= len(header) and header[pos:pos+4] != b"data":
+                size = int.from_bytes(header[pos+4:pos+8], "little")
+                pos += 8 + size + size % 2
+            if pos + 8 > len(header):
+                raise ValueError("Missing data chunk")
+            f.seek(pos + 8 + 2 * start)
+            data = f.read(2 * LIMIT)
+        if final:
+            with wave.open(str(path)) as audio:
+                if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, RATE):
+                    raise ValueError("Expected mono PCM16 at 16 kHz")
+                remaining = audio.getnframes() - start
+                if remaining < 0 or len(data) < 2 * min(remaining, LIMIT):
+                    raise ValueError("Truncated audio")
+                data = data[:2 * remaining]
+        return data[:len(data)//2*2]
+    except (FileNotFoundError, ValueError):
+        if final:
+            raise
+        return b""
+
+
+def boundary(pcm, final, previous, fast=False):
+    """Prefer a quiet valley after 12s. A preview never advances the cursor."""
+    import numpy as np
+    frames = len(pcm)//2
+    if final and frames < LIMIT:
+        return frames, True
+    minimum = (2 if fast else 3)*RATE
+    if frames < minimum:
+        return 0, False
+    samples = np.frombuffer(pcm, dtype="<i2", count=frames//BLOCK*BLOCK).astype(float)
+    power = np.mean(samples.reshape(-1, BLOCK)**2, axis=1)
+    # Pause after speech, or a bounded preview if the speaker keeps talking.
+    floor = np.percentile(power, 10)
+    # Cap the threshold to avoid treating soft speech in a noisy room as silence.
+    quiet = power < max(55**2, min(240**2, 1.25*floor))
+    if frames >= 12*RATE and np.any(~quiet):
+        runs = np.flatnonzero(np.convolve(quiet.astype(int), np.ones(18), 'valid') == 18)
+        cuts = (runs + 9)*BLOCK
+        good = cuts[(cuts >= 12*RATE) & (cuts <= 24*RATE)]
+        if len(good) and np.any(~quiet[:good[-1]//BLOCK]):
+            return int(good[-1]), True
+    if frames >= LIMIT:
+        if quiet.all():
+            raise ValueError("No speech detected")
+        # Keep all samples. Fall back to timestamp seek for uninterrupted speech.
+        start = int(12*RATE/BLOCK)
+        energies = np.convolve(power, np.ones(6)/6, 'valid')
+        best = start + int(energies[start:].argmin())
+        if energies[best] > 230**2:
+            raise ValueError("No safe speech boundary")
+        return (best+3)*BLOCK, True
+    if frames-previous < minimum or not np.any(~quiet[previous//BLOCK:]):
+        return 0, False
+    if fast or frames-previous >= (4 if previous == 0 else 5)*RATE or quiet[-14:].all():
+        return frames, False
+    return 0, False
+
+
+def atomic(path, obj):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj), encoding="utf-8")
+    tmp.replace(path)
+
+
+def stream(audio, work, decode, finished, fast=False):
+    start = previous = 0
+    parts = []
+    while True:
+        final = finished()
+        pcm = read_pcm(audio, start, final)
+        if not pcm and final:
+            break
+        frames, commit = boundary(pcm, final, previous, fast)
+        if not frames:
+            time.sleep(.15)
+            continue
+        sample = work/"window.wav"
+        with wave.open(str(sample), "wb") as wav:
+            wav.setparams((1, 2, RATE, 0, "NONE", ""))
+            wav.writeframes(pcm[:2*frames])
+        enc, dec = decode(sample)
+        text = dec["transcript_text"].strip()
+        if commit:
+            if not text or dec["stop"] != "eos":
+                raise ValueError("Uncertain segment")
+            parts.append(dict(source_frame_start=start, source_frame_consumed_end=start+frames,
+                              encoder=enc, decoder=dec))
+            start += frames
+            previous = 0
+            if final and frames == len(pcm)//2 and frames < LIMIT:
+                break
+        else:
+            previous = frames
+        if text:
+            atomic(work/"preview.json", dict(text=text, through=(start+previous)/RATE, stable=commit))
+    with wave.open(str(audio)) as wav:
+        if not parts or start != wav.getnframes():
+            raise ValueError("Incomplete capture")
+    return dict(schema="linuxutilities.cke.live.v1", status="pass", source_frames=start,
+                segments=parts, decoder=dict(transcript_text=" ".join(
+                    p["decoder"]["transcript_text"].strip() for p in parts),window_count=len(parts)))
+
+
+def worker(cke, run, audio, work, model="", revision=""):
+    stopped = False
+    def finished():
+        nonlocal stopped
+        if not stopped and select.select([sys.stdin], [], [], 0)[0]:
+            if sys.stdin.readline() != "finish\n":
+                raise EOFError("Recording cancelled")
+            stopped = True
+        return stopped
+    if model:
+        import voice_ryzen
+        result = stream(audio, work, lambda path: voice_ryzen.decode(path, model, revision),
+                        finished, fast=model in ("m", "p"))
+        result["model"] = voice_ryzen.MODELS[model]
+        atomic(work/"complete.json", result)
+        return
+    sys.path.insert(0, str(cke/"version/v8/scripts"))
+    import run_whisper_v8 as runner
+    enc, dec = run/"encoder", run/"decoder"
+    env = runner._worker_environment(json.loads((enc/"config.json").read_text()))
+    workers = []
+    def decode(path):
+        return runner._run_segment(
+            argparse.Namespace(language="en", task="transcribe", max_tokens=224, timestamps=False),
+            common=[], encoder_dir=enc, decoder_dir=dec, wav_path=path, temp=work,
+            index=0, window_start_frame=0, worker_env=env, full_features=None,
+            frontend_report=None, encoder_worker=workers[0], decoder_worker=workers[1])
+    try:
+        for role, folder in [("encoder", enc), ("decoder", dec)]:
+            workers.append(runner._PersistentWorker(role, folder, env, 60))
+        result = stream(audio, work, decode, finished)
+        atomic(work/"complete.json", result)
+    finally:
+        runner._close_persistent_workers(workers)
+
+
+class LiveNote:
+    """Keep the terminal and audio recorder responsive even if inference stalls."""
+    def __init__(self, cke, run, audio, model="", revision=""):
+        self.temp = tempfile.TemporaryDirectory(prefix="voice-live-", dir=audio.parent)
+        self.work = Path(self.temp.name)
+        self.process = None
+        self.last = None
+        self.preview = ""
+        try:
+            self.process = subprocess.Popen(
+                [str(cke/".venv/bin/python"), str(Path(__file__).resolve()), str(cke.resolve()),
+                 str(run.resolve()), str(audio.resolve()), str(self.work.resolve()), model, revision],
+                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True)
+        except OSError:
+            pass
+
+    def line(self):
+        if self.process is None or self.process.poll() is not None:
+            return "Live preview unavailable. Full transcription on stop."
+        try:
+            p = self.work/"preview.json"
+            stamp = p.stat().st_mtime_ns
+            if self.last != stamp:
+                obj = json.loads(p.read_text())
+                text = " ".join(obj["text"].split())
+                label = "Segment" if obj["stable"] else "Draft"
+                text = "".join(c for c in text if c.isprintable())
+                if len(text) > 165:
+                    text = "…" + text[-160:].partition(" ")[2]
+                self.preview = f"{label} {obj['through']:.1f}s  " + text
+                self.last = stamp
+        except (OSError, ValueError, KeyError):
+            pass
+        return self.preview or "Live · listening…"
+
+    def finish(self, report):
+        if self.process is None:
+            return None
+        try:
+            self.process.communicate(input=b"finish\n", timeout=18)
+            if self.process.returncode:
+                return None
+            result = json.loads((self.work/"complete.json").read_text())
+            text = result["decoder"]["transcript_text"].strip()
+            if text:
+                atomic(report, result)
+                return text
+        except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+            pass
+        return None
+
+    def close(self):
+        if self.process is not None and self.process.poll() is None:
+            try:
+                os.killpg(self.process.pid, signal.SIGTERM)
+                self.process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                os.killpg(self.process.pid, signal.SIGKILL)
+                self.process.wait()
+            except ProcessLookupError:
+                pass
+        if self.process and self.process.stdin:
+            self.process.stdin.close()
+        self.temp.cleanup()
+
+
+if __name__ == "__main__":
+    worker(*map(Path, sys.argv[1:5]), *sys.argv[5:])

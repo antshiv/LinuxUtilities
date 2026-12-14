@@ -15,6 +15,24 @@ pactl get-default-source
 <p>Transcription uses a separate <a href="https://github.com/C-Kernel-Engine/C-Kernel-Engine">C-Kernel-Engine checkout</a>, its <code>.venv/bin/python</code> with the Whisper dependencies, and a prepared Whisper Base encoder and decoder. The defaults are <code>~/Workspace/C-Kernel-Engine</code> and <code>~/.cache/ck-engine-v8/models/whisper-base-local</code>. Follow the Whisper audio example in the <a href="https://c-kernel-engine.github.io/C-Kernel-Engine/v8-runbook.html">CKE runbook</a> to build the artifacts and transcribe a known WAV before using the shortcut. Downloading model weights alone does not build those directories.</p>
 <pre><code>/usr/bin/python3 scripts/voice_note.py --narrate --mic-target "$(pactl get-default-source)"</code></pre>
 <p>Press Enter to record, speak, then press Enter to finish. Watch the microphone meter while you talk. Keyboard capture is open-ended unless you pass a limit such as <code>--max-seconds 120</code>. CKE transcribes after capture ends. This command saves the recording, text, and ASR report and prints their paths; it works without an agent or a TTS server.</p>
+<h2 id="live-dictation">Try live dictation without sending a message</h2>
+<p>Open the picker with <kbd>Super</kbd> + <kbd>V</kbd> in a supported Terminator pane, or run this command to keep the transcript in a local file. Use a recent CKE v8 Whisper runner with persistent workers, NumPy and tokenizers in the CKE virtual environment.</p>
+<pre><code>/usr/bin/python3 scripts/voice_note.py --live --allow-default-mic</code></pre>
+<video controls muted playsinline preload="none" width="1080" height="680" style="max-width:100%;height:auto" poster="assets/voice/picker.png" aria-label="Choose Parakeet, follow draft text and review the saved transcript">
+<source src="assets/voice/super-v.mp4" type="video/mp4">
+<a href="assets/voice/super-v.mp4">Download the silent demonstration</a></video>
+<p>This 16-second screen recording uses sample speech played into the real CLI in an isolated xterm. The frame and step labels guide you through the recording. No text was delivered to an agent.</p>
+<ol>
+<li><strong>Choose a model.</strong> Press Enter for local Whisper Base. Use ↑, ↓ or Tab to highlight another option. Type <code>/</code> to search by name or machine. Esc clears search, then cancels. The picker shows where audio will go.</li>
+<li><strong>Speak.</strong> Watch the meter and the <a href="assets/voice/live.png">draft lines</a>. Drafts appear after a few seconds. The model can revise earlier words as it receives more audio.</li>
+<li><strong>Review.</strong> Press Enter to stop. Check the <a href="assets/voice/review.png">finished transcript</a>. The standalone command saves text under <code>~/VoiceNotes/</code>. Use it with your own assistant or any program that reads text. A connected agent may have its own data policy.</li>
+</ol>
+<p>Choose B to transcribe the entire recording after you stop, or N for a long local narration. If the live worker fails, the CLI retries the saved WAV with local Whisper. Each note’s <code>asr.json</code> lists the requested and actual models, engine revision when available, fallback status and time to finish. Use <code>--no-live</code> or set <code>VOICE_LIVE=0</code> to turn off live previews.</p>
+<details><summary>Optional second computer and model checks</summary>
+<p>The demo uses a second Linux machine with the SSH alias <code>ryzen</code>. This is a lab configuration. Local Whisper works independently. After configuring the remote runtimes, try <code>/para</code> for Parakeet, <code>/nano</code> for Cohere Transcribe 2 Nano or <code>/2b</code> for Cohere Transcribe 2 (2B).</p>
+<p>Selecting a remote model sends audio windows over SSH as you speak, before final review. Cancelling cannot recall audio already sent. The runner uses a temporary directory under <code>/dev/shm</code> and removes it on normal exit. The selection resets for every note.</p>
+<p>Review the paths in <code>scripts/voice_ryzen.py</code> before enabling the legacy lab setup with <code>VOICE_RYZEN=1</code>. A verified paired build also enables these options. The reference script <code>scripts/voice_build_cke.sh</code> fetches CKE main and builds on both machines. It requires prepared models, oneDNN, SLEEF, noninteractive SSH and the matching Zaya test WAV. Those assets are not bundled. The verification script checks four live paths and Whisper batch before switching the current build. Opening the picker does not fetch updates.</p>
+</details>
 <h2>3. Talk to one pane</h2>
 <pre><code>/usr/bin/python3 scripts/voice_note.py --list-panes
 /usr/bin/python3 scripts/voice_split.py</code></pre>

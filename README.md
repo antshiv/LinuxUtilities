@@ -13,7 +13,21 @@ The primary objective is to streamline daily tasks, automate repetitive actions,
 
 ## Accessible voice workspace
 
-Press **Super+V** in a Terminator agent pane to dictate, or **Super+Shift+V** to hear a fresh status update. You can also dictate a long note to disk or navigate by controller. Start by recording four seconds and listening to your own microphone:
+### Talk to your terminal
+
+Press **Super+V** in a supported Terminator pane. Choose a speech model, speak, then press **Enter** to stop and review the transcript. You can use your own speech recognition even when your terminal agent has no voice mode.
+
+![Super+V demo. Search for Parakeet, watch live drafts appear and review the completed transcript.](docs/assets/voice/super-v.gif)
+
+*Recorded with sample speech in an isolated terminal. The demo uses Parakeet on a second computer over SSH and stops before sending anything to an agent.*
+
+- **Keep audio on your laptop.** Press Enter on Whisper Base for local transcription with [C-Kernel-Engine](https://github.com/C-Kernel-Engine/C-Kernel-Engine).
+- **Use a second computer.** With the optional Ryzen setup, type `/para` for Parakeet or `/nano` for Cohere Transcribe 2 Nano. The picker shows the destination before recording.
+- **Bring your own model.** For a self-hosted assistant, run `python3 scripts/voice_note.py --live --allow-default-mic` and use the saved text as input. Automatic pane delivery requires a supported target. The agent you choose determines where submitted text goes.
+
+[Setup, keyboard controls and screenshots](docs/_pages/voice-workspace.html#live-dictation) · [Download MP4](docs/assets/voice/super-v.mp4) · [Static preview](docs/assets/voice/picker.png)
+
+Press **Super+Shift+V** to hear a fresh status update. You can also dictate a long note to disk or navigate by controller. Start by checking the microphone.
 
 ```bash
 /usr/bin/python3 scripts/voice_microphone_check.py

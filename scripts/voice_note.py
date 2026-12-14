@@ -13,14 +13,41 @@ import shutil
 import subprocess
 import sys
 import wave
+import time
 from datetime import datetime
 
-from voice_agent import DEFAULT_CKE, DEFAULT_MODEL, DEFAULT_RUN_DIR, VoiceError, record_audio, sony_audio_status, transcribe
+from voice_agent import DEFAULT_CKE, DEFAULT_MODEL, DEFAULT_RUN_DIR, VoiceError, record_audio, sony_audio_status, transcribe, technical_dictation, tone
+from voice_live import LiveNote, atomic
+from voice_picker import pick
+from voice_ryzen import MODELS
 from agent_reply_ledger import new_request, register_request, summary_instruction, update_request
 from voice_send_pane import DeliveryError, resolve_pane_id, resolve_target, send_to_pane
 from voice_terminator_targets import discover_terminals, foreground_ssh_panes, local_agent_panes, local_agent_workspace, terminal_rows
 
 SEND_SCRIPT = Path(__file__).with_name("test_terminator_send.sh")
+
+
+def choose_voice(allow_remote, revision=""):
+    picked = pick(allow_remote, revision)
+    if picked is not None:
+        return picked
+    width = min(54, shutil.get_terminal_size().columns - 1)
+    print("\n" + tone("  CKE  ◖)))  VOICE", "1;36") + tone("    Super + V", "2"))
+    print(tone("─" * width, "2"))
+    print(tone("  LOCAL", "1;32") + ("   Whisper Base · " + revision if revision else "   Whisper Base"))
+    print("  " + tone("Enter", "1;32") + "   Voice note")
+    print("  " + tone("B", "1;32") + "       Batch")
+    print("  " + tone("N", "1;32") + "       Long narration")
+    if allow_remote:
+        print(tone("\n  RYZEN", "1;35") + "   Sends live audio over SSH")
+        for key, name in MODELS.items():
+            print("  " + tone(key.upper(), "1;35") + "       " + name)
+    print(tone("─" * width, "2"))
+    while True:
+        mode = input("  Choose + Enter  › ").strip().lower()
+        if mode in ("", "b", "n") or (allow_remote and mode in MODELS):
+            return mode
+        print(tone("  Choose a listed key or Ctrl+C to cancel.", "33"))
 
 
 def sony_source() -> str | None:
@@ -191,6 +218,7 @@ def main() -> int:
                         help="Ask the selected local agent for a request-matched summary file")
     parser.add_argument("--submit", action="store_true", help="Legacy behavior: SEND also submits; Enter always submits")
     parser.add_argument("--verbatim", action="store_true", help="Use the original Whisper wording without Git vocabulary corrections")
+    parser.add_argument("--live", action=argparse.BooleanOptionalAction, help="Preview speech while recording")
     parser.add_argument("--narrate", action="store_true", help="Save a long narration locally until you press Enter")
     parser.add_argument("--max-seconds", type=int, help="Microphone recording limit, positive seconds (default: until Enter)")
     parser.add_argument("--cke", type=Path, default=DEFAULT_CKE)
@@ -257,13 +285,30 @@ def main() -> int:
             else:
                 send_to_window(text, args.window, args.submit)
             return 0
+        remote_model = ""
+        revision = ""
+        active = (Path.home()/".local/share/voice-cke/current").resolve()
+        if (args.cke == Path.home()/"Workspace/C-Kernel-Engine" and args.run_dir == Path.home()/".cache/ck-engine-v8/models/whisper-base-local"
+                and re.fullmatch("[a-f0-9]{40}", active.name) and (active/"verified.json").is_file()):
+            args.cke = args.run_dir = active
+            revision = active.name
         mic = args.mic_target
         if not args.audio_file:
             if args.narrate:
                 input("Narration. Press Enter to start recording to a local file. ")
             else:
-                mode = input("Press Enter for a voice note, or type N and press Enter for a long local narration: ")
-                args.narrate = mode.strip().lower() == "n"
+                allow_remote = (bool(revision) or os.environ.get("VOICE_RYZEN") == "1") and args.live is not False and (args.live or os.environ.get("VOICE_LIVE", "1") != "0")
+                mode = choose_voice(allow_remote, revision[:9])
+                if mode in MODELS:
+                    remote_model = mode
+                    args.live = True
+                    print(f"Streaming audio windows to Ryzen via SSH · {MODELS[mode]}", flush=True)
+                else:
+                    name = {"": "Voice note", "b": "Batch", "n": "Long narration"}[mode]
+                    print(tone(f"Local  ·  Whisper Base  ·  {name}", "1;32"), flush=True)
+                if mode == "b":
+                    args.live = False
+                args.narrate = mode == "n"
         stem = safe_name(args.name) if args.name else datetime.now().strftime("%Y%m%d_%H%M%S")
         os.umask(0o077)
         note_dir = args.out_dir.expanduser().resolve() / f"{stem}_{os.getpid()}"
@@ -272,14 +317,46 @@ def main() -> int:
         report = note_dir / "whisper.json"
         transcript_path = note_dir / "transcript.txt"
 
+        stopped = time.monotonic()
+        live = None
+        live_text = None
         if args.audio_file:
             shutil.copyfile(args.audio_file, audio)
         else:
-            record_audio(audio, mic, max_seconds=args.max_seconds,
-                         require_sony=not args.allow_default_mic)
-        print(f"Saved audio: {audio}", flush=True)
-        print("Transcribing with CKE Whisper. No agent is contacted.", flush=True)
-        transcript = transcribe(audio, report, args.cke, DEFAULT_MODEL, args.run_dir, verbatim=args.verbatim)
+            use_live = args.live if args.live is not None else (
+                bool(args.pane_id or args.pane_window) and os.environ.get("VOICE_LIVE", "1") != "0")
+            if use_live and not args.narrate:
+                try:
+                    live = LiveNote(args.cke, args.run_dir, audio, remote_model, revision)
+                except OSError:
+                    print("Live preview unavailable. Will transcribe on stop.", flush=True)
+            try:
+                record_audio(audio, mic, max_seconds=args.max_seconds,
+                             require_sony=not args.allow_default_mic,
+                             preview=live.line if live else None)
+                stopped = time.monotonic()
+                if live:
+                    print("Finishing on Ryzen…" if remote_model else "Finishing the last phrase locally…", flush=True)
+                    live_text = live.finish(report)
+            finally:
+                if live:
+                    live.close()
+        compact = sys.stdout.isatty() and not args.narrate
+        if not compact:
+            print(f"Saved audio: {audio}", flush=True)
+        if live_text:
+            transcript = live_text if args.verbatim else technical_dictation(live_text)
+        else:
+            if remote_model:
+                print("Ryzen result unavailable. Falling back to local Whisper.", flush=True)
+            print("Transcribing the full recording with CKE Whisper. No agent is contacted.", flush=True)
+            transcript = transcribe(audio, report, args.cke, DEFAULT_MODEL, args.run_dir, verbatim=args.verbatim)
+        actual = MODELS[remote_model] if live_text and remote_model else "Whisper Base"
+        elapsed = round(time.monotonic() - stopped, 2)
+        atomic(note_dir/"asr.json", dict(engine_revision=revision or "custom or legacy",
+               requested=MODELS.get(remote_model, "Whisper Base"), model=actual,
+               live=bool(live_text), fallback=bool(live and not live_text), finish_seconds=elapsed))
+        print(tone(f"✓ {actual}  ·  {elapsed:.2f}s to finish", "1;32"))
         transcript_path.write_text(transcript + "\n", encoding="utf-8")
         raw = json.loads(report.read_text(encoding="utf-8"))["decoder"]["transcript_text"].strip()
         if raw != transcript:
@@ -287,9 +364,12 @@ def main() -> int:
             raw_path.write_text(raw + "\n", encoding="utf-8")
             print(f"Git vocabulary adjusted. Original wording: {raw_path}", flush=True)
         if not args.narrate:
-            print(f"\nTranscript:\n{transcript}\n", flush=True)
-        print(f"Saved transcript: {transcript_path}")
-        print(f"Whisper report:   {report}")
+            print(tone("\nTranscript", "1;36") + f"\n{transcript}\n", flush=True)
+        if compact:
+            print(f"Saved in {note_dir}")
+        else:
+            print(f"Saved transcript: {transcript_path}")
+            print(f"ASR report:       {report}")
         if args.narrate:
             print(narration_coverage(audio, report), flush=True)
             return 0
