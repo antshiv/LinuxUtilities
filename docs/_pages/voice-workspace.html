@@ -10,7 +10,7 @@
 <ul>
 <li>To use an existing SSH speech host, run <code>./install-voice --client</code> and then <code>cke-voice connect studio</code>. This skips downloading the local model.</li>
 <li>To inspect dependencies first, use <code>./install-voice --check</code>. To build without installing, use <code>./install-voice --build-only</code>.</li>
-<li>Without Git, sign in to GitHub and open a successful <a href="https://github.com/antshiv/LinuxUtilities/actions/workflows/reader-checks.yml">trusted main branch build</a>. Download the <code>cke-voice-deb</code> artifact, unzip it and run <code>sudo apt install ./cke-voice_0.1.0_all.deb</code> in that directory. Start <code>cke-voice</code> as your regular user to prepare the model. The package does not bundle weights or a speech service.</li>
+<li>Without Git, sign in to GitHub and open a successful <a href="https://github.com/antshiv/LinuxUtilities/actions/workflows/reader-checks.yml">trusted main branch build</a>. Download the <code>cke-voice-deb</code> artifact, unzip it and run <code>sudo apt install ./cke-voice_0.2.0_all.deb</code> in that directory. Start <code>cke-voice</code> as your regular user to prepare the model. Weights and CKE are downloaded on demand.</li>
 <li>Remove the application with <code>sudo apt remove cke-voice</code>. Per-user models and recordings remain in your home directory.</li>
 </ul>
 <h3>Manual setup without the package</h3>
@@ -30,14 +30,29 @@ cke-voice setup --model cohere-nano</code></pre>
 <li><code>cohere</code> uses the checksum-verified <a href="https://huggingface.co/cstr/cohere-transcribe-03-2026-GGUF">community GGUF of original Cohere Transcribe</a>. It can take longer than the recording itself.</li>
 <li><code>cohere-nano</code> and <code>cohere-2</code> use CohereLabs <a href="https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano">Nano</a> and <a href="https://huggingface.co/CohereLabs/cohere-transcribe-2.0">2B</a>. This build checks for AVX-512 BF16 and needs CMake and libsleef3. It builds oneDNN v3.12 once, then generates each model's library. Allow several minutes for compilation.</li>
 </ul>
-<p>Review the upstream terms. Downloads and converted weights stay in the user's voice directory. Allow space for both copies and native builds. Switching the server model requires restarting the command.</p>
+<p>Review the upstream terms. Downloads and converted weights stay in the user's voice directory. Allow space for both copies and native builds. Restart the server after installing additional models so it can refresh its catalog.</p>
+<h3>Run both speech services</h3>
+<p>From a checkout, <code>./install-voice --model parakeet --full</code> installs the Debian package and starts both services. The equivalent commands after package installation are shown below. Use an x86-64 machine with AVX2, FMA and Python 3.11–3.13 with venv support for this Kokoro build. Leave room for several GB of downloads and generated files. The server stays in the foreground. Ctrl+C stops both processes.</p>
+<pre><code># Terminal 1
+cke-voice serve --model parakeet --tts
+# Terminal 2
+cke-voice demo --output sample.wav
+cke-voice speak --text "Hello from the terminal."
+cke-voice connect
+cke-voice pane --model parakeet</code></pre>
+<p>The demo uses a fixed sentence, checks Kokoro's chunk hashes and sample coverage, converts the WAV to 16 kHz mono, and sends it through the same ASR client as dictation. It opens no microphone. The pane command targets Terminator on X11. Review the destination before sending. For compatible local agents, the reader waits for a request-matched summary before speaking. For ordinary dictation the transcript stays in your notes.</p>
+<p>The installer uses the <a href="https://github.com/C-Kernel-Engine/C-Kernel-Engine/pull/1600">CKE resident ASR catalog</a>. Older managed CKE checkouts without it get a fast-forward update. Kokoro uses the English af_heart voice from <a href="https://huggingface.co/hexgrad/Kokoro-82M">Kokoro 82M</a>. CKE verifies pinned weights and frontend files. Both services bind to loopback. The installer registers no background daemon.</p>
 <h3>Run speech recognition on another computer</h3>
-<p>On the host with the CPU, install Git, build-essential and python3-venv. Clone the same repository and run <code>./voice serve</code>. It performs setup if needed. Leave it running on 127.0.0.1 port 8110. Use Ctrl+C to stop it. The server has no public authentication layer. Keep it on a trusted host.</p>
+<p>On the host with the CPU, install Git, build-essential, curl, libssl-dev, libsndfile1 and python3-venv. Add cmake and libsleef3 for Cohere 2. Clone the same repository and run <code>./voice serve</code>. It performs setup if needed. Leave it running on 127.0.0.1 port 8110. Use Ctrl+C to stop it. The server has no public authentication layer. Keep it on a trusted host.</p>
 <p>On the desktop, install the recording dependencies and OpenSSH client. Clone LinuxUtilities. Replace <code>studio</code> with your trusted SSH alias. The command checks CKE health through a temporary loopback tunnel before recording. Audio is sent while you speak. Use a trusted machine, even if you plan to cancel before sending text.</p>
 <pre><code>./voice connect studio
+# With both services on the host and Parakeet installed
+./voice demo studio --model parakeet
+./voice speak studio --text "Hello from the server."
+./voice pane studio --model parakeet
 # Or use a second terminal on the server computer
 ./voice connect</code></pre>
-<p>Use <code>--port 8120</code> on both commands if 8110 is busy. Pass <code>--model parakeet</code> or another model name to <code>./voice serve</code> on the host. The same CKE server accepts 16 kHz mono PCM16 WAV windows at <code>/audio/transcriptions</code>. Whisper retains workers. Other models start a CKE runner for each window. The host needs the build dependencies for the selected model. The connection command does not install weights on the client. If a server transcription fails, the client tries local Whisper when available. Check the saved WAV if there is no local model.</p>
+<p>Use <code>--port 8120</code> on both commands if 8110 is busy. Pass <code>--model parakeet</code> or another model name to <code>./voice serve</code> on the host. The same CKE server accepts 16 kHz mono PCM16 WAV windows at <code>/audio/transcriptions</code>. The CKE resident server keeps one model loaded. Requests for another installed model trigger a switch. The first request after a switch may be slower. The host needs the build dependencies for the selected model. The connection command does not install weights on the client. If a server transcription fails, the client tries local Whisper when available. Check the saved WAV if there is no local model.</p>
 <h3>Bind a shortcut and recover a note</h3>
 <p>With Terminator D-Bus enabled on X11, install <code>terminator</code>, <code>xdotool</code> and <code>wmctrl</code>. Bind Super+V to the absolute path of <code>voice pane</code> in your window manager, or use the bundled AwesomeWM bindings. Run <code>./voice setup</code> first for local recognition. Bind <code>voice pane studio</code> for a remote speech host. The speech host and the agent receiving text are separate choices.</p>
 <p>The shortcut tracks the original X11 window and Terminator pane ID. If delivery stops, inspect the target before retrying. It might already contain part of the message. Type <code>COPY</code> at the recovery prompt or run <code>./voice recover</code> in a new terminal. Choose a note and type <code>COPY</code> to place only the transcript on the clipboard. Paste manually with Ctrl+Shift+V. Recovery never submits a message.</p>

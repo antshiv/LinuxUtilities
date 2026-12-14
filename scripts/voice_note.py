@@ -240,6 +240,7 @@ def main() -> int:
     parser.add_argument("--cke", type=Path, default=DEFAULT_CKE)
     parser.add_argument("--run-dir", type=Path, default=DEFAULT_RUN_DIR)
     parser.add_argument("--local-model", choices=voice_models.NAMES)
+    parser.add_argument("--server-model")
     parser.add_argument("--server-port", type=int, help="Use CKE on a local port or SSH forward")
     args = parser.parse_args()
     if args.local_model and (args.server_port or args.audio_file or args.send_file or args.narrate
@@ -320,7 +321,7 @@ def main() -> int:
         local = args.local_model
         if args.server_port:
             import voice_http
-            instance, label = voice_http.identity(args.server_port)
+            instance, label, revision = voice_http.describe(args.server_port, args.server_model)
             server = f"http:{args.server_port}:{instance}"
             args.live = True
         mic = args.mic_target

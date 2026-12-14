@@ -66,7 +66,7 @@ def request_summary(target):
     return 0
 
 
-def voice_turn(origin, summary=False, server=None, port=8110):
+def voice_turn(origin, summary=False, server=None, port=8110, server_model=None, tts_port=8111):
     rows = focused_window_rows(discover_terminals(), origin)
     agents = local_agent_panes()
     ssh = foreground_ssh_panes()
@@ -91,9 +91,11 @@ def voice_turn(origin, summary=False, server=None, port=8110):
         return request_summary(target)
     print(f"Voice to {target[2]}, {target[3]} [{agents[target[1]]}]", flush=True)
     mode = ["--ssh-session", ssh[target[1]]] if target[1] in ssh else ["--read-reply"]
-    if server:
-        return subprocess.call([sys.executable, str(HERE.parent.parent/"voice"), "connect", server,
+    if server or server_model:
+        return subprocess.call([sys.executable, str(HERE.parent.parent/"voice"), "connect",
+                                *([server] if server else []), "--tts-port", str(tts_port),
                                 "--port", str(port), "--pane-id", target[1],
+                                *(["--model", server_model] if server_model else []),
                                 *(mode if target[1] in ssh else [])])
     kit = Path(os.environ.get("VOICE_HOME", Path.home()/".local/share/linuxutilities/voice")).expanduser()
     if (kit/"ready").is_file() and not any(os.environ.get(k) for k in ("LINUXUTILS_CKE_ROOT", "LINUXUTILS_WHISPER_RUN_DIR")):
@@ -104,6 +106,8 @@ def voice_turn(origin, summary=False, server=None, port=8110):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--server-model")
+    parser.add_argument("--tts-port", type=int, default=8111)
     parser.add_argument("--server", help="CKE SSH destination")
     parser.add_argument("--port", type=int, default=8110)
     parser.add_argument("--origin-xid", type=int, help=argparse.SUPPRESS)
@@ -116,7 +120,7 @@ def main():
         if args.record_for:
             if args.origin_xid:
                 os.environ["LINUXUTILS_VOICE_XID"] = str(args.origin_xid)
-            return voice_turn(args.record_for, args.summary, args.server, args.port)
+            return voice_turn(args.record_for, args.summary, args.server, args.port, args.server_model, args.tts_port)
         origin = active_origin(args.active_window) if args.active_window else os.environ.get("TERMINATOR_UUID")
         if not origin:
             raise DeliveryError("Run from a Terminator shell, or press Super+V in Terminator.")
@@ -124,7 +128,11 @@ def main():
         api = _api_for(origin)
         command = [sys.executable, str(HERE), "--record-for", origin]
         if args.server:
-            command.extend(["--server", args.server, "--port", str(args.port)])
+            command.extend(["--server", args.server])
+        if args.server or args.server_model:
+            command.extend(["--port", str(args.port), "--tts-port", str(args.tts_port)])
+        if args.server_model:
+            command.extend(["--server-model", args.server_model])
         if args.active_window:
             command.extend(["--origin-xid", str(args.active_window)])
         if args.summary:

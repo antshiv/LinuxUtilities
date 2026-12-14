@@ -196,3 +196,16 @@ def decode(path, key, cancelled=None):
         text = transcript(key, json.loads(report.read_text()), frames)
     return (dict(model=NAMES[key], seconds=round(time.monotonic()-start, 3)),
             dict(transcript_text=text, stop="eos"))
+
+
+def server_catalog(default, whisper):
+    families = {"parakeet": "parakeet_tdt", "cohere": "cohere_transcribe",
+                "cohere-nano": "cohere_asr_v2", "cohere-2": "cohere_asr_v2"}
+    entries = {k: dict(family=families[k], directory=str(HOME/"engines"/k))
+               for k in installed().values()}
+    if whisper:
+        entries["whisper"] = dict(family="whisper", encoder=str(HOME/"run/encoder"),
+                                  decoder=str(HOME/"run/decoder"))
+    if default not in entries:
+        raise ValueError("Requested default is not installed")
+    return dict(default=default, models=entries)

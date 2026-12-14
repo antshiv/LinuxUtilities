@@ -20,44 +20,71 @@ def request(port, path, body=None):
         conn.close()
 
 
-def identity(port):
+def describe(port, model=None):
     from voice_models import NAMES
     info = request(port, "/health")
     caps = info.get("capabilities", {})
+    instance = info.get("service_instance_id")
+    if not info.get("ready"):
+        if info.get("startup_error"):
+            raise ValueError("CKE could not load its default model. Check the server log.")
+        raise ConnectionError("CKE speech worker is starting")
+    if not instance or caps.get("audio", {}).get("max_seconds", 0) < 28:
+        raise ValueError("Expected a CKE server supporting 28-second windows")
     schema = caps.get("schema")
-    model = info.get("model")
-    if schema == "cke.whisper.capabilities.v1":
-        label = "Whisper"
-    elif schema == "linuxutilities.cke.asr.v1" and model in NAMES:
-        label = NAMES[model]
-    elif schema == "cke.asr.capabilities.v1" and model in info.get("models", []):
-        if info.get("model_family") == "whisper":
-            label = "Whisper"
-        elif model in NAMES and info.get("model_family") == family(model):
-            label = NAMES[model]
-        else:
+    if schema == "cke.asr.capabilities.v1":
+        # Health describes the configured default, even while another model is resident.
+        default = info.get("model")
+        options = info.get("models")
+        if (not isinstance(options, list) or not all(valid_key(k) for k in options)
+                or default not in options):
+            raise ValueError("Invalid CKE ASR catalog")
+        advertised = info.get("model_family")
+        if default in NAMES:
+            if advertised != family(default):
+                raise ValueError("CKE ASR model family mismatch")
+        elif advertised != "whisper":
             raise ValueError("Unknown CKE ASR model")
-    else:
-        raise ValueError("Unknown CKE ASR service")
-    if (not info.get("ready") or not info.get("service_instance_id")
-            or caps.get("audio", {}).get("max_seconds", 0) < 28):
-        raise ValueError("Expected a ready CKE server supporting 28-second windows")
-    return info["service_instance_id"], "CKE " + label + " server"
+        selected = default if model is None else model
+        if selected not in options:
+            raise ValueError("Model unavailable. Server offers " +
+                             ", ".join(options))
+        label = "Whisper" if selected == default and advertised == "whisper" else NAMES.get(selected, selected)
+        return instance, "CKE " + label + " server", selected
+    if schema == "cke.whisper.capabilities.v1" and model in (None, "whisper"):
+        return instance, "CKE Whisper server", ""
+    if schema == "linuxutilities.cke.asr.v1" and info.get("model") in NAMES and model in (None, info["model"]):
+        return instance, "CKE " + NAMES[info["model"]] + " server", ""
+    raise ValueError("Incompatible CKE service or unsupported model")
+
+
+def valid_key(key):
+    import re
+    return isinstance(key, str) and bool(re.fullmatch(r"[a-z0-9_-]{1,64}", key))
+
+
+def identity(port):
+    return describe(port)[:2]
 
 
 def health(port):
     return identity(port)[0]
 
 
-def decode(path, port, instance):
+def decode(path, port, instance, model=""):
     if health(port) != instance:
         raise ValueError("ASR service changed")
+    if model and not valid_key(model):
+        raise ValueError("Invalid model name")
     start = time.monotonic()
-    obj = request(port, "/audio/transcriptions", path.read_bytes())
+    route = "/audio/transcriptions" + (f"?model={model}" if model else "")
+    obj = request(port, route, path.read_bytes())
     if (obj.get("service_instance_id") != instance or obj.get("complete") is not True
+            or (model and obj.get("model") != model)
             or obj.get("stop") != "eos" or not isinstance(obj.get("text"), str)):
         raise ValueError("Incomplete or mismatched server transcription")
-    return ({"model": "CKE server", "seconds": round(time.monotonic()-start, 3)},
+    return ({"model": model or "CKE server", "seconds": round(time.monotonic()-start, 3),
+             "worker_generation": obj.get("worker_generation")},
             {"transcript_text": obj["text"], "stop": "eos"})
 
 
@@ -69,7 +96,7 @@ def family(key):
 
 
 def serve(port, key):
-    """Called inside CKE's environment. Share its HTTP queue and WAV validation."""
+    """Compatibility entry point for older single-model launchers."""
     from pathlib import Path
     import tempfile
     import threading

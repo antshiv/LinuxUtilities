@@ -72,6 +72,48 @@ class ModelTest(unittest.TestCase):
             data["capabilities"]["schema"] = "cke.whisper.capabilities.v1"
             self.assertEqual(voice_http.health(8110), "abc")
 
+    def test_catalog_selects_request_model_and_rejects_wrong_reply(self):
+        data = dict(ready=True, service_instance_id="abc", model="whisper", model_family="whisper",
+                    models=["whisper", "cohere-2"],
+                    capabilities=dict(schema="cke.asr.capabilities.v1", audio=dict(max_seconds=28)))
+        reply = dict(service_instance_id="abc", model="whisper", text="wrong", complete=True, stop="eos")
+        with patch.object(voice_http, "request", return_value=data) as req:
+            self.assertEqual(voice_http.describe(8110, "cohere-2")[2], "cohere-2")
+            with self.assertRaises(ValueError):
+                voice_http.describe(8110, "parakeet")
+            req.side_effect = [data, reply]
+            with self.assertRaises(ValueError):
+                voice_http.decode(Path(__file__), 8110, "abc", "cohere-2")
+            self.assertEqual(req.call_args.args[1], "/audio/transcriptions?model=cohere-2")
+
+    def test_catalog_only_lists_ready_bundles(self):
+        with patch.object(models, "installed", return_value={"1": "parakeet", "3": "cohere-nano"}):
+            catalog = models.server_catalog("parakeet", True)
+            self.assertEqual(catalog["default"], "parakeet")
+            self.assertEqual(catalog["models"]["cohere-nano"]["family"], "cohere_asr_v2")
+            self.assertEqual(set(catalog["models"]), {"whisper", "parakeet", "cohere-nano"})
+            with self.assertRaises(ValueError):
+                models.server_catalog("cohere", False)
+
+    def test_speech_is_local_unless_host_selected(self):
+        import os
+        import cke_summary_reader as reader
+        with patch.dict(os.environ, {}, clear=True):
+            command, payload = reader.speech_command("Hello.", "request1")
+            self.assertEqual(command[0], "curl")
+            self.assertEqual(command[-1], "http://127.0.0.1:8111/audio/speech")
+            self.assertEqual(json.loads(payload)["text"], "Hello.")
+
+    def test_server_startup_does_not_use_existing_listener(self):
+        import socket
+        import voice_speech
+        with socket.socket() as sock, patch.object(voice_speech.sp, "Popen") as child:
+            sock.bind(("127.0.0.1", 0))
+            sock.listen()
+            with self.assertRaises(OSError):
+                voice_speech.serve({}, sock.getsockname()[1])
+            child.assert_not_called()
+
     def test_catalog_uses_default_even_if_another_model_is_loaded(self):
         data = dict(ready=True, service_instance_id="boot", model="cohere-nano",
                     model_family="cohere_asr_v2", models=["cohere-nano", "parakeet"],
@@ -79,6 +121,7 @@ class ModelTest(unittest.TestCase):
                     capabilities=dict(schema="cke.asr.capabilities.v1", audio=dict(max_seconds=28)))
         with patch.object(voice_http, "request", return_value=data):
             self.assertEqual(voice_http.identity(8110), ("boot", "CKE Cohere 2 Nano server"))
+            self.assertEqual(voice_http.describe(8110, "parakeet")[2], "parakeet")
             data["model_family"] = "parakeet_tdt"
             with self.assertRaises(ValueError):
                 voice_http.identity(8110)
