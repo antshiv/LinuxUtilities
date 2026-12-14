@@ -141,11 +141,19 @@ def worker(cke, run, audio, work, model="", revision=""):
                 raise EOFError("Recording cancelled")
             stopped = True
         return stopped
+    if model.startswith("local:"):
+        import voice_models
+        key = model.split(":", 1)[1]
+        result = stream(audio, work, lambda path: voice_models.decode(path, key),
+                        finished, fast=key in ("parakeet", "cohere-nano"))
+        result["model"] = voice_models.NAMES[key]
+        atomic(work/"complete.json", result)
+        return
     if model.startswith("http:"):
         import voice_http
         port, instance = model.split(":", 2)[1:]
         result = stream(audio, work, lambda path: voice_http.decode(path, port, instance), finished)
-        result["model"] = "CKE Whisper server"
+        result["model"] = voice_http.identity(port)[1]
         atomic(work/"complete.json", result)
         return
     if model:
@@ -183,9 +191,10 @@ class LiveNote:
         self.process = None
         self.last = None
         self.preview = ""
+        self.extended = model.startswith(("http:", "local:"))
         try:
             self.process = subprocess.Popen(
-                [sys.executable if model.startswith("http:") else str(cke/".venv/bin/python"), str(Path(__file__).resolve()), str(cke.resolve()),
+                [sys.executable if self.extended else str(cke/".venv/bin/python"), str(Path(__file__).resolve()), str(cke.resolve()),
                  str(run.resolve()), str(audio.resolve()), str(self.work.resolve()), model, revision],
                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 start_new_session=True)
@@ -215,7 +224,7 @@ class LiveNote:
         if self.process is None:
             return None
         try:
-            self.process.communicate(input=b"finish\n", timeout=18)
+            self.process.communicate(input=b"finish\n", timeout=220 if self.extended else 18)
             if self.process.returncode:
                 return None
             result = json.loads((self.work/"complete.json").read_text())

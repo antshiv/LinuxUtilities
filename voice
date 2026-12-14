@@ -16,6 +16,7 @@ import wave
 scripts = Path(__file__).resolve().parent/"scripts"
 sys.path.insert(0, str(scripts))
 from voice_http import health
+import voice_models as models
 
 base = Path(os.environ.get("VOICE_HOME", Path.home()/".local/share/linuxutilities/voice")).expanduser().resolve()
 cke, run = base/"cke", base/"run"
@@ -23,32 +24,56 @@ py = cke/".venv/bin/python"
 desktop = "/usr/bin/python3"
 
 
-def setup():
+def setup(key="whisper"):
     base.mkdir(parents=True, exist_ok=True)
     with (base/".setup.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        prepare()
+        prepare(key)
 
 
-def prepare():
-    if py.exists() and (base/"ready").is_file() and all((run/r/"libmodel.so").is_file() for r in ("encoder", "decoder")):
+def prepare(key):
+    if key != "whisper":
+        if models.ready(key):
+            return
+        models.preflight(key)
+    elif whisper_ready():
         return
+    prepare_engine(key)
+    if key != "whisper":
+        models.install(key)
+    else:
+        prepare_whisper()
+
+
+def whisper_ready():
+    return py.exists() and (base/"ready").is_file() and all((run/r/"libmodel.so").is_file() for r in ("encoder", "decoder"))
+
+
+def prepare_engine(key):
     missing = [exe for exe in ("git", "make", "gcc") if not shutil.which(exe)]
     if missing:
         raise ValueError("Install required build tools: " + ", ".join(missing))
     print("1/3  Download C-Kernel-Engine", flush=True)
-    if not (cke/".git").is_dir():
+    if not (cke/".git").exists():
         sp.run(["git", "clone", "--depth=1", "https://github.com/C-Kernel-Engine/C-Kernel-Engine.git", cke], check=True)
     if not py.exists():
         sp.run([sys.executable, "-m", "venv", cke/".venv"], check=True)
     def invoke(*cmd):
         sp.run([py, *cmd], cwd=cke, check=True)
-    print("2/3  Install CPU conversion tools and fetch Whisper Base", flush=True)
-    invoke("-m", "pip", "install", "--no-cache-dir", "--index-url", "https://download.pytorch.org/whl/cpu", "torch")
+    print("2/3  Install CPU conversion tools", flush=True)
+    if key != "cohere":
+        invoke("-m", "pip", "install", "--no-cache-dir", "--index-url", "https://download.pytorch.org/whl/cpu", "torch")
     invoke("-m", "pip", "install", "numpy", "safetensors", "requests", "tqdm", "jsonschema", "huggingface_hub",
            "gguf", "tokenizers", "tiktoken", "fastapi", "uvicorn")
     os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
     os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "120")
+    if key != "whisper":
+        print("3/3  Fetch weights, build and test", models.NAMES[key], flush=True)
+
+
+def prepare_whisper():
+    def invoke(*cmd):
+        sp.run([py, *cmd], cwd=cke, check=True)
     weights = base/"models/openai--whisper-base"
     invoke("-c", "from huggingface_hub import snapshot_download; import sys; "
            "snapshot_download('openai/whisper-base',local_dir=sys.argv[1],"
@@ -88,7 +113,7 @@ def connection(host, port):
             except OSError:
                 time.sleep(.25)
         else:
-            raise ValueError("Whisper server did not respond")
+            raise ValueError("CKE server did not respond")
         yield local
     finally:
         tunnel.terminate()
@@ -96,17 +121,26 @@ def connection(host, port):
 
 
 def main():
-    p = argparse.ArgumentParser(description="Speak to a Linux terminal using CKE Whisper Base")
+    p = argparse.ArgumentParser(description="Speak to a Linux terminal using CKE")
     p.add_argument("command", nargs="?", default="record",
-                   choices=["record","menu","setup","serve","connect","pane","recover"])
+                   choices=["record","menu","setup","serve","connect","pane","recover","models"])
     p.add_argument("host", nargs="?", help="Optional SSH destination for connect")
     p.add_argument("--pane-id", help=argparse.SUPPRESS)
     p.add_argument("--ssh-session", help=argparse.SUPPRESS)
     p.add_argument("--port", type=int, default=8110)
+    p.add_argument("--model", choices=["whisper", *models.NAMES], help="Local model for setup, serve or record")
     a = p.parse_args()
+    if a.model and a.command not in ("setup", "serve", "record"):
+        p.error("--model is for local setup, serve or record")
+    if a.command == "models":
+        for key, label in {"whisper": "Whisper Base", **models.NAMES}.items():
+            ready = whisper_ready() if key == "whisper" else models.ready(key)
+            print(f"{key:14} {label:22}", "ready" if ready else f"setup --model {key}")
+        return 0
     if a.host and a.command not in ("connect", "pane") or not 0 < a.port < 65536:
         p.error("Only connect and pane accept an SSH host. Use a TCP port from 1 to 65535.")
     os.umask(0o077)
+    os.environ["VOICE_HOME"] = str(base)
     if a.host and not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*", a.host):
         p.error("Use a valid SSH alias or user@host")
     if a.command == "recover":
@@ -130,12 +164,14 @@ def main():
         if not sys.stdin.isatty():
             raise ValueError("The application launcher requires an interactive terminal")
         a.command = "record"
-    if a.command in ("setup","serve") or (a.command == "record" and not existing):
-        setup()
+    if a.command in ("setup","serve") or (a.command == "record" and (a.model or not (existing or models.installed()))):
+        setup(a.model or "whisper")
     if a.command == "setup":
         return 0
     if a.command == "serve":
         os.chdir(cke)
+        if a.model in models.NAMES:
+            os.execv(py, [str(py), scripts/"voice_http.py", str(a.port), a.model])
         os.execv(py, [str(py), "-m", "server.whisper_http", "--encoder-run-dir", run/"encoder",
                       "--decoder-run-dir", run/"decoder", "--port", str(a.port), "--max-output-tokens", "224"])
     if a.command in ("record", "connect", "pane"):
@@ -147,7 +183,9 @@ def main():
         args = ["--server", a.host, "--port", str(a.port)] if a.host else []
         return sp.call([desktop, scripts/"voice_split.py", "--active-window", xid, *args])
     cmd = [desktop, scripts/"voice_note.py", "--live", "--allow-default-mic"]
-    if (base/"ready").is_file():
+    if a.model in models.NAMES:
+        cmd += ["--local-model", a.model]
+    if whisper_ready():
         cmd += ["--cke", cke, "--run-dir", run]
     if a.command == "connect":
         if a.pane_id:

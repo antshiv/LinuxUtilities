@@ -23,6 +23,8 @@ git clone --depth 1 https://github.com/antshiv/LinuxUtilities.git && LinuxUtilit
 
 Already cloned? Run `./install-voice`. APT installs the desktop and build dependencies after you approve the transaction. The installer then runs as your regular user, fetches C-Kernel-Engine and Whisper Base, compiles the CPU runtime, checks it and opens the picker. Allow several minutes and several GB on first use. Press Enter to record and Enter again to stop.
 
+To start with a different model, run `./install-voice --model parakeet`. Choose `cohere-nano` or `cohere-2` for Cohere Transcribe 2 on an AVX-512 BF16 host. Original `cohere` uses the [cstr community GGUF](https://huggingface.co/cstr/cohere-transcribe-03-2026-GGUF). Check the model terms before downloading. The installer fetches just the requested model. Allow extra build time for oneDNN with Transcribe 2.
+
 Next time, open **CKE Voice** from the applications menu or run `cke-voice` from any folder. The standalone recorder saves a file without submitting text to an agent. For an existing speech server, use `./install-voice --client` followed by `cke-voice connect studio` with your SSH alias.
 
 [Package download, removal and manual setup](docs/_pages/voice-workspace.html#quickstart). The commands below also work from a checkout with the prerequisites installed. After package installation, replace `./voice` with `cke-voice`.
@@ -30,7 +32,10 @@ Next time, open **CKE Voice** from the applications menu or run `cke-voice` from
 | Command | What it does |
 | --- | --- |
 | `./voice setup` | Prepare Whisper Base without opening the microphone |
-| `./voice serve` | Start the CKE Whisper server on loopback |
+| `./voice models` | List models and local installation status |
+| `./voice setup --model cohere-nano` | Add a verified local option to the picker |
+| `./voice --model parakeet` | Prepare Parakeet if needed and record locally |
+| `./voice serve --model cohere-2` | Serve one model on loopback. Omit the flag for Whisper Base |
 | `./voice connect` | Record using the server on this computer |
 | `./voice connect studio` | Use the server on your SSH host named studio |
 | `./voice pane` | Open dictation beside a supported Terminator prompt |
