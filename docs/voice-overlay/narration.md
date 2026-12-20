@@ -70,3 +70,17 @@ The reader splits documents into sections of up to 600 characters. Use the secti
 **Super+Alt+X** closes all Antshiv reader windows, including the active agent reply, from any desktop. Use `antshiv-reader --stop` for the same action in a terminal. Escape stops the focused reader. Minimizing the player pauses playback. The global command leaves unrelated media players alone.
 
 Desktop agent replies use the graphical reader when installed under ~/.local/share/linuxutilities/reader/scripts. Set LINUXUTILS_TERMINAL_PLAYER=1 to keep the terminal player. Press q in an interactive terminal player to exit.
+
+## Compare Kokoro pauses
+
+After validating the recording, the GTK reader builds a temporary playback copy. It shortens quiet padding where generated clips meet. It leaves silence inside a clip alone. The initial targets are 80 ms within a phrase, 170 ms at commas, 230 ms at clause breaks and 340 ms at sentence endings. Those values are listening preferences. The trimmer keeps a 40 ms guard on each side and never stretches a short pause.
+
+Press **P** or click **Use original pauses** to compare the same phrase without regenerating speech. The switch restarts that phrase and recalculates the waveform and timestamps. To disable trimming, launch with `ANTSHIV_RAW_PAUSES=1`. The voice can still change intonation at clip boundaries.
+
+### Optional parallel Kokoro
+
+This setup requires trusted SSH hosts, a working CKE text planner and the same generated Kokoro bundle on both machines. Select the two-host entry in the voice menu to opt in. The planner receives the selected text. The renderer receives the plan, including that text. Both use SSH. No daemon or listening network port is added.
+
+1. Place scripts/kokoro_parallel.py on both hosts. On the renderer use ~/.local/share/linuxutilities/kokoro_parallel.py and place the verified bundle at ~/.local/share/linuxutilities/kokoro-1063.
+2. In ~/.config/linuxutilities/kokoro-parallel.json set `planner` to the configured reader host, `renderer` to the second SSH alias and `plan_command` to the trusted remote command that runs the helper with `plan CONFIG_PATH BUNDLE_DIRECTORY` inside the CKE Python environment. This setting executes as a shell command on the planner. Use only your own configuration.
+3. The renderer starts up to six workers for one section at a time. A lock rejects concurrent jobs. Workers shut down at the end of the request. The client verifies the text spans and WAV data before starting playback. Time to start includes text preparation, worker startup, synthesis and transfer.

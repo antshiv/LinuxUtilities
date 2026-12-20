@@ -7,6 +7,7 @@ import time
 import shutil
 import contextlib
 import textwrap
+from voice_cadence import smooth
 from voice_document import read_file, pages, selected_text, kokoro_text
 from summary_script_player import checked_cues
 import array
@@ -187,6 +188,17 @@ class Player:
         )
         if self.espeak:
             self.voices.append_text("eSpeak NG · offline")
+        self.parallel_config = None
+        self.parallel = False
+        settings = CONFIG / "kokoro-parallel.json"
+        if settings.is_file():
+            with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+                cfg = json.loads(settings.read_text())
+                if cfg["planner"] == host and cfg["renderer"] and cfg["plan_command"]:
+                    self.voices.append_text(
+                        "Kokoro · " + host + " + " + cfg["renderer"]
+                    )
+                    self.parallel_config = cfg
         self.voices.set_active(0)
         self.voices.connect("changed", self.voice_changed)
         tools.pack_start(self.voices, False, False, 0)
@@ -216,6 +228,12 @@ class Player:
             info, "Scroll to read   ·   Ctrl + / −  Text size", "time", True
         )
         self.left = label(info, "")
+        self.smoothing = os.environ.get("ANTSHIV_RAW_PAUSES") != "1"
+        self.compare = button(info, "Use original pauses", self.compare_pauses)
+        self.compare.set_no_show_all(True)
+        self.compare.set_tooltip_text(
+            "P switches between shorter and original pauses at this phrase"
+        )
         self.quick = button(info, "Play offline now", self.play_offline)
         self.quick.set_no_show_all(True)
         self.quick.set_tooltip_text(
@@ -284,7 +302,12 @@ class Player:
     def voice_changed(self, combo):
         if self.cached:
             return
-        self.engine = "eSpeak NG" if combo.get_active() == 1 else "Kokoro"
+        self.parallel = bool(
+            self.parallel_config and combo.get_active() == 1 + int(bool(self.espeak))
+        )
+        self.engine = (
+            "eSpeak NG" if self.espeak and combo.get_active() == 1 else "Kokoro"
+        )
         self.section(0)
 
     def section(self, step):
@@ -305,8 +328,16 @@ class Player:
         self.left.set_text(
             "Offline" if self.engine != "Kokoro" else "CKE · " + (self.host or "Local")
         )
+        if self.parallel:
+            self.left.set_text(
+                "Send to "
+                + self.parallel_config["planner"]
+                + " and "
+                + self.parallel_config["renderer"]
+            )
         self.status.set_text("Ready")
         self.quick.hide()
+        self.compare.hide()
         self.play.set_label("Read aloud")
         self.play.set_sensitive(bool(self.source))
         self.update_tools()
@@ -505,12 +536,56 @@ class Player:
             self.proc = None
             GLib.idle_add(self.finish_generation, callback, *args)
 
+    def parallel_command(self, spoken, ident):
+        cfg = self.parallel_config
+        ssh = [
+            "ssh",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=5",
+            "-o",
+            "ServerAliveInterval=10",
+            "-o",
+            "ServerAliveCountMax=2",
+            "--",
+        ]
+        with subprocess.Popen(
+            [*ssh, cfg["planner"], cfg["plan_command"]],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        ) as proc:
+            self.proc = proc
+            if self.closed or self.offline_requested:
+                proc.terminate()
+                raise ValueError("Cancelled")
+            output, _ = proc.communicate(spoken.encode())
+            if proc.returncode:
+                raise ValueError("Planner unavailable")
+        plan = json.loads(output)
+        if plan.get("error") == "TextPlanError":
+            raise SpeechTextError()
+        if plan["source_text"] != spoken:
+            raise ValueError("Incorrect speech source")
+        plan["id"] = ident
+        return [
+            *ssh,
+            cfg["renderer"],
+            "timeout 300 python3 ~/.local/share/linuxutilities/kokoro_parallel.py render",
+        ], json.dumps(plan).encode()
+
     def synthesize(self):
         if self.engine == "eSpeak NG":
             return self.offline()
         ident = "reader-" + uuid.uuid4().hex
         spoken = kokoro_text(self.source)
-        cmd, payload = speech_command(spoken, ident)
+        cmd, payload = (
+            self.parallel_command(spoken, ident)
+            if self.parallel
+            else speech_command(spoken, ident)
+        )
         with subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
@@ -564,10 +639,33 @@ class Player:
         self.left.set_text(hint)
         self.status.set_text(title)
 
-    def load(self, path, cues, autoplay):
+    def compare_pauses(self):
+        if not self.ready or not self.compare.get_visible():
+            return
+        self.smoothing = not self.smoothing
+        phrase = max(0, self.active)
+        autoplay = self.playing
+        self.audio.set_state(Gst.State.NULL)
+        self.ready = self.playing = False
+        self.active = -1
+        self.load(*self.original, autoplay, phrase)
+
+    def load(self, path, cues, autoplay, phrase=0):
         if self.closed:
             return
         self.quick.hide()
+        self.original = (path, cues)
+        self.compare.set_visible(
+            self.engine == "Kokoro"
+            and len(cues) > 1
+            and os.environ.get("ANTSHIV_RAW_PAUSES") != "1"
+        )
+        self.compare.set_label(
+            "Use original pauses" if self.smoothing else "Use shorter pauses"
+        )
+        if self.engine == "Kokoro" and self.smoothing:
+            path, cues = smooth(path, cues, self.folder / "cadence.wav")
+        self.start_at = cues[phrase][0]
         self.duration, self.bars = peaks(path)
         self.fill(cues)
         self.audio.props.uri = path.resolve().as_uri()
@@ -583,7 +681,7 @@ class Player:
         elif m.type == Gst.MessageType.ASYNC_DONE and not self.ready and self.duration:
             self.ready = True
             self.loading = False
-            self.seek(0)
+            self.seek(self.start_at)
             self.update_tools()
             self.set_playing(
                 self.autoplay
@@ -677,6 +775,8 @@ class Player:
         key = Gdk.keyval_name(e.keyval)
         if key == "Escape":
             self.win.destroy()
+        elif key in ("p", "P"):
+            self.compare_pauses()
         elif key == "space":
             self.toggle()
         elif key in ("Left", "Right"):

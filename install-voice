@@ -54,7 +54,7 @@ install -m755 voice "$app/voice"
 # Use the system Python that owns the APT-installed D-Bus bindings.
 sed -i '1c#!/usr/bin/python3' "$app/voice"
 ln -s ../lib/cke-voice/voice "$root/usr/bin/cke-voice"
-install -m644 scripts/voice_{agent,document,http,live,models,note,overlay,paste,picker,player,route,ryzen,send_pane,shortcut,speech,split,terminator_targets}.py \
+install -m644 scripts/voice_{agent,cadence,document,http,live,models,note,overlay,paste,picker,player,route,ryzen,send_pane,shortcut,speech,split,terminator_targets}.py \
     scripts/{agent_reply_ledger,agent_summary_inbox,cke_summary_reader,summary_script_player,terminal_speech_player,terminator_pane_titles}.py \
     scripts/summary_player.lua "$app/scripts/"
 install -m755 scripts/{audio_bt_profile,test_terminator_send}.sh "$app/scripts/"
