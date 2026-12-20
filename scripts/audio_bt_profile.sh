@@ -626,6 +626,10 @@ apply_auto_policy() {
   local card=""
   local mode=""
 
+  if [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/linuxutilities/mic-adapter.json" ]] &&
+      /usr/bin/python3 "$(dirname "$0")/voice_route.py"; then
+    return 0
+  fi
   card="$(pick_bt_card || true)"
   if [[ -z "${card}" ]]; then
     AUTO_QUIET_CYCLES=0

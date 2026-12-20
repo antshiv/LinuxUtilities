@@ -44,3 +44,17 @@ python3 cores.py "$HOST" "$BUNDLE"
 ```
 
 [Trial data](kokoro-bench/results.json) includes chunk completion times, estimated minimum playback delay by speed and SHA-256 comparisons against the same machine's first serial pass. All 216 parallel chunks matched. The SSH results are a separate transport experiment.
+
+## Try the GTK player
+
+[Open a screenshot of the running player](reader.png)
+
+Select text on X11. Run `./voice reader` or use Super+Alt+V with the updated AwesomeWM bindings. The player reads the PRIMARY selection and waits for Space before requesting CKE Kokoro speech. The local service on port 8111 is the default. To use a trusted SSH host, set LINUXUTILS_KOKORO_SSH_HOST or write its SSH alias to ~/.config/linuxutilities/reader-host. The alias appears before submission.
+
+The first release verifies the complete response before playing. Try a short paragraph first. To try the bundled recording offline from the checkout, run `python3 scripts/voice_player.py --demo`. The recording starts paused.
+
+Use Ctrl and plus or minus to change text size from 24 to 80 pixels. Scroll or use Page Down to read independently. F returns to the active phrase. Select a timestamp to seek. The timestamps follow Kokoro chunks, which can split sentences. Left and right skip ten seconds. Plus and minus change speed from 0.75× to 3×. Escape closes the player. The app saves only size and speed preferences. It removes temporary audio on normal exit.
+
+## Mic-only jack adapter
+
+The optional mic-adapter.json in the LinuxUtilities configuration directory identifies a source, its port, the laptop sink, its speaker port and a preferred Bluetooth headset prefix. Use the exact PipeWire names reported by pactl. The audio service uses this policy while the configured jack reports available. The hardware may report headphones even with only a mic attached. Rename the file before using a wired headset on the same jack and select the desired output. The policy never automatically unmutes speakers.

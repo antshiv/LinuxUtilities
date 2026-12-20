@@ -136,11 +136,12 @@ class OverlayTests(unittest.TestCase):
         self.press(v.Gdk.KEY_Return)
         self.press(v.Gdk.KEY_Return, v.Gdk.EventType.KEY_RELEASE)
         self.assertEqual((o.status, o.model), ("Preparing", 1))
-        with patch.object(v.sp, "Popen") as popen:
+        with patch("voice_route.preferred_mic", return_value="analog"), patch.object(v.sp, "Popen") as popen:
             popen.return_value.pid = 456
             o.start()
             cmd = popen.call_args.args[0]
             self.assertEqual(cmd[cmd.index("--overlay-model") + 1], "p")
+            self.assertEqual(cmd[cmd.index("--mic-target") + 1], "analog")
 
     def test_shell_never_auto_submits(self):
         d = self.destination

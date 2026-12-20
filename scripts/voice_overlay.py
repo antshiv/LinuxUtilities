@@ -473,6 +473,10 @@ class Overlay:
             "--max-seconds",
             "900",
         ]
+        from voice_route import preferred_mic
+        mic = preferred_mic()
+        if mic:
+            command.extend(["--mic-target", mic])
         if (KIT / "ready").is_file():
             command.extend(["--cke", str(KIT / "cke"), "--run-dir", str(KIT / "run")])
         self.worker = sp.Popen(command, stdin=sp.PIPE, stdout=sp.DEVNULL, start_new_session=True)
