@@ -49,7 +49,7 @@ python3 cores.py "$HOST" "$BUNDLE"
 
 [Open a screenshot of the running player](reader.png)
 
-Select text on X11. Run `./voice reader` or use Super+Alt+V with the updated AwesomeWM bindings. The player reads the PRIMARY selection and waits for Space before requesting CKE Kokoro speech. The local service on port 8111 is the default. To use a trusted SSH host, set LINUXUTILS_KOKORO_SSH_HOST or write its SSH alias to ~/.config/linuxutilities/reader-host. The alias appears before submission.
+Highlight text on X11 and press Super+A for Aloud. Check the preview and press Space to listen. No copy is needed when the app shares its selection. If the selection is missing, copy the text and choose **Use clipboard**. Run `./voice reader` or use Super+Alt+V with the updated AwesomeWM bindings. The player reads the PRIMARY selection and waits for Space before requesting CKE Kokoro speech. The local service on port 8111 is the default. To use a trusted SSH host, set LINUXUTILS_KOKORO_SSH_HOST or write its SSH alias to ~/.config/linuxutilities/reader-host. The alias appears before submission.
 
 The first release verifies the complete response before playing. Try a short paragraph first. To try the bundled recording offline from the checkout, run `python3 scripts/voice_player.py --demo`. The recording starts paused.
 
@@ -61,7 +61,7 @@ The optional mic-adapter.json in the LinuxUtilities configuration directory iden
 
 ## Read a README or an agent response
 
-Press Super+Alt+V, choose **Open file**, and open a Markdown or plain text file. The standalone launcher also accepts `antshiv-reader README.md`. Read the preview before pressing Space. The selected Kokoro host receives each section as playback advances. Choose **eSpeak NG · offline** before pressing Space to keep the text on your device. This optional local synthesizer requires espeak-ng. Markdown parsing requires python3-markdown-it.
+Press Super+A or Super+Alt+V, choose **Open file**, and open a Markdown or plain text file. The standalone launcher also accepts `antshiv-reader README.md`. Read the preview before pressing Space. The selected Kokoro host receives each section as playback advances. Choose **eSpeak NG · offline** before pressing Space to keep the text on your device. This optional local synthesizer requires espeak-ng. Markdown parsing requires python3-markdown-it.
 
 The reader keeps headings, prose, link labels, table cells and image descriptions. It skips fenced and indented code by default. Check **Include code blocks** when opening the file or run `antshiv-reader --include-code README.md` to read those too. The reader never executes a code block or loads linked content. Review sensitive text even when code blocks are skipped.
 

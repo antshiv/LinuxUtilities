@@ -168,6 +168,7 @@ class Player:
         button(top, "■  Stop", self.win.destroy).set_name("stop")
         tools = row(box)
         button(tools, "Open file…", self.open_file)
+        self.clipboard_button = button(tools, "Use clipboard", self.use_clipboard)
         self.voices = Gtk.ComboBoxText()
         self.voices.append_text("Kokoro · " + (host or "local"))
         self.espeak = shutil.which("espeak-ng") or next(
@@ -234,13 +235,15 @@ class Player:
                 (
                     0,
                     self.source
-                    or "Select text in Firefox or your terminal, then press Super + Alt + V.",
+                    or "Highlight text, then press Super + A. If nothing appears, copy the text and choose Use clipboard.",
                 )
             ]
         )
         self.play.set_sensitive(bool(source))
         if source and host and host != "Demo":
-            self.left.set_text("Space to send to " + host + " for speech")
+            self.left.set_text("Space to read aloud via " + host)
+        if not source:
+            self.left.set_text("No selection")
         self.win.set_role("voice-reader")
         self.wave.get_accessible().set_name("Waveform. Use arrow keys to seek.")
         self.play.get_accessible().set_name("Play or pause narration")
@@ -260,6 +263,7 @@ class Player:
             if len(self.parts) > 1
             else ""
         )
+        self.clipboard_button.set_sensitive(not self.loading)
         self.prevpart.set_sensitive(not self.loading and self.part > 0)
         self.nextpart.set_sensitive(
             not self.loading and self.part + 1 < len(self.parts)
@@ -294,6 +298,19 @@ class Player:
         self.play.set_label("Read aloud")
         self.play.set_sensitive(bool(self.source))
         self.update_tools()
+
+    def use_clipboard(self):
+        if self.loading:
+            return
+        text = (Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).wait_for_text() or "").strip()
+        if not text:
+            self.left.set_text("No text on the clipboard")
+            return
+        self.parts = pages(text)
+        self.part = 0
+        self.cached = False
+        self.section(0)
+        self.play.grab_focus()
 
     def open_file(self):
         if self.loading:

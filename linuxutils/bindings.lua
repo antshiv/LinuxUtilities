@@ -152,6 +152,19 @@ local function build_global_keys(opts)
     local mymainmenu = opts.mymainmenu
     local actions = opts.actions
 
+    local function reader(stop)
+        local path = os.getenv("HOME") .. "/.local/share/linuxutilities/reader/scripts/voice_player.py"
+        local installed = io.open(path, "r")
+        if installed then
+            installed:close()
+        else
+            path = (os.getenv("LINUXUTILITIES_DIR") or os.getenv("HOME") .. "/Workspace/LinuxUtilities") .. "/scripts/voice_player.py"
+        end
+        local command = { "/usr/bin/python3", path }
+        if stop then table.insert(command, "--stop") end
+        awful.spawn(command, false)
+    end
+
     local globalkeys = join_with_table(gears,
         awful.key({ modkey }, "s", hotkeys_popup.show_help,
             { description = "show help", group = "awesome" }),
@@ -202,26 +215,12 @@ local function build_global_keys(opts)
             { description = "show world clock (local, Mumbai, Vancouver)", group = "launcher" }),
         awful.key({ modkey, "Control" }, "i", actions.set_timezone_mumbai,
             { description = "set timezone to Mumbai (Asia/Kolkata)", group = "launcher" }),
-        awful.key({ modkey, "Mod1" }, "v", function()
-            local reader = os.getenv("HOME") .. "/.local/share/linuxutilities/reader/scripts/voice_player.py"
-            local installed = io.open(reader, "r")
-            if installed then
-                installed:close()
-            else
-                reader = (os.getenv("LINUXUTILITIES_DIR") or os.getenv("HOME") .. "/Workspace/LinuxUtilities") .. "/scripts/voice_player.py"
-            end
-            awful.spawn({ "/usr/bin/python3", reader }, false)
-        end, { description = "read selected text aloud", group = "accessibility" }),
-        awful.key({ modkey, "Mod1" }, "x", function()
-            local reader = os.getenv("HOME") .. "/.local/share/linuxutilities/reader/scripts/voice_player.py"
-            local installed = io.open(reader, "r")
-            if installed then
-                installed:close()
-            else
-                reader = (os.getenv("LINUXUTILITIES_DIR") or os.getenv("HOME") .. "/Workspace/LinuxUtilities") .. "/scripts/voice_player.py"
-            end
-            awful.spawn({ "/usr/bin/python3", reader, "--stop" }, false)
-        end, { description = "stop voice reader", group = "accessibility" }),
+        awful.key({ modkey }, "a", function() reader(false) end,
+            { description = "read highlighted text aloud", group = "accessibility" }),
+        awful.key({ modkey, "Mod1" }, "v", function() reader(false) end,
+            { description = "read selected text aloud", group = "accessibility" }),
+        awful.key({ modkey, "Mod1" }, "x", function() reader(true) end,
+            { description = "stop voice reader", group = "accessibility" }),
         awful.key({ modkey }, "v", function()
             local c = client_global.focus
             if c then

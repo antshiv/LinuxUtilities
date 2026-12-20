@@ -2,6 +2,13 @@
 
 Reference for the current setup in this repo (`rc.lua`, `workspace_shortcuts.sh`, `workspace_browse.sh`, `presenter_dash.sh`).
 
+## Voice shortcuts
+
+- Super + V opens dictation.
+- Highlight text and press Super + A to preview it in the reader. Press Space to listen. Super + Alt + V also works.
+- If the selection is missing, copy it and press Use clipboard in the reader.
+- Super + Alt + X stops all reader windows.
+
 ## Key Legend
 
 - `Mod4` = Super/Windows key
