@@ -3,10 +3,11 @@
 
 import argparse
 import socket
+import time
 import shutil
 import contextlib
 import textwrap
-from voice_document import read_file, pages
+from voice_document import read_file, pages, selected_text, kokoro_text
 from summary_script_player import checked_cues
 import array
 import bisect
@@ -97,6 +98,10 @@ def stop_readers():
                 client.sendto(b"stop", str(sock))
 
 
+class SpeechTextError(ValueError):
+    pass
+
+
 class Player:
     def __init__(self, source, folder, host):
         self.parts = pages(source)
@@ -119,6 +124,7 @@ class Player:
         self.follow = True
         self.active = -1
         self.playing = self.ready = self.closed = self.loading = False
+        self.offline_requested = False
         self.proc = None
         self.audio = Gst.ElementFactory.make("playbin")
         self.audio.props.audio_filter = Gst.ElementFactory.make("scaletempo")
@@ -210,6 +216,11 @@ class Player:
             info, "Scroll to read   ·   Ctrl + / −  Text size", "time", True
         )
         self.left = label(info, "")
+        self.quick = button(info, "Play offline now", self.play_offline)
+        self.quick.set_no_show_all(True)
+        self.quick.set_tooltip_text(
+            "Cancel Kokoro and read this section locally with eSpeak NG"
+        )
         self.controls = row(box)
         self.controls.set_halign(Gtk.Align.CENTER)
         button(self.controls, "◀ Phrase", lambda: self.jump(-1))
@@ -295,6 +306,7 @@ class Player:
             "Offline" if self.engine != "Kokoro" else "CKE · " + (self.host or "Local")
         )
         self.status.set_text("Ready")
+        self.quick.hide()
         self.play.set_label("Read aloud")
         self.play.set_sensitive(bool(self.source))
         self.update_tools()
@@ -302,11 +314,13 @@ class Player:
     def use_clipboard(self):
         if self.loading:
             return
-        text = (Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).wait_for_text() or "").strip()
+        text = (
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).wait_for_text() or ""
+        ).strip()
         if not text:
             self.left.set_text("No text on the clipboard")
             return
-        self.parts = pages(text)
+        self.parts = pages(selected_text(text))
         self.part = 0
         self.cached = False
         self.section(0)
@@ -440,45 +454,38 @@ class Player:
                         raise ValueError()
                     cues.append((out.getnframes() / 22050, line))
                     out.writeframes(w.readframes(w.getnframes()))
-        GLib.idle_add(self.load, path, cues, True)
+        return self.load, (path, cues, True)
+
+    def play_offline(self):
+        self.quick.hide()
+        if self.loading:
+            self.offline_requested = True
+            if self.proc and self.proc.poll() is None:
+                self.proc.terminate()
+        else:
+            self.start_offline()
+
+    def start_offline(self):
+        self.offline_requested = False
+        self.loading = False
+        self.voices.set_active(1)
+        self.toggle()
+
+    def finish_generation(self, callback, *args):
+        if self.closed:
+            return
+        if self.offline_requested:
+            self.start_offline()
+        else:
+            callback(*args)
 
     def generate(self):
+        callback = self.error
+        args = ()
         try:
-            if self.engine == "eSpeak NG":
-                self.offline()
-                return
-            ident = "reader-" + uuid.uuid4().hex
-            cmd, payload = speech_command(self.source, ident)
-            with subprocess.Popen(
-                cmd,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-            ) as p:
-                self.proc = p
-                if self.closed:
-                    p.terminate()
-                    return
-                p.stdin.write(payload)
-                p.stdin.close()
-
-                def progress(data):
-                    self.samples += len(data) // 2
-                    GLib.idle_add(
-                        self.left.set_text, clock(self.samples / 24000) + " prepared"
-                    )
-
-                events = play_stream(p.stdout, self.source, ident, progress)
-                if p.wait():
-                    raise ValueError()
-            records = [json.loads(line) for line in events.splitlines()]
-            path = self.folder / "selection.wav"
-            assemble_wav(records, path)
-            cues = [
-                (r["audio_start_sample"] / 24000, r["source_text"])
-                for r in records[1:-1]
-            ]
-            GLib.idle_add(self.load, path, cues, True)
+            callback, args = self.synthesize()
+        except SpeechTextError:
+            args = ("Text rejected", "Try offline speech or a shorter passage")
         except (
             OSError,
             ValueError,
@@ -486,24 +493,81 @@ class Player:
             TypeError,
             subprocess.SubprocessError,
             wave.Error,
+            EOFError,
         ):
-            GLib.idle_add(self.error)
+            args = (
+                "Speech failed",
+                "Check the Kokoro connection"
+                if self.engine == "Kokoro"
+                else "Check eSpeak NG",
+            )
         finally:
             self.proc = None
+            GLib.idle_add(self.finish_generation, callback, *args)
 
-    def error(self):
+    def synthesize(self):
+        if self.engine == "eSpeak NG":
+            return self.offline()
+        ident = "reader-" + uuid.uuid4().hex
+        spoken = kokoro_text(self.source)
+        cmd, payload = speech_command(spoken, ident)
+        with subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        ) as p:
+            self.proc = p
+            if self.closed or self.offline_requested:
+                p.terminate()
+                return
+            p.stdin.write(payload)
+            p.stdin.close()
+
+            def responses():
+                for line in p.stdout:
+                    event = json.loads(line)
+                    if event.get("id") == ident and event.get("type") == "error":
+                        if event.get("detail") == "TextPlanError":
+                            raise SpeechTextError()
+                        raise ValueError("CKE synthesis failed")
+                    if event.get("type") == "chunk":
+                        self.pending_end = event.get("source_end")
+                    yield line
+
+            def progress(data):
+                self.samples += len(data) // 2
+                self.progress = int(100 * self.pending_end / len(spoken))
+
+            events = play_stream(responses(), spoken, ident, progress)
+            if p.wait():
+                raise ValueError()
+        records = [json.loads(line) for line in events.splitlines()]
+        path = self.folder / "selection.wav"
+        assemble_wav(records, path)
+        cues = [
+            (r["audio_start_sample"] / 24000, r["source_text"]) for r in records[1:-1]
+        ]
+        return self.load, (path, cues, True)
+
+    def error(self, title="Audio unavailable", hint="Check your playback device"):
         if self.closed:
             return
         self.loading = self.ready = self.playing = False
         self.audio.set_state(Gst.State.NULL)
         self.update_tools()
+        self.quick.set_visible(
+            bool(self.espeak and self.engine == "Kokoro" and not self.cached)
+        )
         self.play.set_label("Retry")
-        self.left.set_text("Check CKE and audio output")
-        self.status.set_text("Playback unavailable")
+        self.time.set_text("Choose another voice or retry")
+        self.left.set_text(hint)
+        self.status.set_text(title)
 
     def load(self, path, cues, autoplay):
         if self.closed:
             return
+        self.quick.hide()
         self.duration, self.bars = peaks(path)
         self.fill(cues)
         self.audio.props.uri = path.resolve().as_uri()
@@ -543,8 +607,11 @@ class Player:
         if self.ready:
             self.set_playing(not self.playing)
         elif self.source and not self.loading:
+            self.started_at = time.monotonic()
+            self.progress = 0
             self.samples = 0
             self.loading = True
+            self.quick.set_visible(bool(self.espeak and self.engine == "Kokoro"))
             self.play.set_label("Preparing…")
             self.update_tools()
             self.status.set_text("Preparing · " + self.engine)
@@ -578,6 +645,15 @@ class Player:
     def tick(self):
         if self.closed:
             return False
+        if self.loading:
+            self.time.set_text(
+                f"Preparing   {self.progress}%   ·   {clock(time.monotonic() - self.started_at)} elapsed"
+            )
+            self.left.set_text(
+                clock(self.samples / 24000) + " audio ready"
+                if self.samples
+                else "Waiting for " + self.engine
+            )
         if self.ready:
             ok, pos = self.audio.query_position(Gst.Format.TIME)
             if ok:
@@ -662,6 +738,11 @@ def main():
     parser.add_argument("--include-code", action="store_true")
     parser.add_argument("--stop", action="store_true")
     parser.add_argument("--summary", type=Path)
+    parser.add_argument(
+        "--paused",
+        action="store_true",
+        help="Open a saved summary without starting playback",
+    )
     parser.add_argument("--speed", type=float)
     args = parser.parse_args()
     if args.stop:
@@ -689,7 +770,9 @@ def main():
             app.parts = [text]
             app.cached = True
             app.load(
-                wav, [(r["start"], text[r["from"] : r["to"]]) for r in records], True
+                wav,
+                [(r["start"], text[r["from"] : r["to"]]) for r in records],
+                not args.paused,
             )
         elif args.demo:
             base = Path(__file__).resolve().parents[1] / "docs/voice-overlay"
@@ -715,7 +798,9 @@ def main():
             source = (
                 read_file(args.file, args.include_code)
                 if args.file
-                else Gtk.Clipboard.get(Gdk.SELECTION_PRIMARY).wait_for_text() or ""
+                else selected_text(
+                    Gtk.Clipboard.get(Gdk.SELECTION_PRIMARY).wait_for_text() or ""
+                )
             )
             app = Player(source.strip(), Path(tmp), host)
 

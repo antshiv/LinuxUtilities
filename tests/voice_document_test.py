@@ -34,3 +34,20 @@ class DocumentTests(TestCase):
             path.write_bytes(b"\x00")
             with self.assertRaises(ValueError):
                 read_file(path)
+
+    def test_selection_drops_only_recognized_dictation_wrapper(self):
+        from voice_document import selected_text
+
+        wrapped = "[User request] How do I open the TTS? [End user request] [Accessibility response instruction] private file"
+        self.assertEqual(selected_text(wrapped), "How do I open the TTS?")
+        for raw in (
+            "[User request] unfinished",
+            "[User request] intro [End user request] other words",
+            "[one] and [two]",
+        ):
+            self.assertEqual(selected_text(raw), raw)
+
+    def test_brackets_are_spoken(self):
+        from voice_document import kokoro_text
+
+        self.assertEqual(kokoro_text("array[2]"), "array left bracket 2 right bracket")

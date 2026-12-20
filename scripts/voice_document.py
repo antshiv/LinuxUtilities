@@ -60,3 +60,21 @@ def read_file(path, include_code=False):
     if not source.strip():
         raise ValueError("No readable text")
     return source
+
+
+def selected_text(text):
+    """Remove the dictation envelope only on a complete, marked user request."""
+    text = text.strip()
+    start, end = "[User request]", "[End user request]"
+    if text.startswith(start) and end in text:
+        body, tail = text[len(start) :].split(end, 1)
+        if not tail.strip() or tail.lstrip().startswith(
+            "[Accessibility response instruction]"
+        ):
+            return body.strip()
+    return text
+
+
+def kokoro_text(text):
+    # The pinned English frontend rejects the literal square bracket phonemes.
+    return text.replace("[", " left bracket ").replace("]", " right bracket ").strip()
