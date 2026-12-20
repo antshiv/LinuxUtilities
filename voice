@@ -134,7 +134,7 @@ def main():
         "desktop starts a local server, opens Terminator and binds Super+V on X11. "
         "Use note inside Terminator for a manual split while the server runs."))
     p.add_argument("command", nargs="?", default="record",
-                   choices=["record","menu","setup","serve","connect","pane","recover","models","speak","demo","desktop","note"])
+                   choices=["overlay","preview","doctor","record","menu","setup","serve","connect","pane","recover","models","speak","demo","desktop","note"])
     p.add_argument("host", nargs="?", help="Optional SSH destination for connect")
     p.add_argument("--pane-id", help=argparse.SUPPRESS)
     p.add_argument("--ssh-session", help=argparse.SUPPRESS)
@@ -145,6 +145,10 @@ def main():
     p.add_argument("--text", help="Sentence for speak, defaults to standard input")
     p.add_argument("--output", type=Path, help="Save a new Kokoro WAV for speak or demo")
     a = p.parse_args()
+    if a.command in ("overlay", "preview", "doctor"):
+        if a.host or a.model or a.tts or a.text or a.output:
+            p.error("Choose the microphone model in the overlay")
+        os.execv(desktop, [desktop, str(scripts/"voice_overlay.py"), a.command])
     hotkey = a.command == "desktop"
     if hotkey:
         if not os.environ.get("DISPLAY") or os.getenv("XDG_SESSION_TYPE") == "wayland":
@@ -228,7 +232,7 @@ def main():
         sp.run([desktop, "-c", "import dbus, numpy"], check=True)
     if a.command == "pane":
         xid = sp.check_output(["xdotool","getactivewindow"], text=True).strip()
-        args = ["--port", str(a.port), "--tts-port", str(a.tts_port)]
+        args = ["--classic", "--port", str(a.port), "--tts-port", str(a.tts_port)]
         if a.host:
             args += ["--server", a.host]
         if a.model:

@@ -146,7 +146,7 @@ def foreground_ssh_panes(proc_root=Path("/proc")):
     return {pane: ids[0] for pane, ids in sessions.items() if len(ids) == 1}
 
 
-def local_agent_workspace(pane_id, proc_root=Path("/proc"), *, foreground=False):
+def local_agent_workspace(pane_id, proc_root=Path("/proc"), *, foreground=False, identity=False):
     """Return one verified local agent's working directory for an exact pane."""
     tty = None
     for entry in proc_root.iterdir():
@@ -163,6 +163,7 @@ def local_agent_workspace(pane_id, proc_root=Path("/proc"), *, foreground=False)
     if not tty or not tty.startswith("/dev/pts/"):
         return None
     workspaces = set()
+    members = set()
     for entry in proc_root.iterdir():
         if not entry.name.isdigit():
             continue
@@ -170,16 +171,51 @@ def local_agent_workspace(pane_id, proc_root=Path("/proc"), *, foreground=False)
             if os.readlink(entry / "fd/0") != tty:
                 continue
             name = (entry / "comm").read_text(encoding="utf-8").strip()
-            if process_agent_kind(entry, name):
-                if foreground:
+            kind = process_agent_kind(entry, name)
+            if kind:
+                if foreground or identity:
                     # /proc/PID/stat fields 5 and 8 are process group and foreground TTY group.
                     fields = (entry / "stat").read_text().rsplit(")", 1)[-1].split()
                     if len(fields) < 6 or fields[2] != fields[5] or fields[5] == "-1":
                         continue
-                workspaces.add(Path(os.readlink(entry / "cwd")).resolve())
+                workspace = Path(os.readlink(entry / "cwd")).resolve()
+                if identity:
+                    # Codex's node launcher and native child are one foreground job.
+                    # Bind the entire set so replacing either process invalidates delivery.
+                    if len(fields) < 20:
+                        return None
+                    workspaces.add((workspace, tty, fields[2], kind))
+                    members.add((entry.name, fields[19]))
+                else:
+                    workspaces.add(workspace)
         except (OSError, UnicodeError):
             continue
-    return next(iter(workspaces)) if len(workspaces) == 1 else None
+    if len(workspaces) != 1:
+        return None
+    result = next(iter(workspaces))
+    return (*result, frozenset(members)) if identity else result
+
+
+def foreground_prompt(pane_id, proc_root=Path("/proc")):
+    """Only allow paste without submit in a stable foreground shell or SSH client."""
+    matches = []
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            name = (entry / "comm").read_text().strip()
+            if name not in {"bash", "zsh", "fish", "ssh"}:
+                continue
+            if f"TERMINATOR_UUID={pane_id}".encode() not in (entry/"environ").read_bytes().split(b"\0"):
+                continue
+            fields = (entry/"stat").read_text().rsplit(")", 1)[1].split()
+            tty = os.readlink(entry/"fd/0")
+            if (tty.startswith("/dev/pts/") and len(fields) >= 20
+                    and entry.name == fields[2] == fields[5]):
+                matches.append((name, entry.name, fields[19], tty))
+        except (OSError, UnicodeError, IndexError):
+            continue
+    return matches[0] if len(matches) == 1 else None
 
 
 def focused_window_terminals():

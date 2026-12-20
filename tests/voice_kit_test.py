@@ -1,7 +1,9 @@
+import contextlib
 import os
 from pathlib import Path
 import runpy
 import sys
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -13,6 +15,11 @@ import voice_note as note
 
 
 class KitTest(unittest.TestCase):
+    def setUp(self):
+        patcher = patch.object(sender, "transfer", side_effect=lambda xid, text, check, trigger: trigger())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_shortcut_uses_original_xid_without_scanning(self):
         target = "window", "pane", "Window 1", "Agent"
         api = Mock()
@@ -25,13 +32,13 @@ class KitTest(unittest.TestCase):
                 patch.object(sender, "_x11_windows") as scan, \
                 patch.object(sender, "_stable_focused_in_window", side_effect=[None, "recorder"]), \
                 patch.object(sender, "_active_window", return_value=291), \
-                patch.object(sender, "_focused_in_window", side_effect=["recorder", "recorder", "pane", "pane", "pane", "pane"]), \
+                patch.object(sender, "_focused_in_window", side_effect=["recorder", "recorder", "pane", "pane", "pane", "pane", "pane"]), \
                 patch.object(sender, "discover_terminals", return_value=[target]), \
                 patch.object(sender, "_run") as call:
             sender.send_to_pane(target, "test")
         owner.assert_called_once_with("0x123", "pane")
         scan.assert_not_called()
-        self.assertEqual(sum(c.args[1] == "type" for c in call.call_args_list), 1)
+        self.assertEqual(sum(c.args[-1] == "shift+Insert" for c in call.call_args_list), 1)
 
     def test_agent_verification_cannot_mask_lost_focus(self):
         with patch.object(sender, "focus_target", return_value=("0x123", Mock())), \
@@ -49,7 +56,7 @@ class KitTest(unittest.TestCase):
             with self.assertRaises(sender.DeliveryError):
                 sender.send_to_pane(("w","p","1","agent"), "hello", submit=True)
             self.assertEqual(call.call_count, 1)
-            self.assertEqual(call.call_args.args[1], "type")
+            self.assertEqual(call.call_args.args[-1], "shift+Insert")
 
     def test_clipboard_recovery_requires_opt_in(self):
         with patch.object(sys.stdin, "isatty", return_value=True), \

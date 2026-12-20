@@ -9,20 +9,22 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
+import termios
 import subprocess
 import sys
 import wave
 import time
 from datetime import datetime
 
-from voice_agent import DEFAULT_CKE, DEFAULT_MODEL, DEFAULT_RUN_DIR, VoiceError, record_audio, sony_audio_status, transcribe, technical_dictation, tone
+from voice_agent import DEFAULT_CKE, DEFAULT_MODEL, DEFAULT_RUN_DIR, VoiceError, record_audio, sony_audio_status, technical_dictation, transcribe, tone
 from voice_live import LiveNote, atomic
+from voice_ryzen import MODELS
 from voice_picker import pick, choices
 import voice_models
-from voice_ryzen import MODELS
 from agent_reply_ledger import new_request, register_request, summary_instruction, update_request
-from voice_send_pane import DeliveryError, resolve_pane_id, resolve_target, send_to_pane
+from voice_send_pane import MAX_BYTES, DeliveryError, resolve_pane_id, resolve_target, send_to_pane
 from voice_terminator_targets import discover_terminals, foreground_ssh_panes, local_agent_panes, local_agent_workspace, terminal_rows
 
 SEND_SCRIPT = Path(__file__).with_name("test_terminator_send.sh")
@@ -62,16 +64,41 @@ def safe_name(value: str) -> str:
     return value
 
 
-def confirm_delivery(legacy_submit: bool) -> bool | None:
-    if legacy_submit:
-        prompt = "Press Enter or type SEND to submit, or CANCEL to stop: "
+def discard_queued_keys(*, settle=False):
+    """Keep the recorder's stop key and auto-repeat out of subsequent prompts."""
+    if not sys.stdin.isatty():
+        return
+    try:
+        fd = sys.stdin.fileno()
+    except (AttributeError, OSError):
+        return
+    if not os.isatty(fd):
+        return
+    termios.tcflush(fd, termios.TCIFLUSH)
+    if settle:
+        # Leave focus in the recorder until rapid key presses quiet down.
+        deadline = time.monotonic() + 1
+        while select.select([fd], [], [], .16)[0]:
+            termios.tcflush(fd, termios.TCIFLUSH)
+            if time.monotonic() >= deadline:
+                raise DeliveryError("Repeated input. Release Enter and review the saved transcript.")
+
+
+def confirm_delivery(send_submits: bool) -> bool | None:
+    if send_submits:
+        prompt = "Press Enter or type SEND to submit, DRAFT to type only, or CANCEL: "
     else:
-        prompt = "Press Enter to submit, type SEND for a draft without Enter, or CANCEL: "
+        prompt = "Press Enter to submit, type DRAFT for a draft without Enter, or CANCEL: "
+    discard_queued_keys()
     answer = input(prompt).strip()
+    if answer in ("", "SEND", "DRAFT"):
+        discard_queued_keys(settle=True)
     if answer == "":
         return True
+    if answer == "DRAFT":
+        return False
     if answer == "SEND":
-        return legacy_submit
+        return send_submits
     return None
 
 
@@ -98,6 +125,7 @@ def offer_copy(transcript):
     if not sys.stdin.isatty():
         return
     try:
+        discard_queued_keys()
         print("Delivery uncertain. Inspect the target for partial text first.")
         if input("Type COPY to copy your words without sending, or Enter to keep the file: ").strip().upper() == "COPY":
             subprocess.run(["xclip", "-selection", "clipboard", "-in"], input=transcript.rstrip("\r\n"),
@@ -109,7 +137,7 @@ def offer_copy(transcript):
 
 def send_to_shell(transcript: str, window: int | None, shell: int | None, submit: bool,
                   summary_return: bool = False, pane_id: str | None = None, read_reply: bool = False,
-                  *, review=None, verify_agent=None, keep_latest=False, ssh_session=None) -> None:
+                  *, review=None, verify_agent=None, keep_latest=False, ssh_session=None, transcript_path=None) -> None:
     message = transcript.rstrip("\r\n")
     if not message or any(char in message for char in "\r\n\x00"):
         raise DeliveryError("Pane message must be a single line; edit the saved transcript first")
@@ -136,19 +164,37 @@ def send_to_shell(transcript: str, window: int | None, shell: int | None, submit
         record = new_request(target, workspace)
         if keep_latest:
             record["keep_latest"] = True
-        message = f"[User request] {message} [End user request] [Accessibility response instruction] {summary_instruction(record)}"
-        if len(message.encode("utf-8")) > 4096:
-            raise DeliveryError("Request and summary instruction exceed pane delivery limit")
+        suffix = f" [End user request] [Accessibility response instruction] {summary_instruction(record)}"
+        message = "[User request] " + message + suffix
+        if len(message.encode("utf-8")) > MAX_BYTES and transcript_path is not None:
+            source = Path(transcript_path).resolve(strict=True)
+            if source.read_text(encoding="utf-8").rstrip("\r\n") != transcript.rstrip("\r\n"):
+                raise DeliveryError("The saved transcript changed. Review it before sending.")
+            message = ("[User request] Read my complete dictated request from the local UTF-8 file "
+                       + json.dumps(str(source)) + " and respond to it." + suffix)
+            print(f"Long dictation. The local agent will receive the saved transcript path: {source}")
+    if len(message.encode("utf-8")) > MAX_BYTES:
+        print(f"Transcript is too long to type into {target[2]}, {target[3]} in one line.")
+        if review is not None:
+            raise DeliveryError("The message exceeds the pane limit. Use the keyboard recorder to copy a long transcript.")
+        if input("Type COPY to put your words on the clipboard for manual paste, or Enter to cancel: ").strip().upper() == "COPY":
+            subprocess.run(["xclip", "-selection", "clipboard", "-in"], input=transcript.rstrip("\r\n"),
+                           text=True, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            print("Transcript copied. Focus the intended prompt and press Ctrl+Shift+V to paste.")
+        else:
+            print("Cancelled. No text sent.")
+        return
     print(f"\nTarget: {target[2]}, {target[3]} [{target[1]}]")
-    print(f"Your words:\n{transcript.strip()}\n")
+    print(tone("Your words:", "1;32") + f"\n{transcript.strip()}\n")
     if record:
         print(f"Summary return instruction:\n{summary_instruction(record)}\n")
         print("The pane receives marked sections on one line to prevent accidental submission.")
     if review:
         confirmed_submit = review(target, transcript)
     elif ssh_session is not None:
-        print("SSH destination. Check the remote prompt before submitting.")
-        choice = input("Press Enter to place a draft, type SEND to submit, or CANCEL: ").strip()
+        discard_queued_keys()
+        choice = input("Press Enter to place an SSH draft, type SEND to submit, or CANCEL: ").strip()
+        discard_queued_keys(settle=True)
         confirmed_submit = {"": False, "SEND": True}.get(choice)
     else:
         confirmed_submit = confirm_delivery(submit)
@@ -233,8 +279,9 @@ def main() -> int:
     parser.add_argument("--summary-return", action="store_true",
                         help="Ask the selected local agent for a request-matched summary file")
     parser.add_argument("--submit", action="store_true", help="Legacy behavior: SEND also submits; Enter always submits")
+    parser.add_argument("--live", action=argparse.BooleanOptionalAction,
+                        help="Show provisional local Whisper results during a terminal note")
     parser.add_argument("--verbatim", action="store_true", help="Use the original Whisper wording without Git vocabulary corrections")
-    parser.add_argument("--live", action=argparse.BooleanOptionalAction, help="Preview speech while recording")
     parser.add_argument("--narrate", action="store_true", help="Save a long narration locally until you press Enter")
     parser.add_argument("--max-seconds", type=int, help="Microphone recording limit, positive seconds (default: until Enter)")
     parser.add_argument("--cke", type=Path, default=DEFAULT_CKE)
@@ -243,10 +290,21 @@ def main() -> int:
     parser.add_argument("--copy-note", action="store_true")
     parser.add_argument("--server-model")
     parser.add_argument("--server-port", type=int, help="Use CKE on a local port or SSH forward")
+    parser.add_argument("--overlay-model", choices=["", "b", *MODELS, *voice_models.KEYS], default="", help=argparse.SUPPRESS)
+    parser.add_argument("--overlay-record", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.overlay_model and not args.overlay_record:
+        parser.error("--overlay-model requires --overlay-record")
+    if args.overlay_record:
+        if any((args.window, args.pane_id, args.pane_window, args.send_file, args.audio_file,
+                args.server_port, args.local_model, args.narrate)):
+            parser.error("The overlay recorder cannot send to a pane")
+        args.local_model = voice_models.KEYS.get(args.overlay_model)
+        args.live = args.overlay_model != "b"
     if args.local_model and (args.server_port or args.audio_file or args.send_file or args.narrate
                              or not voice_models.ready(args.local_model)):
         parser.error("Choose an installed local model for live recording")
+
     if args.server_port is not None and (not 0 < args.server_port < 65536 or args.live is False
             or args.audio_file or args.send_file or args.narrate):
         parser.error("--server-port requires live recording and a valid TCP port")
@@ -299,7 +357,7 @@ def main() -> int:
         parser.error("--audio-file must point to an existing WAV")
     if args.send_file and not args.send_file.is_file():
         parser.error("--send-file must point to an existing transcript")
-    if not args.audio_file and not args.send_file and not sys.stdin.isatty():
+    if not args.audio_file and not args.send_file and not args.overlay_record and not sys.stdin.isatty():
         parser.error("recording needs an interactive terminal; use --audio-file for a saved WAV")
 
     try:
@@ -307,19 +365,19 @@ def main() -> int:
             text = args.send_file.read_text(encoding="utf-8")
             if args.pane_window or args.pane_id:
                 send_to_shell(text, args.pane_window, args.pane_shell, args.submit,
-                              args.summary_return, args.pane_id, args.read_reply, ssh_session=args.ssh_session)
+                              args.summary_return, args.pane_id, args.read_reply, ssh_session=args.ssh_session, transcript_path=args.send_file)
             else:
                 send_to_window(text, args.window, args.submit)
             return 0
         remote_model = ""
         revision = ""
         active = (Path.home()/".local/share/voice-cke/current").resolve()
-        if (args.cke == Path.home()/"Workspace/C-Kernel-Engine" and args.run_dir == Path.home()/".cache/ck-engine-v8/models/whisper-base-local"
+        if (args.cke == DEFAULT_CKE and args.run_dir == Path.home()/".cache/ck-engine-v8/models/whisper-base-local"
                 and re.fullmatch("[a-f0-9]{40}", active.name) and (active/"verified.json").is_file()):
             args.cke = args.run_dir = active
             revision = active.name
-        server = ""
         local = args.local_model
+        server = ""
         if args.server_port:
             import voice_http
             instance, label, revision = voice_http.describe(args.server_port, args.server_model)
@@ -329,7 +387,10 @@ def main() -> int:
             args.live = True
         mic = args.mic_target
         if not args.audio_file:
-            if server:
+            if args.overlay_record:
+                if args.overlay_model in MODELS:
+                    remote_model = args.overlay_model
+            elif server:
                 if args.copy_note:
                     input(f"{label}  ·  Press Enter to start speaking  (Ctrl+C cancels) ")
                 else:
@@ -391,9 +452,7 @@ def main() -> int:
             finally:
                 if live:
                     live.close()
-        compact = sys.stdout.isatty() and not args.narrate
-        if not compact:
-            print(f"Saved audio: {audio}", flush=True)
+        print(f"Saved audio: {audio}", flush=True)
         if live_text:
             transcript = live_text if args.verbatim else technical_dictation(live_text)
         else:
@@ -427,12 +486,9 @@ def main() -> int:
             raw_path.write_text(raw + "\n", encoding="utf-8")
             print(f"Git vocabulary adjusted. Original wording: {raw_path}", flush=True)
         if not args.narrate:
-            print(tone("\nTranscript", "1;36") + f"\n{transcript}\n", flush=True)
-        if compact:
-            print(f"Saved in {note_dir}")
-        else:
-            print(f"Saved transcript: {transcript_path}")
-            print(f"ASR report:       {report}")
+            print(f"\nTranscript:\n{transcript}\n", flush=True)
+        print(f"Saved transcript: {transcript_path}")
+        print(f"ASR report:       {report}")
         if args.narrate:
             print(narration_coverage(audio, report), flush=True)
             return 0
@@ -446,7 +502,7 @@ def main() -> int:
         elif args.pane_window or args.pane_id:
             try:
                 send_to_shell(transcript, args.pane_window, args.pane_shell, args.submit,
-                              args.summary_return, args.pane_id, args.read_reply, ssh_session=args.ssh_session)
+                              args.summary_return, args.pane_id, args.read_reply, ssh_session=args.ssh_session, transcript_path=transcript_path)
             except (DeliveryError, dbus.DBusException, OSError, subprocess.SubprocessError) as error:
                 print(f"Delivery failed ({error}). Saved transcript: {transcript_path}", file=sys.stderr)
                 offer_copy(transcript)

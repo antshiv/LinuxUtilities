@@ -1,0 +1,42 @@
+# Read the selection aloud
+
+[Player concept](narration.png) · [Kokoro at 1×](kokoro-1x.wav) · [Playback at 1.5×](kokoro-1.5x.wav)
+
+Proposed interaction on AwesomeWM and X11. Select text in Firefox, Terminator, Codex or Copilot and press Super+Alt+V. Read the PRIMARY selection once, keep keyboard focus in the source window and show a small player. Leave Super+V for dictation. The new shortcut is a proposal.
+
+Use the existing mpv controls for pause, sentence navigation and pitch-preserving speed changes. Begin at 1.25×. Highlight the current phrase using chunk boundaries. Word-level highlighting in the mockup would require additional alignment. Show the destination before enabling remote narration, send only explicit selections to a trusted machine via SSH and cancel pending chunks when playback stops.
+
+## Kokoro CPU trials
+
+35 words, eight prepared chunks, 16.625 seconds of 24 kHz speech with af_heart. Each warm CKE process has an eight-thread internal pool. Processes synthesize independent chunks, which the player must reassemble in order. CPU masks describe where Linux may schedule those threads. They do not measure continuous use of every core.
+
+The times below are medians of three runs in seconds. First means a complete first WAV chunk. Total means all eight WAVs. Model loading, text planning, network transfer and audio device startup are excluded. P3 was busy with other jobs. This is a deployment test under current conditions, not a controlled hardware comparison.
+
+| Host | CPU mask | Workers | First | Total |
+|---|---|---:|---:|---:|
+| ryzen | single | 1 | 2.068 | 22.948 |
+| ryzen | physical-16 | 4 | 2.341 | 7.1 |
+| ryzen | physical-16x8 | 8 | 2.781 | 4.596 |
+| ryzen | SMT-32 | 4 | 2.275 | 7.091 |
+| ryzen | physical-16x2 | 2 | 2.131 | 12.333 |
+| ryzen | priority-6 | 6 | 2.36 | 6.25 |
+| ryzen | SMT-32x8 | 8 | 2.452 | 4.314 |
+| p3 | single | 1 | 4.306 | 47.715 |
+| p3 | P-only | 4 | 6.62 | 20.049 |
+| p3 | P+E | 4 | 5.975 | 19.4 |
+| p3 | all-28 | 4 | 5.134 | 15.128 |
+
+On Ryzen 9 9950X3D, physical masks use CPUs 0–15. SMT allows 0–31. The six-worker variant allocates four cores to each of the first two workers and two to each remaining worker. On Core i7-14700T, P-only uses one thread per performance core, P+E adds all twelve efficiency cores, and all-28 allows Linux to use every logical CPU.
+
+Start with four warm Ryzen workers. A separate four-worker SSH test delivered the first WAV to the laptop in 2.258 seconds and all eight in 6.986 seconds at the median. Arrival times would sustain 2× playback from the first chunk in all three trials. This excludes text preparation and device latency. Eight workers offer more throughput for long selections at a higher memory cost. Use P3 as a fallback with extra buffering.
+
+## Reproduce on these hosts
+
+Copy the kokoro-bench directory to a fresh temporary workspace on the target. Set BUNDLE to the CKE Kokoro bundle containing native-kokoro-dispatch. Select HOST as p3 or ryzen. Check CPU numbering with lscpu first. These commands write WAVs in the current directory. Choose a specific case as a third argument to cores.py to limit memory use.
+
+```sh
+python3 native.py "$BUNDLE"
+python3 cores.py "$HOST" "$BUNDLE"
+```
+
+[Trial data](kokoro-bench/results.json) includes chunk completion times, estimated minimum playback delay by speed and SHA-256 comparisons against the same machine's first serial pass. All 216 parallel chunks matched. The SSH results are a separate transport experiment.

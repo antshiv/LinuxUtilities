@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Type a confirmed draft into one verified Terminator pane on X11."""
+"""Paste a confirmed draft into one verified Terminator pane on X11."""
 
 import argparse
 import os
@@ -8,6 +8,7 @@ import re
 import subprocess
 import time
 
+from voice_paste import transfer
 from voice_terminator_targets import discover_terminals, terminal_rows
 
 
@@ -209,21 +210,35 @@ def focus_target(target):
 
 
 def send_to_pane(target, message, *, submit=False, verify_agent=None):
-    if not message or len(message.encode("utf-8")) > MAX_BYTES or any(c in message for c in "\r\n\x00"):
-        raise DeliveryError("Message must be one line of 1 to 4096 UTF-8 bytes")
-    window_id, api = focus_target(target)
+    if not message or len(message.encode("utf-8")) > MAX_BYTES or any(
+            ord(c) < 32 or 127 <= ord(c) <= 159 for c in message):
+        raise DeliveryError("Message must be one line of 1 to 4096 UTF-8 bytes without controls")
     window_uuid, terminal_id, _, label = target
+    # An overlay must never activate a different window or cycle a split.
+    locked = os.getenv("LINUXUTILS_OVERLAY_XID")
+    if locked:
+        window_id = hex(int(locked))
+        _verify_owner(window_id, terminal_id)
+        api = _api_for(terminal_id)
+    else:
+        window_id, api = focus_target(target)
+
+    def check_focus():
+        _require_focus(api, window_uuid, window_id, terminal_id)
+
     if verify_agent:
         verify_agent()
-        _require_focus(api, window_uuid, window_id, terminal_id)
-    _run("xdotool", "type", "--clearmodifiers", "--delay", "35", "--", message,
-         timeout=max(5, len(message) * 0.05 + 5))
-    if _active_window() != int(window_id, 16) or _focused_in_window(api, window_uuid) != terminal_id:
-        raise DeliveryError("Focus changed while typing; inspect the draft before retrying")
+    check_focus()
+    try:
+        transfer(int(window_id, 16), message, check_focus,
+                 lambda: _run("xdotool", "key", "--clearmodifiers", "shift+Insert"))
+    except (ImportError, RuntimeError, ValueError, OSError) as exc:
+        raise DeliveryError(f"Paste uncertain ({exc}). Inspect the target before retrying.") from exc
+    check_focus()
     if submit:
         if verify_agent:
             verify_agent()
-        _require_focus(api, window_uuid, window_id, terminal_id)
+        check_focus()
         _run("xdotool", "key", "--clearmodifiers", "Return")
     return f"{label}: {'Enter sent' if submit else 'draft typed'}"
 

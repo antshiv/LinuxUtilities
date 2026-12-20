@@ -1,6 +1,8 @@
 # Linux Utilities
 
 [Linux Utilities manual](https://linuxutilities.antshiv.com/) · [Dictate a request](https://linuxutilities.antshiv.com/guides/record-a-voice-note) · [Hear the reply](https://linuxutilities.antshiv.com/guides/hear-an-agent-reply)
+[Antshiv Voice overlay](docs/voice-overlay/README.md) · [Read-aloud player design and CPU measurements](docs/voice-overlay/narration.md)
+
 
 ![Linux Terminal](assets/linuxterminal.png)
 

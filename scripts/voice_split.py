@@ -11,11 +11,15 @@ import sys
 import dbus
 
 from agent_reply_ledger import state_root
-from voice_note import send_to_shell
+from voice_note import discard_queued_keys, send_to_shell
 from voice_send_pane import DeliveryError, _api_for, resolve_pane_id
 from voice_terminator_targets import discover_terminals, focused_window_rows, foreground_ssh_panes, local_agent_panes, local_agent_workspace
 
 HERE = Path(__file__).resolve()
+
+
+class OtherApplication(DeliveryError):
+    """Focused client does not belong to a Terminator D-Bus service."""
 
 
 def active_origin(xid):
@@ -30,8 +34,10 @@ def active_origin(xid):
     daemon = dbus.Interface(bus.get_object("org.freedesktop.DBus", "/org/freedesktop/DBus"), "org.freedesktop.DBus")
     names = [name for name in bus.list_names() if name.startswith("net.tenshu.Terminator")
              and int(daemon.GetConnectionUnixProcessID(name)) == pid]
+    if not names:
+        raise OtherApplication("Focus a Terminator pane first.")
     if len(names) != 1:
-        raise DeliveryError("Focus a Terminator pane first.")
+        raise DeliveryError("Ambiguous Terminator services")
     api = dbus.Interface(bus.get_object(names[0], "/net/tenshu/Terminator2"), names[0])
     origin = str(api.get_focused_terminal() or "")
     if origin not in api.get_terminals() or active() != xid:
@@ -111,6 +117,7 @@ def main():
     parser.add_argument("--tts-port", type=int, default=8111)
     parser.add_argument("--server", help="CKE SSH destination")
     parser.add_argument("--port", type=int, default=8110)
+    parser.add_argument("--classic", action="store_true", help="Open the original model picker in Terminator")
     parser.add_argument("--origin-xid", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--summary", action="store_true", help="Ask the selected agent for a fresh spoken status update")
     mode = parser.add_mutually_exclusive_group()
@@ -118,6 +125,12 @@ def main():
     mode.add_argument("--record-for", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
+        # Opt in without changing the installed AwesomeWM key map. Leave the
+        # summary, remote mode and explicit split-pane commands untouched.
+        flag = Path(os.getenv("XDG_CONFIG_HOME", Path.home()/".config"))/"linuxutilities/voice-overlay"
+        if args.active_window and not args.note and not args.server_model and not args.summary and not args.server and not args.classic and flag.is_file():
+            os.execv(sys.executable, [sys.executable, str(HERE.with_name("voice_overlay.py")),
+                                     "overlay", "--active-window", str(args.active_window)])
         if args.record_for:
             if args.origin_xid:
                 os.environ["LINUXUTILS_VOICE_XID"] = str(args.origin_xid)
@@ -163,6 +176,7 @@ def main():
     finally:
         if args.record_for and sys.stdin.isatty() and not args.note:
             try:
+                discard_queued_keys()
                 input("Press Enter to close the voice pane. ")
             except (EOFError, KeyboardInterrupt):
                 pass

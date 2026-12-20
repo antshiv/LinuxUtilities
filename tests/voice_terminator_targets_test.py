@@ -180,6 +180,14 @@ class TerminatorTargetsTest(unittest.TestCase):
             process(3, "codex", "/dev/pts/4", command=b"/bin/codex\0", cwd=root)
             self.assertEqual(targets.local_agent_workspace("urn:uuid:pane-a", root), workspace)
             self.assertIsNone(targets.local_agent_workspace("urn:uuid:missing", root))
+            process(5, "node", "/dev/pts/3", command=b"node\0/bin/codex\0", cwd=workspace)
+            for pid in (2,5):
+                (root/str(pid)/"stat").write_text(f"{pid} (agent) S 1 5 5 17 5 " + "0 "*13 + str(100+pid))
+            identity = targets.local_agent_workspace("urn:uuid:pane-a", root, foreground=True, identity=True)
+            self.assertIsNotNone(identity)
+            self.assertEqual(identity[-1], {("5", "105"), ("2", "102")})
+            (root/"2"/"stat").write_text("2 (agent) S 1 5 5 17 5 " + "0 "*13 + "300")
+            self.assertNotEqual(identity, targets.local_agent_workspace("urn:uuid:pane-a", root, foreground=True, identity=True))
             process(4, "codex", "/dev/pts/3", command=b"/bin/codex\0", cwd=root)
             self.assertIsNone(targets.local_agent_workspace("urn:uuid:pane-a", root))
 
