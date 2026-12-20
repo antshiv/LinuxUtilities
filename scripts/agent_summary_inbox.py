@@ -168,15 +168,23 @@ def main():
                 return 1
         if record.get("keep_latest"):
             print(f"Latest pane summary: {publish_latest_summary(record, completed[0])}", flush=True)
+        player=Path.home()/".local/share/linuxutilities/reader/scripts/voice_player.py"
+        visual = bool(os.getenv("DISPLAY") and player.is_file() and os.getenv("LINUXUTILS_TERMINAL_PLAYER")!="1")
+        started=time.time_ns()
         if args.listen or args.open or args.play:
-            live = args.play and not args.buffered and args.speed == 1.0
+            live = args.play and not visual and not args.buffered and args.speed == 1.0
             page, built = build_or_reuse_reader(record, completed, args.pronunciations, play=live)
             print(f"Reader: {page} ({'newly synthesized' if built else 'unchanged, reused'})")
             if args.play and (not live or not built):
                 wav = reader_audio(page)
                 if not wav.is_file():
                     raise ValueError("The saved reader audio is missing")
-                play_audio(wav, args.speed or 1.0)
+                if visual:
+                    stop = Path(os.getenv("XDG_RUNTIME_DIR",f"/run/user/{os.getuid()}"))/"antshiv-reader-stop"
+                    if not stop.exists() or stop.stat().st_mtime_ns < started:
+                        subprocess.run(["/usr/bin/python3",str(player),"--summary",str(wav),"--speed",str(args.speed or 1.0)],check=True)
+                else:
+                    play_audio(wav, args.speed or 1.0)
             if args.open:
                 subprocess.run(["xdg-open", str(page)], check=True)
         else:

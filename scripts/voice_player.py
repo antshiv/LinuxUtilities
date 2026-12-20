@@ -2,6 +2,12 @@
 """Large-print X11 selection reader with verified CKE Kokoro audio."""
 
 import argparse
+import socket
+import shutil
+import contextlib
+import textwrap
+from voice_document import read_file, pages
+from summary_script_player import checked_cues
 import array
 import bisect
 import json
@@ -32,11 +38,17 @@ button {background:#202941;border:1px solid #414e69;border-radius:13px;padding:7
 button:hover,button:focus {border-color:#70f6ff;background:#344360;}
 button.chosen label, button#play label {color:#061932; font-weight:bold;}
 button.chosen,button#play {background:#60e7ed;color:#081828;font-weight:bold;}
+button label {font-weight:bold;}
+button.row label {font-weight:normal;}
+button#stop {background:#ff897c; border-color:#ffaba1;}
+button#stop label {color:#260b12;font-size:22px;}
+button#play label {font-size:23px;}
+button:focus {border:2px solid white;}
 button.row {box-shadow:none;background:transparent;border:1px solid transparent;}
 button.row:hover,button.row:focus {border-color:#699dd0;}
 button.current {background:#104b50;border-color:#2de8d7;}
 #time {color:#9deee8;font: bold 19px monospace;}
-scrollbar slider {min-width:14px;background:#829abd;}
+scrollbar slider {min-width:22px;background:#829abd;}
 """
 
 
@@ -75,9 +87,23 @@ def label(box, text, name="", expand=False):
     return l
 
 
+def stop_readers():
+    # Each instance owns a private socket. Never kill another media player.
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
+        client.setblocking(False)
+        (Path(GLib.get_user_runtime_dir()) / "antshiv-reader-stop").touch()
+        for sock in Path(GLib.get_user_runtime_dir()).glob("antshiv-reader-*/control"):
+            with contextlib.suppress(OSError):
+                client.sendto(b"stop", str(sock))
+
+
 class Player:
     def __init__(self, source, folder, host):
-        self.source = source
+        self.parts = pages(source)
+        self.part = 0
+        self.source = self.parts[0]
+        self.engine = "Kokoro"
+        self.cached = False
         self.host = host
         self.folder = folder
         self.duration = self.pos = 0
@@ -101,9 +127,11 @@ class Player:
         bus.connect("message", self.message)
         self.win = Gtk.Window(title="Antshiv Voice Reader")
         self.win.set_keep_above(True)
+        self.win.stick()
+        self.win.connect("window-state-event", self.window_state)
         self.win.set_position(Gtk.WindowPosition.CENTER)
         self.win.set_type_hint(Gdk.WindowTypeHint.DIALOG)
-        self.win.set_default_size(1160, 810)
+        self.win.set_default_size(1190, 840)
         self.win.connect("key-press-event", self.key)
         self.win.connect("destroy", self.close)
         style = Gtk.CssProvider()
@@ -134,10 +162,30 @@ class Player:
         top.pack_start(logo, False, False, 0)
         label(top, "ANTSHIV VOICE", "brand", True)
         self.status = label(top, "CKE Kokoro  ·  " + (host or "Local"), "status")
-        button(top, "A−", lambda: self.zoom(-4))
-        button(top, "A+", lambda: self.zoom(4))
-        self.follow_btn = button(top, "Follow", self.resume)
-        button(top, "Close", self.win.destroy)
+        button(top, "− Text", lambda: self.zoom(-4))
+        button(top, "+ Text", lambda: self.zoom(4))
+        self.follow_btn = button(top, "Following", self.resume)
+        button(top, "■  Stop", self.win.destroy).set_name("stop")
+        tools = row(box)
+        button(tools, "Open file…", self.open_file)
+        self.voices = Gtk.ComboBoxText()
+        self.voices.append_text("Kokoro · " + (host or "local"))
+        self.espeak = shutil.which("espeak-ng") or next(
+            (
+                str(p)
+                for p in [Path.home() / ".local/bin/espeak-ng"]
+                if os.access(p, os.X_OK)
+            ),
+            None,
+        )
+        if self.espeak:
+            self.voices.append_text("eSpeak NG · offline")
+        self.voices.set_active(0)
+        self.voices.connect("changed", self.voice_changed)
+        tools.pack_start(self.voices, False, False, 0)
+        self.pageinfo = label(tools, "", "time", True)
+        self.prevpart = button(tools, "‹ Section", lambda: self.section(-1))
+        self.nextpart = button(tools, "Section ›", lambda: self.section(1))
         self.scroll = Gtk.ScrolledWindow()
         self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         box.pack_start(self.scroll, True, True, 0)
@@ -163,12 +211,12 @@ class Player:
         self.left = label(info, "")
         self.controls = row(box)
         self.controls.set_halign(Gtk.Align.CENTER)
-        button(self.controls, "Previous", lambda: self.jump(-1))
+        button(self.controls, "◀ Phrase", lambda: self.jump(-1))
         button(self.controls, "−10 s", lambda: self.seek(self.pos - 10))
         self.play = button(self.controls, "Read aloud", self.toggle)
         self.play.set_name("play")
         button(self.controls, "+10 s", lambda: self.seek(self.pos + 10))
-        button(self.controls, "Next", lambda: self.jump(1))
+        button(self.controls, "Phrase ▶", lambda: self.jump(1))
         speeds = row(box)
         speeds.set_halign(Gtk.Align.CENTER)
         self.buttons = {
@@ -177,7 +225,7 @@ class Player:
         self.speed(self.rate)
         label(
             row(box),
-            "Space   Play / pause     •     ← →   Seek     •     − +   Speed     •     F   Follow     •     Esc   Close",
+            "Space   Play / pause      •      F   Follow      •      Esc   Stop      •      Super + Alt + X   Stop anywhere",
             "",
             True,
         ).set_xalign(0.5)
@@ -185,7 +233,7 @@ class Player:
             [
                 (
                     0,
-                    source
+                    self.source
                     or "Select text in Firefox or your terminal, then press Super + Alt + V.",
                 )
             ]
@@ -196,9 +244,85 @@ class Player:
         self.win.set_role("voice-reader")
         self.wave.get_accessible().set_name("Waveform. Use arrow keys to seek.")
         self.play.get_accessible().set_name("Play or pause narration")
+        self.update_tools()
         self.win.show_all()
         self.play.grab_focus()
         GLib.timeout_add(100, self.tick)
+
+    def window_state(self, win, event):
+        if event.new_window_state & Gdk.WindowState.ICONIFIED and self.playing:
+            self.set_playing(False)
+        return False
+
+    def update_tools(self):
+        self.pageinfo.set_text(
+            f"Section {self.part + 1} / {len(self.parts)}"
+            if len(self.parts) > 1
+            else ""
+        )
+        self.prevpart.set_sensitive(not self.loading and self.part > 0)
+        self.nextpart.set_sensitive(
+            not self.loading and self.part + 1 < len(self.parts)
+        )
+        self.voices.set_sensitive(not self.loading and not self.cached)
+
+    def voice_changed(self, combo):
+        if self.cached:
+            return
+        self.engine = "eSpeak NG" if combo.get_active() == 1 else "Kokoro"
+        self.section(0)
+
+    def section(self, step):
+        if self.loading or not 0 <= self.part + step < len(self.parts):
+            return
+        self.audio.set_state(Gst.State.NULL)
+        self.part += step
+        self.duration = self.pos = 0
+        self.active = -1
+        self.bars = [0] * 120
+        self.playing = self.ready = False
+        self.source = self.parts[self.part]
+        self.fill([(0, self.source)])
+        self.scroll.get_vadjustment().set_value(0)
+        self.resume()
+        self.wave.queue_draw()
+        self.time.set_text("Space to read aloud")
+        self.left.set_text(
+            "Offline" if self.engine != "Kokoro" else "CKE · " + (self.host or "Local")
+        )
+        self.status.set_text("Ready")
+        self.play.set_label("Read aloud")
+        self.play.set_sensitive(bool(self.source))
+        self.update_tools()
+
+    def open_file(self):
+        if self.loading:
+            self.left.set_text("Wait for audio or press Stop")
+            return
+        if self.playing:
+            self.set_playing(False)
+        dialog = Gtk.FileChooserDialog(
+            title="Read Markdown or text",
+            transient_for=self.win,
+            action=Gtk.FileChooserAction.OPEN,
+        )
+        dialog.add_buttons(
+            "Cancel", Gtk.ResponseType.CANCEL, "Open", Gtk.ResponseType.OK
+        )
+        code = Gtk.CheckButton(label="Include code blocks")
+        dialog.set_extra_widget(code)
+        code.show()
+        try:
+            if dialog.run() == Gtk.ResponseType.OK:
+                doc = read_file(dialog.get_filename(), code.get_active())
+                self.parts = pages(doc)
+                self.part = 0
+                self.cached = False
+                self.section(0)
+        except (OSError, ValueError):
+            self.left.set_text("Choose a UTF-8 text file under 2 MB")
+        finally:
+            dialog.destroy()
 
     def fill(self, cues):
         self.cues = cues
@@ -236,7 +360,7 @@ class Player:
 
     def manual(self):
         self.follow = False
-        self.follow_btn.set_label("Rejoin")
+        self.follow_btn.set_label("Follow voice")
         return False
 
     def wheel(self, _, e):
@@ -249,7 +373,7 @@ class Player:
 
     def resume(self):
         self.follow = True
-        self.follow_btn.set_label("Follow")
+        self.follow_btn.set_label("Following")
         self.center()
 
     def center(self):
@@ -277,8 +401,35 @@ class Player:
             c.line_to(x, 33 + 24 * v)
             c.stroke()
 
+    def offline(self):
+        path = self.folder / "offline.wav"
+        cues = []
+        with wave.open(str(path), "wb") as out:
+            out.setparams((1, 2, 22050, 0, "NONE", "not compressed"))
+            for line in textwrap.wrap(self.source, 80):
+                if self.closed:
+                    return
+                part = self.folder / "part.wav"
+                with subprocess.Popen(
+                    [self.espeak, "-v", "en-us", "-w", str(part), "--stdin"],
+                    stdin=subprocess.PIPE,
+                ) as p:
+                    self.proc = p
+                    p.communicate(line.encode(), timeout=30)
+                    if p.returncode:
+                        raise ValueError()
+                with wave.open(str(part)) as w:
+                    if w.getparams()[:3] != (1, 2, 22050):
+                        raise ValueError()
+                    cues.append((out.getnframes() / 22050, line))
+                    out.writeframes(w.readframes(w.getnframes()))
+        GLib.idle_add(self.load, path, cues, True)
+
     def generate(self):
         try:
+            if self.engine == "eSpeak NG":
+                self.offline()
+                return
             ident = "reader-" + uuid.uuid4().hex
             cmd, payload = speech_command(self.source, ident)
             with subprocess.Popen(
@@ -311,7 +462,14 @@ class Player:
                 for r in records[1:-1]
             ]
             GLib.idle_add(self.load, path, cues, True)
-        except (OSError, ValueError, KeyError, TypeError, wave.Error):
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            subprocess.SubprocessError,
+            wave.Error,
+        ):
             GLib.idle_add(self.error)
         finally:
             self.proc = None
@@ -321,6 +479,7 @@ class Player:
             return
         self.loading = self.ready = self.playing = False
         self.audio.set_state(Gst.State.NULL)
+        self.update_tools()
         self.play.set_label("Retry")
         self.left.set_text("Check CKE and audio output")
         self.status.set_text("Playback unavailable")
@@ -344,16 +503,24 @@ class Player:
             self.ready = True
             self.loading = False
             self.seek(0)
-            self.set_playing(self.autoplay)
+            self.update_tools()
+            self.set_playing(
+                self.autoplay
+                and not (self.win.get_window().get_state() & Gdk.WindowState.ICONIFIED)
+            )
         elif m.type == Gst.MessageType.EOS:
             self.set_playing(False)
-            self.seek(0)
+            if self.part + 1 < len(self.parts):
+                self.section(1)
+                self.toggle()
+            else:
+                self.seek(0)
 
     def set_playing(self, on):
         self.playing = on
         self.audio.set_state(Gst.State.PLAYING if on else Gst.State.PAUSED)
-        self.status.set_text(("Playing" if on else "Paused") + "   ·   Kokoro")
-        self.play.set_label("Pause" if on else "Play")
+        self.status.set_text("Playing" if on else "Paused")
+        self.play.set_label("Ⅱ  Pause" if on else "▶  Play")
 
     def toggle(self):
         if self.ready:
@@ -362,7 +529,8 @@ class Player:
             self.samples = 0
             self.loading = True
             self.play.set_label("Preparing…")
-            self.status.set_text("CKE Kokoro  ·  " + (self.host or "Local"))
+            self.update_tools()
+            self.status.set_text("Preparing · " + self.engine)
             threading.Thread(target=self.generate, daemon=True).start()
 
     def seek(self, t):
@@ -426,7 +594,19 @@ class Player:
                 self.zoom(4 * step)
             else:
                 self.speed(
-                    SPEEDS[max(0, min(len(SPEEDS) - 1, SPEEDS.index(self.rate) + step))]
+                    SPEEDS[
+                        max(
+                            0,
+                            min(
+                                len(SPEEDS) - 1,
+                                min(
+                                    range(len(SPEEDS)),
+                                    key=lambda i: abs(SPEEDS[i] - self.rate),
+                                )
+                                + step,
+                            ),
+                        )
+                    ]
                 )
         elif key in ("f", "F"):
             self.resume()
@@ -461,13 +641,48 @@ class Player:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--demo", action="store_true")
+    parser.add_argument("file", nargs="?", type=Path)
+    parser.add_argument("--include-code", action="store_true")
+    parser.add_argument("--stop", action="store_true")
+    parser.add_argument("--summary", type=Path)
+    parser.add_argument("--speed", type=float)
     args = parser.parse_args()
+    if args.stop:
+        stop_readers()
+        return
+    path = CONFIG / "reader-host"
+    os.environ.setdefault(
+        "LINUXUTILS_KOKORO_SSH_HOST", path.read_text().strip() if path.exists() else ""
+    )
     Gst.init(None)
-    with tempfile.TemporaryDirectory() as tmp:
-        if args.demo:
+    with (
+        tempfile.TemporaryDirectory(
+            prefix="antshiv-reader-", dir=GLib.get_user_runtime_dir()
+        ) as tmp,
+        socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as control,
+    ):
+        control.bind(str(Path(tmp) / "control"))
+        if args.summary:
+            wav = args.summary
+            text = wav.with_suffix(".txt").read_text().strip()
+            records = checked_cues(text, wav.with_suffix(".ndjson"), wav)
+            app = Player(text, Path(tmp), os.getenv("LINUXUTILS_KOKORO_SSH_HOST", ""))
+            if args.speed and 0.5 <= args.speed <= 3:
+                app.speed(args.speed)
+            app.parts = [text]
+            app.cached = True
+            app.load(
+                wav, [(r["start"], text[r["from"] : r["to"]]) for r in records], True
+            )
+        elif args.demo:
             base = Path(__file__).resolve().parents[1] / "docs/voice-overlay"
             plan = json.loads((base / "kokoro-bench/plan.json").read_text())
-            app = Player(plan["source_text"], Path(tmp), "Demo")
+            app = Player(
+                plan["source_text"],
+                Path(tmp),
+                os.getenv("LINUXUTILS_KOKORO_SSH_HOST", ""),
+            )
+            app.cached = True
             app.load(
                 base / "kokoro-1x.wav",
                 list(
@@ -479,13 +694,21 @@ def main():
                 False,
             )
         else:
-            path = CONFIG / "reader-host"
-            host = os.environ.setdefault(
-                "LINUXUTILS_KOKORO_SSH_HOST",
-                path.read_text().strip() if path.exists() else "",
+            host = os.environ["LINUXUTILS_KOKORO_SSH_HOST"]
+            source = (
+                read_file(args.file, args.include_code)
+                if args.file
+                else Gtk.Clipboard.get(Gdk.SELECTION_PRIMARY).wait_for_text() or ""
             )
-            source = Gtk.Clipboard.get(Gdk.SELECTION_PRIMARY).wait_for_text() or ""
             app = Player(source.strip(), Path(tmp), host)
+
+        def stop(sock, condition):
+            if control.recv(16) == b"stop":
+                app.win.destroy()
+                return False
+            return True
+
+        GLib.io_add_watch(control.fileno(), GLib.PRIORITY_HIGH, GLib.IO_IN, stop)
         Gtk.main()
 
 

@@ -58,3 +58,15 @@ Use Ctrl and plus or minus to change text size from 24 to 80 pixels. Scroll or u
 ## Mic-only jack adapter
 
 The optional mic-adapter.json in the LinuxUtilities configuration directory identifies a source, its port, the laptop sink, its speaker port and a preferred Bluetooth headset prefix. Use the exact PipeWire names reported by pactl. The audio service uses this policy while the configured jack reports available. The hardware may report headphones even with only a mic attached. Rename the file before using a wired headset on the same jack and select the desired output. The policy never automatically unmutes speakers.
+
+## Read a README or an agent response
+
+Press Super+Alt+V, choose **Open file**, and open a Markdown or plain text file. The standalone launcher also accepts `antshiv-reader README.md`. Read the preview before pressing Space. The selected Kokoro host receives each section as playback advances. Choose **eSpeak NG · offline** before pressing Space to keep the text on your device. This optional local synthesizer requires espeak-ng. Markdown parsing requires python3-markdown-it.
+
+The reader keeps headings, prose, link labels, table cells and image descriptions. It skips fenced and indented code by default. Check **Include code blocks** when opening the file or run `antshiv-reader --include-code README.md` to read those too. The reader never executes a code block or loads linked content. Review sensitive text even when code blocks are skipped.
+
+The reader splits documents into sections of up to 600 characters. Use the section buttons to browse, or let playback advance automatically. The waveform, seek bar and time display cover the current section. There can be a pause between sections while synthesis completes. Scroll or use Page Down to read ahead. **Follow voice** returns to the playing phrase.
+
+**Super+Alt+X** closes all Antshiv reader windows, including the active agent reply, from any desktop. Use `antshiv-reader --stop` for the same action in a terminal. Escape stops the focused reader. Minimizing the player pauses playback. The global command leaves unrelated media players alone.
+
+Desktop agent replies use the graphical reader when installed under ~/.local/share/linuxutilities/reader/scripts. Set LINUXUTILS_TERMINAL_PLAYER=1 to keep the terminal player. Press q in an interactive terminal player to exit.

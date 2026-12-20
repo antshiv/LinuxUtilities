@@ -212,6 +212,16 @@ local function build_global_keys(opts)
             end
             awful.spawn({ "/usr/bin/python3", reader }, false)
         end, { description = "read selected text aloud", group = "accessibility" }),
+        awful.key({ modkey, "Mod1" }, "x", function()
+            local reader = os.getenv("HOME") .. "/.local/share/linuxutilities/reader/scripts/voice_player.py"
+            local installed = io.open(reader, "r")
+            if installed then
+                installed:close()
+            else
+                reader = (os.getenv("LINUXUTILITIES_DIR") or os.getenv("HOME") .. "/Workspace/LinuxUtilities") .. "/scripts/voice_player.py"
+            end
+            awful.spawn({ "/usr/bin/python3", reader, "--stop" }, false)
+        end, { description = "stop voice reader", group = "accessibility" }),
         awful.key({ modkey }, "v", function()
             local c = client_global.focus
             if c then
