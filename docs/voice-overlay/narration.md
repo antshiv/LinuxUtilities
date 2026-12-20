@@ -1,6 +1,10 @@
 # Read the selection aloud
 
 [Player concept](narration.png) · [Kokoro at 1×](kokoro-1x.wav) · [Playback at 1.5×](kokoro-1.5x.wav)
+[Fast playback concept](fast-playback.png)
+
+Select a timestamp to replay a sentence. Keep timestamps on the original audio timeline as speed changes. Show remaining listening time as (duration − position) / speed. At 01:20 in a four-minute recording, 2× leaves 80 seconds. While generating, mark the duration as an estimate and restrict seeking to buffered audio. Speeds above 2× are proposed and still need sustained playback testing.
+
 
 Proposed interaction on AwesomeWM and X11. Select text in Firefox, Terminator, Codex or Copilot and press Super+Alt+V. Read the PRIMARY selection once, keep keyboard focus in the source window and show a small player. Leave Super+V for dictation. The new shortcut is a proposal.
 
