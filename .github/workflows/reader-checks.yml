@@ -22,6 +22,10 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends terminator python3-xlib python3-dbus python3-numpy python3-pexpect gir1.2-atspi-2.0 xvfb xauth
           xvfb-run -a /usr/bin/python3 -m unittest discover -s tests -p '*_test.py'
+      - name: Reject unavailable desktop audio without probing alternate sinks
+        run: |
+          sudo apt-get install -y --no-install-recommends gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pulseaudio
+          bash tests/voice_player_audio_test.sh
       - name: Build and smoke-test the CKE Voice package
         run: |
           ./install-voice --build-only
