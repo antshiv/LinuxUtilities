@@ -192,6 +192,11 @@ class LiveNote:
         self.last = None
         self.preview = ""
         self.extended = model.startswith(("http:", "local:"))
+        self.finish_timeout = 220 if self.extended else 18
+        if model and not self.extended:
+            from voice_ryzen import REQUEST_TIMEOUT
+            # Stop may arrive during a draft. Allow that request and the final decode.
+            self.finish_timeout = 2 * REQUEST_TIMEOUT + 5
         try:
             self.process = subprocess.Popen(
                 [sys.executable if self.extended else str(cke/".venv/bin/python"), str(Path(__file__).resolve()), str(cke.resolve()),
@@ -226,9 +231,16 @@ class LiveNote:
         if self.process is None:
             return None
         try:
-            self.process.communicate(input=b"finish\n", timeout=220 if self.extended else 18)
+            self.process.communicate(input=b"finish\n", timeout=self.finish_timeout)
             if self.process.returncode:
-                self.failure_reason = "worker_exit_" + str(self.process.returncode)
+                code = self.process.returncode
+                if code < 0:
+                    self.failure_reason = f"worker_signal_{-code}"
+                else:
+                    self.failure_reason = f"worker_exit_{code}"
+                return None
+            if not (self.work/"complete.json").is_file():
+                self.failure_reason = "missing_report"
                 return None
             result = json.loads((self.work/"complete.json").read_text())
             text = result["decoder"]["transcript_text"].strip()
@@ -242,7 +254,7 @@ class LiveNote:
             self.failure_reason = "empty_result"
         except subprocess.TimeoutExpired:
             self.failure_reason = "timeout"
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             self.failure_reason = "invalid_result"
         return None
 

@@ -77,6 +77,28 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(live.boundary(sound(2), False, 0, True), (2*live.RATE, False))
         self.assertEqual(live.boundary(sound(2), False, 0), (0, False))
 
+    def test_remote_finish_allows_draft_and_final_and_reports_failure(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(live.subprocess, "Popen") as spawn:
+            root = Path(directory)
+            process = spawn.return_value
+            process.poll.return_value = 0
+            for key in ("", "c", "m", "p", "http:1:id", "local:key"):
+                session = live.LiveNote(root, root, root/"audio.wav", key)
+                try:
+                    report = root/"report.json"
+                    for code, reason in ((-9, "worker_signal_9"), (1, "worker_exit_1"), (0, "missing_report")):
+                        process.returncode = code
+                        self.assertIsNone(session.finish(report))
+                        self.assertEqual(session.failure_reason, reason)
+                        self.assertFalse(report.exists())
+                    timeout = process.communicate.call_args.kwargs["timeout"]
+                    if key in ryzen.MODELS:
+                        self.assertGreater(timeout, 2 * ryzen.REQUEST_TIMEOUT)
+                    else:
+                        self.assertEqual(timeout, 220 if key else 18)
+                finally:
+                    session.close()
+
     def test_remote_coverage_and_model(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(ryzen.subprocess, "check_output") as ssh:
             audio = Path(directory)/"clip.wav"
