@@ -128,7 +128,19 @@ class Player:
         self.offline_requested = False
         self.proc = None
         self.audio = Gst.ElementFactory.make("playbin")
-        self.audio.props.audio_filter = Gst.ElementFactory.make("scaletempo")
+        # The desktop package ships pulsesink for PipeWire-Pulse and PulseAudio.
+        # Avoid autoaudiosink probing unrelated native backends without a session.
+        sink = Gst.ElementFactory.make("pulsesink")
+        tempo = Gst.ElementFactory.make("scaletempo")
+        if self.audio is None or sink is None or tempo is None:
+            raise SystemExit("Install the GStreamer playback, PulseAudio and audio effects plugins.")
+        try:
+            if sink.set_state(Gst.State.READY) == Gst.StateChangeReturn.FAILURE:
+                raise SystemExit("Audio unavailable. Start PipeWire-Pulse or PulseAudio and retry.")
+        finally:
+            sink.set_state(Gst.State.NULL)
+        self.audio.props.audio_sink = sink
+        self.audio.props.audio_filter = tempo
         bus = self.audio.get_bus()
         bus.add_signal_watch()
         bus.connect("message", self.message)
@@ -852,6 +864,8 @@ def main():
     os.environ.setdefault(
         "LINUXUTILS_KOKORO_SSH_HOST", path.read_text().strip() if path.exists() else ""
     )
+    if not Gtk.init_check()[0]:
+        raise SystemExit("Display unavailable. Open the reader in your desktop session.")
     Gst.init(None)
     with (
         tempfile.TemporaryDirectory(
