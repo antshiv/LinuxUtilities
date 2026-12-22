@@ -24,8 +24,12 @@ class SpeakServerSummaryTest(unittest.TestCase):
                          ["minus", "three", "point", "five", "plus", "two"])
         self.assertEqual(speaker.spoken_words("A-3 file.txt"),
                          ["a", "hyphen", "three", "file", "period", "txt"])
+        self.assertEqual(speaker.spoken_words("one — two → three"),
+                         ["one", "em", "dash", "two", "right", "arrow", "three"])
+        self.assertEqual(speaker.spoken_words("“yes” … •"),
+                         ["left", "quote", "yes", "right", "quote", "ellipsis", "bullet"])
         with self.assertRaisesRegex(ValueError, "cannot preserve character"):
-            speaker.spoken_words("one → two")
+            speaker.spoken_words("one ☃ two")
 
     def test_chunks_are_bounded_and_missing_words_fail(self):
         lexicon = {"one": 3, "two": 3, "three": 3}

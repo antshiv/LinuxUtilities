@@ -18,7 +18,7 @@ import wave
 import time
 from datetime import datetime
 
-from voice_agent import DEFAULT_CKE, DEFAULT_MODEL, VoiceError, record_audio, sony_audio_status, technical_dictation, transcribe, tone
+from voice_agent import DEFAULT_CKE, DEFAULT_MODEL, DEFAULT_RUN_DIR, VoiceError, record_audio, sony_audio_status, technical_dictation, transcribe, tone
 from voice_live import LiveNote, atomic
 from voice_ryzen import MODELS
 from voice_picker import pick, choices
@@ -287,8 +287,10 @@ def main() -> int:
     parser.add_argument("--narrate", action="store_true", help="Save a long narration locally until you press Enter")
     parser.add_argument("--max-seconds", type=int, help="Microphone recording limit, positive seconds (default: until Enter)")
     parser.add_argument("--cke", type=Path, default=DEFAULT_CKE)
-    parser.add_argument("--run-dir", type=Path, default=Path.home() / ".cache/ck-engine-v8/models/whisper-base-local")
+    parser.add_argument("--run-dir", type=Path, default=DEFAULT_RUN_DIR)
     parser.add_argument("--local-model", choices=voice_models.NAMES)
+    parser.add_argument("--copy-note", action="store_true")
+    parser.add_argument("--server-model")
     parser.add_argument("--server-port", type=int, help="Use CKE on a local port or SSH forward")
     parser.add_argument("--overlay-model", choices=["", "b", *MODELS, *voice_models.KEYS], default="", help=argparse.SUPPRESS)
     parser.add_argument("--overlay-record", action="store_true", help=argparse.SUPPRESS)
@@ -382,8 +384,10 @@ def main() -> int:
         server = ""
         if args.server_port:
             import voice_http
-            instance, label = voice_http.identity(args.server_port)
+            instance, label, revision = voice_http.describe(args.server_port, args.server_model)
             server = f"http:{args.server_port}:{instance}"
+            if args.copy_note and revision == "whisper":
+                label = "CKE Whisper Base server"
             args.live = True
         mic = args.mic_target
         if not args.audio_file:
@@ -391,7 +395,10 @@ def main() -> int:
                 if args.overlay_model in MODELS:
                     remote_model = args.overlay_model
             elif server:
-                input(f"{label} · Enter to stream microphone audio, Ctrl+C to cancel. ")
+                if args.copy_note:
+                    input(f"{label}  ·  Press Enter to start speaking  (Ctrl+C cancels) ")
+                else:
+                    input(f"{label} · Enter to stream microphone audio, Ctrl+C to cancel. ")
             elif local:
                 input(f"Local · {voice_models.NAMES[local]} · Enter to record, Ctrl+C to cancel. ")
             elif args.narrate:
@@ -488,6 +495,11 @@ def main() -> int:
         print(f"ASR report:       {report}")
         if args.narrate:
             print(narration_coverage(audio, report), flush=True)
+            return 0
+        if args.copy_note:
+            if input("Type COPY for clipboard, or Enter to keep the file › ").strip().upper() == "COPY":
+                subprocess.run(["xclip", "-selection", "clipboard", "-in"], input=transcript.rstrip("\r\n"),
+                               text=True, check=True, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return 0
         if args.window:
             send_to_window(transcript, args.window, args.submit)

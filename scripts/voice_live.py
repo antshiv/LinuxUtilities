@@ -152,8 +152,8 @@ def worker(cke, run, audio, work, model="", revision=""):
     if model.startswith("http:"):
         import voice_http
         port, instance = model.split(":", 2)[1:]
-        result = stream(audio, work, lambda path: voice_http.decode(path, port, instance), finished)
-        result["model"] = voice_http.identity(port)[1]
+        result = stream(audio, work, lambda path: voice_http.decode(path, port, instance, revision), finished)
+        result["model"] = revision or "CKE server"
         atomic(work/"complete.json", result)
         return
     if model:

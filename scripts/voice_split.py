@@ -90,7 +90,7 @@ def request_summary(target):
     return 0
 
 
-def voice_turn(origin, summary=False, server=None, port=8110):
+def voice_turn(origin, summary=False, server=None, port=8110, server_model=None, tts_port=8111):
     rows = focused_window_rows(discover_terminals(), origin)
     agents = local_agent_panes()
     ssh = foreground_ssh_panes()
@@ -115,9 +115,11 @@ def voice_turn(origin, summary=False, server=None, port=8110):
         return request_summary(target)
     print(f"Voice to {target[2]}, {target[3]} [{agents[target[1]]}]", flush=True)
     mode = ["--ssh-session", ssh[target[1]]] if target[1] in ssh else ["--ask-tts"]
-    if server:
-        return subprocess.call([sys.executable, str(HERE.parent.parent/"voice"), "connect", server,
+    if server or server_model:
+        return subprocess.call([sys.executable, str(HERE.parent.parent/"voice"), "connect",
+                                *([server] if server else []), "--tts-port", str(tts_port),
                                 "--port", str(port), "--pane-id", target[1],
+                                *(["--model", server_model] if server_model else []),
                                 *(mode if target[1] in ssh else [])])
     kit = Path(os.environ.get("VOICE_HOME", Path.home()/".local/share/linuxutilities/voice")).expanduser()
     if (kit/"ready").is_file() and not any(os.environ.get(k) for k in ("LINUXUTILS_CKE_ROOT", "LINUXUTILS_WHISPER_RUN_DIR")):
@@ -128,6 +130,9 @@ def voice_turn(origin, summary=False, server=None, port=8110):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--note", action="store_true")
+    parser.add_argument("--server-model")
+    parser.add_argument("--tts-port", type=int, default=8111)
     parser.add_argument("--server", help="CKE SSH destination")
     parser.add_argument("--port", type=int, default=8110)
     parser.add_argument("--classic", action="store_true", help="Open the original model picker in Terminator")
@@ -138,18 +143,26 @@ def main():
     mode.add_argument("--record-for", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
-        if args.active_window and not args.classic and not args.server and notes_action(args.active_window, args.summary):
+        if args.active_window and not args.note and not args.server_model and not args.classic and not args.server and notes_action(args.active_window, args.summary):
             return 0
         # Opt in without changing the installed AwesomeWM key map. Leave the
         # summary, remote mode and explicit split-pane commands untouched.
         flag = Path(os.getenv("XDG_CONFIG_HOME", Path.home()/".config"))/"linuxutilities/voice-overlay"
-        if args.active_window and not args.summary and not args.server and not args.classic and flag.is_file():
+        if args.active_window and not args.note and not args.server_model and not args.summary and not args.server and not args.classic and flag.is_file():
             os.execv(sys.executable, [sys.executable, str(HERE.with_name("voice_overlay.py")),
                                      "overlay", "--active-window", str(args.active_window)])
         if args.record_for:
             if args.origin_xid:
                 os.environ["LINUXUTILS_VOICE_XID"] = str(args.origin_xid)
-            return voice_turn(args.record_for, args.summary, args.server, args.port)
+            if args.note:
+                print("\033[1;36mCKE VOICE   /   LOCAL NOTE\033[0m", flush=True)
+                status = subprocess.call([sys.executable, str(HERE.with_name("voice_note.py")),
+                                        "--live", "--allow-default-mic", "--copy-note",
+                                        "--server-port", str(args.port), "--server-model", args.server_model or "whisper"])
+                if status and sys.stdin.isatty():
+                    input("Check your microphone in Pavucontrol. Press Enter to close. ")
+                return status
+            return voice_turn(args.record_for, args.summary, args.server, args.port, args.server_model, args.tts_port)
         origin = active_origin(args.active_window) if args.active_window else os.environ.get("TERMINATOR_UUID")
         if not origin:
             raise DeliveryError("Run from a Terminator shell, or press Super+V in Terminator.")
@@ -157,12 +170,18 @@ def main():
         api = _api_for(origin)
         command = [sys.executable, str(HERE), "--record-for", origin]
         if args.server:
-            command.extend(["--server", args.server, "--port", str(args.port)])
+            command.extend(["--server", args.server])
+        if args.server or args.server_model:
+            command.extend(["--port", str(args.port), "--tts-port", str(args.tts_port)])
+        if args.server_model:
+            command.extend(["--server-model", args.server_model])
         if args.active_window:
             command.extend(["--origin-xid", str(args.active_window)])
+        if args.note:
+            command.append("--note")
         if args.summary:
             command.append("--summary")
-        title = "Agent summary" if args.summary else "Voice to agent"
+        title = "Voice note" if args.note else ("Agent summary" if args.summary else "Voice to agent")
         child = str(api.hsplit(origin, {"execute": shlex.join(command), "title": title}))
         if not child.startswith("urn:uuid:"):
             raise DeliveryError(child)
@@ -175,7 +194,7 @@ def main():
     except (KeyboardInterrupt, EOFError):
         return 0
     finally:
-        if args.record_for and sys.stdin.isatty():
+        if args.record_for and sys.stdin.isatty() and not args.note:
             try:
                 discard_queued_keys()
                 input("Press Enter to close the voice pane. ")

@@ -20,7 +20,8 @@ import time
 import wave
 
 
-DEFAULT_CKE = Path.home() / "Workspace/C-Kernel-Engine"
+DEFAULT_CKE = Path(os.environ.get("LINUXUTILS_CKE_ROOT", Path.home() / "Workspace/C-Kernel-Engine")).expanduser()
+DEFAULT_RUN_DIR = Path(os.environ.get("LINUXUTILS_WHISPER_RUN_DIR", Path.home() / ".cache/ck-engine-v8/models/whisper-base-local")).expanduser()
 DEFAULT_MODEL = "hf://openai/whisper-base"
 MAX_SPOKEN_CHARS = 1200
 MAX_REQUEST_CHARS = 500
@@ -585,7 +586,7 @@ def main() -> int:
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="Codex working repository")
     parser.add_argument("--cke", type=Path, default=DEFAULT_CKE)
     parser.add_argument("--model", default=DEFAULT_MODEL)
-    parser.add_argument("--run-dir", type=Path, default=Path.home() / ".cache/ck-engine-v8/models/whisper-base-local")
+    parser.add_argument("--run-dir", type=Path, default=DEFAULT_RUN_DIR)
     parser.add_argument("--mic-target", help="PipeWire source name or serial; default is system source")
     parser.add_argument("--audio-file", type=Path, help="Use an existing recording for the first turn")
     parser.add_argument("--text", help="Use typed text for the first turn; skips recording and Whisper")

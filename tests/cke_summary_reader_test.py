@@ -1,6 +1,8 @@
 import base64
 import hashlib
 import io
+import os
+import shlex
 import json
 from pathlib import Path
 import sys
@@ -38,6 +40,17 @@ def response_for(source, request_id, *, corrupt=False):
 
 
 class SummaryReaderTest(unittest.TestCase):
+    def test_configured_speech_service_receives_text_on_stdin(self):
+        with patch.dict(os.environ, {"LINUXUTILS_KOKORO_SSH_HOST": "speech-worker",
+                                     "LINUXUTILS_KOKORO_URL": "http://localhost:8112/audio/speech"}), \
+             patch.object(reader.subprocess, "run") as run:
+            reader.request_speech("Private summary", "request-1")
+        args = run.call_args.args[0]
+        self.assertEqual(args[-2], "speech-worker")
+        self.assertEqual(shlex.split(args[-1])[-1], "http://localhost:8112/audio/speech")
+        self.assertEqual(json.loads(run.call_args.kwargs["input"])["text"], "Private summary")
+        self.assertNotIn("Private summary", args[-1])
+
     def test_checked_reader_contains_matching_text_and_audio(self):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
@@ -48,6 +61,35 @@ class SummaryReaderTest(unittest.TestCase):
             self.assertEqual(cues, 1)
             self.assertIn("Hello there.", page.read_text())
             self.assertTrue(page.with_name(page.name.replace(".reader.html", ".wav")).is_file())
+
+    def test_live_playback_precedes_completion(self):
+        rows = response_for("Hello", "r").splitlines(keepends=True)
+        heard = []
+
+        def arrive():
+            yield from rows[:2]
+            self.assertEqual(heard, [bytes(480)])
+            yield rows[2]
+
+        self.assertEqual(reader.play_stream(arrive(), "Hello", "r", heard.append), b"".join(rows))
+
+    def test_invalid_audio_or_source_never_reaches_player(self):
+        for source, request_id, corrupt in (("Different", "r", False),
+                                             ("Hello", "wrong", False),
+                                             ("Hello", "r", True)):
+            with self.subTest(source=source, request=request_id, corrupt=corrupt):
+                heard = []
+                rows = response_for("Hello", "r", corrupt=corrupt).splitlines(keepends=True)
+                with self.assertRaises(ValueError):
+                    reader.play_stream(rows, source, request_id, heard.append)
+                self.assertEqual(heard, [])
+
+    def test_partial_stream_cannot_be_accepted_as_complete(self):
+        heard = []
+        rows = response_for("Hello", "r").splitlines(keepends=True)
+        with self.assertRaisesRegex(ValueError, "before completion"):
+            reader.play_stream(rows[:2], "Hello", "r", heard.append)
+        self.assertEqual(heard, [bytes(480)])
 
     def test_corrupt_chunk_is_not_published(self):
         with tempfile.TemporaryDirectory() as temporary:

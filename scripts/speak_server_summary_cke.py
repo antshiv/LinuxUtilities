@@ -30,6 +30,9 @@ PUNCTUATION = {
     ")": "close parenthesis", "[": "open bracket", "]": "close bracket",
     "*": "asterisk", "<": "less than", ">": "greater than",
     "&": "ampersand", "'": "quote", '"': "quote", "\\": "backslash",
+    "—": "em dash", "–": "en dash", "“": "left quote", "”": "right quote",
+    "‘": "left quote", "’": "apostrophe", "…": "ellipsis", "•": "bullet",
+    "→": "right arrow", "←": "left arrow",
 }
 
 

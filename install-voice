@@ -11,16 +11,17 @@ if [[ ${1:-} == --model ]]; then
 fi
 mode=${1:---install}
 case "$mode" in
-    --full|--install|--client|--build-only|--check) ;;
+    --awesome|--desktop|--full|--install|--client|--build-only|--check) ;;
     -h|--help)
-        echo 'Usage: ./install-voice [--model NAME | --full | --install | --client | --build-only | --check]'
-        echo '--full installs Whisper, local Kokoro TTS and a user login service (several GB).'
+        echo 'Usage: ./install-voice [--model NAME] [--desktop | --full | --install | --client | --build-only | --check]'
+        echo '--desktop starts Whisper Base and binds Super+V for this X11 session.'
+        echo '--full installs and serves the selected model and Kokoro on this computer.'
         echo 'Default: install the Debian package, prepare Whisper Base and open the picker.'
         echo '--client skips the local model download. --check simulates APT only.'
         exit 0 ;;
     *) echo "Unknown option: $mode" >&2; exit 2 ;;
 esac
-if [[ $mode != --build-only && $mode != --check && $EUID == 0 ]]; then
+if [[ ( $mode == --install || $mode == --full || $mode == --desktop ) && $EUID == 0 ]]; then
     echo "Run as your desktop user. The installer invokes sudo only for APT." >&2
     exit 1
 fi
@@ -36,13 +37,13 @@ app="$root/usr/lib/cke-voice"
 mkdir -p "$root/DEBIAN" "$root/usr/bin" "$app/scripts" "$app/assets"
 cat > "$root/DEBIAN/control" <<'CONTROL'
 Package: cke-voice
-Version: 0.2.0
+Version: 0.3.0
 Architecture: all
 Section: sound
 Priority: optional
 Maintainer: LinuxUtilities contributors <antshiv@users.noreply.github.com>
 Homepage: https://github.com/antshiv/LinuxUtilities
-Depends: espeak-ng, python3-markdown-it, python3-xlib, gir1.2-gstreamer-1.0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-pulseaudio, curl, ffmpeg, libssl-dev, libsndfile1, python3 (>= 3.10), python3-venv, python3-dbus, python3-gi, python3-gi-cairo, gir1.2-atspi-2.0, gir1.2-gtk-3.0, libxres1, python3-numpy, ca-certificates, git, build-essential, cmake, libsleef3, pipewire-bin, wireplumber, pulseaudio-utils, openssh-client, xclip, xdotool, wmctrl, libnotify-bin
+Depends: espeak-ng, python3-markdown-it, gir1.2-gstreamer-1.0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-pulseaudio, python3-gi, python3-gi-cairo, gir1.2-atspi-2.0, gir1.2-gtk-3.0, libxres1, x11-utils, python3 (>= 3.10), python3-venv, python3-dbus, python3-xlib, python3-numpy, ca-certificates, git, curl, ffmpeg, libssl-dev, libsndfile1, build-essential, cmake, libsleef3, pipewire-bin, wireplumber, pulseaudio-utils, openssh-client, xclip, xdotool, wmctrl, libnotify-bin
 Suggests: terminator, mpv
 Description: Linux terminal dictation with C-Kernel-Engine
  Record locally, connect to CKE through SSH or recover a recent note.
@@ -52,7 +53,7 @@ install -m755 voice "$app/voice"
 # Use the system Python that owns the APT-installed D-Bus bindings.
 sed -i '1c#!/usr/bin/python3' "$app/voice"
 ln -s ../lib/cke-voice/voice "$root/usr/bin/cke-voice"
-install -m644 scripts/voice_{agent,cadence,document,kokoro,player,http,live,models,note,overlay,picker,route,ryzen,paste,send_pane,split,terminator_targets}.py \
+install -m644 scripts/voice_{agent,cadence,document,kokoro,player,overlay,route,paste,http,live,models,note,picker,ryzen,send_pane,shortcut,speech,split,terminator_targets}.py \
     scripts/{agent_reply_ledger,agent_summary_inbox,cke_summary_reader,summary_script_player,terminal_speech_player,terminator_pane_titles}.py \
     scripts/summary_player.lua "$app/scripts/"
 install -m755 scripts/{audio_bt_profile,test_terminator_send}.sh "$app/scripts/"
@@ -81,20 +82,28 @@ Exec=/usr/bin/cke-voice menu
 Terminal=true
 Categories=Utility;Accessibility;
 DESKTOP
-deb=cke-voice_0.2.0_all.deb
+deb=cke-voice_0.3.0_all.deb
 dpkg-deb --root-owner-group --build "$root" "$tmp/$deb"
 if [[ $mode == --build-only ]]; then
     mkdir -p build
     install -m644 "$tmp/$deb" "build/$deb"
+    install -m755 packaging/voice/start.sh build/start.sh
     echo "$PWD/build/$deb"
     exit 0
 fi
 chmod 711 "$tmp"
 if [[ $mode == --check ]]; then
-    apt-get -s --no-remove install "$tmp/$deb"
+    apt-get -s --no-remove install "$tmp/$deb" terminator pavucontrol
     exit 0
 fi
-if [[ $mode == --full ]]; then
+if [[ $mode == --desktop ]]; then
+    printf '\n  \033[1;36mCKE VOICE\033[0m   /   Desktop setup\n\n'
+    echo '  1   Install Terminator, Pavucontrol and CKE Voice'
+    echo '  2   Prepare C-Kernel-Engine and your speech model'
+    echo '  3   Start local dictation and open your first note'
+    echo
+fi
+if [[ $mode == --awesome ]]; then
     systemctl --user show-environment >/dev/null || { echo 'Start a systemd user session before installing speech.' >&2; exit 1; }
     if [[ -n ${VOICE_HOME:-} && $VOICE_HOME != "$HOME/.local/share/linuxutilities/voice" ]]; then
         echo 'The login service uses the default VOICE_HOME. Unset VOICE_HOME before installing.' >&2
@@ -102,13 +111,20 @@ if [[ $mode == --full ]]; then
     fi
 fi
 echo 'APT will show the desktop and build dependencies before installation.'
-sudo apt-get --no-remove install --reinstall "$tmp/$deb"
+extra=()
+if [[ $mode == --desktop ]]; then
+    extra=(terminator pavucontrol)
+fi
+sudo apt-get --no-remove install --reinstall "$tmp/$deb" "${extra[@]}"
 if [[ $mode == --client ]]; then
     echo 'Ready. Run cke-voice connect YOUR_SSH_HOST to use an existing server.'
     exit 0
 fi
 echo 'Starting CKE Voice. The first CPU build downloads several GB and may take a few minutes.'
-if [[ $mode == --full ]]; then
+if [[ $mode == --desktop ]]; then
+    exec /usr/bin/cke-voice desktop "${model[@]}"
+fi
+if [[ $mode == --awesome ]]; then
     /usr/bin/cke-voice setup
     if [[ ${model[1]:-whisper} != whisper ]]; then /usr/bin/cke-voice setup "${model[@]}"; fi
     tts=/usr/lib/cke-voice/scripts/voice_kokoro.py
@@ -120,5 +136,8 @@ if [[ $mode == --full ]]; then
     systemctl --user is-active --quiet cke-kokoro.service
     echo 'Whisper and Kokoro are ready. Existing reader-host preferences are preserved.'
     exit 0
+fi
+if [[ $mode == --full ]]; then
+    exec /usr/bin/cke-voice serve --tts "${model[@]}"
 fi
 /usr/bin/cke-voice "${model[@]}"

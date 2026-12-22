@@ -1,5 +1,7 @@
 # Linux Utilities
 
+[Linux Utilities manual](https://linuxutilities.antshiv.com/) · [Dictate a request](https://linuxutilities.antshiv.com/guides/record-a-voice-note) · [Hear the reply](https://linuxutilities.antshiv.com/guides/hear-an-agent-reply)
+
 ![Linux Terminal](assets/linuxterminal.png)
 
 This repository is best understood as three connected pieces rather than a generic utilities dump:
@@ -8,6 +10,71 @@ This repository is best understood as three connected pieces rather than a gener
 - Linux control-center and workflow helpers
 
 The primary objective is to streamline daily tasks, automate repetitive actions, and keep those workflows documented and reproducible.
+
+## Accessible voice workspace
+
+### Talk to your terminal
+
+On **Linux Mint, Ubuntu or Debian** with Git, sudo and a working PipeWire desktop, start in a directory without an existing LinuxUtilities checkout.
+
+```bash
+git clone --depth 1 https://github.com/antshiv/LinuxUtilities.git && LinuxUtilities/install-voice --desktop
+```
+
+On X11, this installs Terminator and Pavucontrol, prepares Whisper Base and opens a practice note once the local CKE server is ready. From an extracted Debian bundle, simply run `bash start.sh` instead. For Parakeet use `bash start.sh parakeet`.
+
+Press **Enter**, speak, then press **Enter** again. Audio and text stay in `~/VoiceNotes`. Type **COPY** and press Enter, then paste with **Ctrl+Shift+V** in your editor or agent. Nothing is submitted automatically.
+
+Keep the server terminal open. **Super+V** opens a fresh note in the focused Terminator window. If AwesomeWM already owns the shortcut, use `cke-voice note`. Ctrl+C in the server terminal ends the session. Restart with `cke-voice desktop`.
+
+For listening and speaking together, run `./install-voice --model parakeet --full` in the checkout. This installs the package and starts both services. From a second terminal, try `cke-voice demo` for a synthetic speech round trip without a microphone. Then use `cke-voice connect` to dictate. The model downloads and native build happen under your account. An existing managed CKE checkout without the resident server is fast-forwarded from the official repository.
+
+Kokoro uses a separate environment with Python 3.11–3.13 and the pinned CKE source revisions for Kokoro and Misaki. The tested CPU configuration is x86-64 with AVX2 and FMA. Install the matching Python venv package if your distro ships another Python version. Allow several GB for models, conversion tools and build output.
+
+For the standalone recorder, run `./install-voice`. APT installs the desktop and build dependencies after you approve the transaction. The installer then runs as your regular user, fetches C-Kernel-Engine and Whisper Base, compiles the CPU runtime, checks it and opens the picker. Allow several minutes and several GB on first use. Press Enter to record and Enter again to stop.
+
+To start with a different model, run `./install-voice --model parakeet`. Choose `cohere-nano` or `cohere-2` for Cohere Transcribe 2 on an AVX-512 BF16 host. Original `cohere` uses the [cstr community GGUF](https://huggingface.co/cstr/cohere-transcribe-03-2026-GGUF). Check the model terms before downloading. The installer fetches just the requested model. Allow extra build time for oneDNN with Transcribe 2.
+
+Next time, open **CKE Voice** from the applications menu or run `cke-voice` from any folder. The standalone recorder saves a file without submitting text to an agent. For an existing speech server, use `./install-voice --client` followed by `cke-voice connect studio` with your SSH alias.
+
+[Package download, removal and manual setup](docs/_pages/voice-workspace.html#quickstart). The commands below also work from a checkout with the prerequisites installed. After package installation, replace `./voice` with `cke-voice`.
+
+| Command | What it does |
+| --- | --- |
+| `./voice setup` | Prepare Whisper Base without opening the microphone |
+| `./voice models` | List models and local installation status |
+| `./voice setup --model cohere-nano` | Add a verified local option to the picker |
+| `./voice --model parakeet` | Prepare Parakeet if needed and record locally |
+| `./voice serve --model cohere-2` | Serve installed models on loopback with Cohere 2 as the default |
+| `./voice connect` | Record using the server on this computer |
+| `./voice serve --tts` | Start CKE ASR on 8110 and Kokoro speech on 8111 |
+| `./voice demo --output sample.wav` | Synthesize a sentence and transcribe it back without using a microphone |
+| `./voice speak --text "Hello there."` | Stream Kokoro to PipeWire. Use `--output hello.wav` to save instead |
+| `./voice connect studio --model parakeet` | Select an installed model per request through SSH |
+| `./voice connect studio` | Use the server on your SSH host named studio |
+| `./voice pane` | Open dictation beside a supported Terminator prompt |
+| `./voice pane studio` | Use that SSH speech host for pane dictation |
+| `./voice recover` | Review and copy a recent saved transcript |
+
+Press **Super+V** in a supported Terminator pane. Choose a speech model, speak, then press **Enter** to stop and review the transcript. You can use your own speech recognition even when your terminal agent has no voice mode.
+
+![Super+V demo. Search for Parakeet, watch live drafts appear and review the completed transcript.](docs/assets/voice/super-v.gif)
+
+*Recorded with sample speech in an isolated terminal. The demo uses Parakeet on a second computer over SSH and stops before sending anything to an agent.*
+
+- **Keep audio on your laptop.** Press Enter on Whisper Base for local transcription with [C-Kernel-Engine](https://github.com/C-Kernel-Engine/C-Kernel-Engine).
+- **Use a second computer.** With the optional Ryzen setup, type `/para` for Parakeet or `/nano` for Cohere Transcribe 2 Nano. The picker shows the destination before recording.
+- **Bring your own model.** For a self-hosted assistant, run `python3 scripts/voice_note.py --live --allow-default-mic` and use the saved text as input. Automatic pane delivery requires a supported target. The agent you choose determines where submitted text goes.
+
+[Setup, keyboard controls and screenshots](docs/_pages/voice-workspace.html#live-dictation) · [Download MP4](docs/assets/voice/super-v.mp4) · [Static preview](docs/assets/voice/picker.png)
+
+Press **Super+Shift+V** to hear a fresh status update. You can also dictate a long note to disk or navigate by controller. Start by checking the microphone.
+
+```bash
+/usr/bin/python3 scripts/voice_microphone_check.py
+```
+
+The [voice workspace guide](https://antshiv.github.io/LinuxUtilities/voice-workspace.html) covers setup, local CKE Whisper, optional Kokoro speech, shortcuts and recovering a take. The [guide source](docs/_pages/voice-workspace.html) travels with this checkout. Recordings and transcripts are saved under `~/VoiceNotes/`.
 
 ## My Setup
 
@@ -64,6 +131,7 @@ AwesomeWM config tree notes:
 - Notes integration defaults to `~/Workspace/ShivasNotes`. Override with `LINUXUTILS_NOTES_DIR=/path/to/notes`. The launcher now targets the vault explicitly for Obsidian, and it maintains a managed markdown mirror under `ShivasNotes/linked/LinuxUtilities` so repo `.md` files are visible in the notes vault without copying them. If Obsidian is unavailable it falls back to Joplin, then `vi` via `x-terminal-emulator`. If you want to force a specific app, set `LINUXUTILS_NOTES_APP=obsidian` or `LINUXUTILS_NOTES_APP=joplin`.
 - Reminders are generic and agent-safe. `LinuxUtilities -> notes -> reminders` opens `${LINUXUTILS_REMINDERS_FILE:-~/Workspace/ShivasNotes/reminders.md}`. Agents can append reminders with `scripts/linuxutilities_reminders.sh add "Writing: draft the next ShivasNotes post" "2026-05-20 09:00"`, and cron can call `scripts/linuxutilities_reminders.sh notify`.
 - Media helpers are local-first. `scripts/video_clean_audio.sh input.mp4` applies a conservative ffmpeg voice cleanup chain, and `scripts/video_detect_claps.py input.mp4` emits JSON timestamps for clap/spike markers. Whisper can be added later for word-level filler detection, but the first workflow is deterministic: record cleanly, clap before bad takes, then use the marker JSON as edit hints.
+- The [CKE Kokoro summary reader](docs/CKE_KOKORO_READER.md) preflights complete text through CKE's checked planner and provides stop, replace, pause and resume controls for local playback.
 - The calendar popup now includes visible `Daily Note`, `Tasks`, `Notes App`, and `Close` actions. Days are clickable: left click selects a date and updates the note preview, right click opens that date's note.
 - A compact system widget now shows CPU/RAM usage and opens `btop`, then `htop`, then `top` on click. The keyboard shortcut is `Mod4+Shift+h`.
 - A folder utility widget now lives in the top bar. Left click opens home, middle click opens the LinuxUtilities repo folder, right click opens `~/Screenshots`, wheel-up opens the notes folder, and wheel-down opens the AppImage library. It prefers `yazi`, then `ranger`, then `lf`, and falls back to `xdg-open`/`gio`.

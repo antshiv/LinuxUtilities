@@ -106,14 +106,13 @@ class LiveTest(unittest.TestCase):
                 def fallback(audio,report,*args,**kwargs):
                     report.write_text(json.dumps({"decoder":{"transcript_text":"batch"}}))
                     return "batch"
-                worker = Mock()
-                worker.failure_reason = "test fallback" if mode=="failed" else None
+                worker = Mock(failure_reason="timeout" if mode=="failed" else None)
                 worker.finish.side_effect = complete
                 worker.line.return_value = "draft"
                 with patch.object(sys,'argv',['voice_note','--out-dir',directory,'--pane-id','test']), \
                      patch.object(sys.stdin,'isatty',return_value=True), \
                      patch('builtins.input',return_value="b" if mode=="batch" else mode.upper() if mode in ryzen.MODELS else ""), \
-                     patch.dict('os.environ',VOICE_LIVE="1"), \
+                     patch.dict('os.environ',VOICE_LIVE="1", VOICE_RYZEN="1"), \
                      patch.object(note,'record_audio') as record, \
                      patch.object(note,'LiveNote',return_value=worker) as start, \
                      patch.object(note,'transcribe',side_effect=fallback) as batch, \

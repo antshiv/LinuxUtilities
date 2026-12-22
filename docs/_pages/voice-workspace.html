@@ -1,0 +1,127 @@
+<!-- TITLE: Dictate to a terminal and hear the reply -->
+<!-- NAV: setup -->
+<main class="container">
+<h1>Dictate to a terminal and hear the reply</h1>
+<p>I use this when I have several terminal panes open and want to talk to the agent in just one of them. Start with a microphone check. Once you can hear your own test recording, try a local transcript. Add the agent shortcuts and speech service when you want the round trip.</p>
+<h2 id="quickstart">Install CKE Voice</h2>
+<p>On a Debian-based desktop with Git, sudo and PipeWire, run the following as your regular user. If you already have the repository, run <code>./install-voice --desktop</code> inside it.</p>
+<pre><code>git clone --depth 1 https://github.com/antshiv/LinuxUtilities.git &amp;&amp; LinuxUtilities/install-voice --desktop</code></pre>
+<p>Use X11 for this shortcut. Review the APT transaction for Terminator, Pavucontrol and CKE Voice. The installer downloads CKE and Whisper Base under your account, starts the local server and opens a practice note after the health check. Allow several minutes and several GB.</p>
+<p>Press Enter to speak and Enter again to finish. Recordings and text stay in <code>~/VoiceNotes</code>. Type COPY and press Enter to copy, then paste with Ctrl+Shift+V in your editor. Open Pavucontrol to choose the microphone.</p>
+<p>Keep the server terminal open. Super+V opens a new note in the focused Terminator window. If the key is taken, use <code>cke-voice note</code>. Ctrl+C in the server terminal stops the session. Run <code>cke-voice desktop</code> next time.</p>
+<ul>
+<li>To use an existing SSH speech host, run <code>./install-voice --client</code> and then <code>cke-voice connect studio</code>. This skips downloading the local model.</li>
+<li>To inspect dependencies first, use <code>./install-voice --check</code>. To build without installing, use <code>./install-voice --build-only</code>.</li>
+<li>Without Git, sign in to GitHub and open a successful <a href="https://github.com/antshiv/LinuxUtilities/actions/workflows/reader-checks.yml">trusted main branch build</a>. Download the <code>cke-voice-deb</code> artifact, unzip it and run <code>bash start.sh</code> in that directory. Run as a regular user. Weights and CKE are downloaded on demand.</li>
+<li>Remove the application with <code>sudo apt remove cke-voice</code>. Per-user models and recordings remain in your home directory.</li>
+</ul>
+<h3>Manual setup without the package</h3>
+<p>On Debian or Ubuntu, install missing prerequisites for the standalone recorder and local CPU build. Use a desktop session with PipeWire and WirePlumber running.</p>
+<pre><code>sudo apt install git build-essential python3-venv python3-dbus python3-numpy pipewire-bin wireplumber pulseaudio-utils xclip
+git clone https://github.com/antshiv/LinuxUtilities.git &amp;&amp; cd LinuxUtilities &amp;&amp; ./voice</code></pre>
+<p>Already cloned? Run <code>./voice</code> in the repository. The first local setup downloads C-Kernel-Engine, builds a Python environment, downloads the Whisper Base checkpoint from Hugging Face, compiles the CPU runtime and checks a generated WAV. Conversion uses CPU PyTorch. Inference runs in CKE. Budget several GB and a few minutes for the first build. The tested platform is Linux x86-64 with Python 3.12. The default installation is <code>~/.local/share/linuxutilities/voice</code>. Set <code>VOICE_HOME</code> to choose another directory. A verified paired lab installation also works with the picker.</p>
+<p>For dictation without an agent, press Enter to record and Enter again to finish. Notes go to <code>~/VoiceNotes/</code>. The steps below cover manual setup and the optional Terminator workflow.</p>
+<h3>Choose a local speech model</h3>
+<pre><code>./install-voice --model parakeet
+cke-voice models
+cke-voice setup --model cohere-nano</code></pre>
+<p>Choose one model on first install. Add others with <code>setup --model</code>. Only successful speech checks add entries to the local picker. Search for <code>/local</code> to keep recordings on this computer. The Ryzen entries still use their separate lab setup over SSH.</p>
+<ul>
+<li><code>whisper</code> is the default Whisper Base model.</li>
+<li><code>parakeet</code> uses <a href="https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3">NVIDIA Parakeet TDT v3</a> and checks full audio coverage.</li>
+<li><code>cohere</code> uses the checksum-verified <a href="https://huggingface.co/cstr/cohere-transcribe-03-2026-GGUF">community GGUF of original Cohere Transcribe</a>. It can take longer than the recording itself.</li>
+<li><code>cohere-nano</code> and <code>cohere-2</code> use CohereLabs <a href="https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano">Nano</a> and <a href="https://huggingface.co/CohereLabs/cohere-transcribe-2.0">2B</a>. This build checks for AVX-512 BF16 and needs CMake and libsleef3. It builds oneDNN v3.12 once, then generates each model's library. Allow several minutes for compilation.</li>
+</ul>
+<p>Review the upstream terms. Downloads and converted weights stay in the user's voice directory. Allow space for both copies and native builds. Restart the server after installing additional models so it can refresh its catalog.</p>
+<h3>Run both speech services</h3>
+<p>From a checkout, <code>./install-voice --model parakeet --full</code> installs the Debian package and starts both services. The equivalent commands after package installation are shown below. Use an x86-64 machine with AVX2, FMA and Python 3.11–3.13 with venv support for this Kokoro build. Leave room for several GB of downloads and generated files. The server stays in the foreground. Ctrl+C stops both processes.</p>
+<pre><code># Terminal 1
+cke-voice serve --model parakeet --tts
+# Terminal 2
+cke-voice demo --output sample.wav
+cke-voice speak --text "Hello from the terminal."
+cke-voice connect
+cke-voice pane --model parakeet</code></pre>
+<p>The demo uses a fixed sentence, checks Kokoro's chunk hashes and sample coverage, converts the WAV to 16 kHz mono, and sends it through the same ASR client as dictation. It opens no microphone. The pane command targets Terminator on X11. Review the destination before sending. For compatible local agents, the reader waits for a request-matched summary before speaking. For ordinary dictation the transcript stays in your notes.</p>
+<p>The installer uses the <a href="https://github.com/C-Kernel-Engine/C-Kernel-Engine/pull/1600">CKE resident ASR catalog</a>. Older managed CKE checkouts without it get a fast-forward update. Kokoro uses the English af_heart voice from <a href="https://huggingface.co/hexgrad/Kokoro-82M">Kokoro 82M</a>. CKE verifies pinned weights and frontend files. Both services bind to loopback. The installer registers no background daemon.</p>
+<h3>Run speech recognition on another computer</h3>
+<p>On the host with the CPU, install Git, build-essential, curl, libssl-dev, libsndfile1 and python3-venv. Add cmake and libsleef3 for Cohere 2. Clone the same repository and run <code>./voice serve</code>. It performs setup if needed. Leave it running on 127.0.0.1 port 8110. Use Ctrl+C to stop it. The server has no public authentication layer. Keep it on a trusted host.</p>
+<p>On the desktop, install the recording dependencies and OpenSSH client. Clone LinuxUtilities. Replace <code>studio</code> with your trusted SSH alias. The command checks CKE health through a temporary loopback tunnel before recording. Audio is sent while you speak. Use a trusted machine, even if you plan to cancel before sending text.</p>
+<pre><code>./voice connect studio
+# With both services on the host and Parakeet installed
+./voice demo studio --model parakeet
+./voice speak studio --text "Hello from the server."
+./voice pane studio --model parakeet
+# Or use a second terminal on the server computer
+./voice connect</code></pre>
+<p>Use <code>--port 8120</code> on both commands if 8110 is busy. Pass <code>--model parakeet</code> or another model name to <code>./voice serve</code> on the host. The same CKE server accepts 16 kHz mono PCM16 WAV windows at <code>/audio/transcriptions</code>. The CKE resident server keeps one model loaded. Requests for another installed model trigger a switch. The first request after a switch may be slower. The host needs the build dependencies for the selected model. The connection command does not install weights on the client. If a server transcription fails, the client tries local Whisper when available. Check the saved WAV if there is no local model.</p>
+<h3>Bind a shortcut and recover a note</h3>
+<p>With Terminator D-Bus enabled on X11, install <code>terminator</code>, <code>xdotool</code> and <code>wmctrl</code>. Bind Super+V to the absolute path of <code>voice pane</code> in your window manager, or use the bundled AwesomeWM bindings. Run <code>./voice setup</code> first for local recognition. Bind <code>voice pane studio</code> for a remote speech host. The speech host and the agent receiving text are separate choices.</p>
+<p>The shortcut tracks the original X11 window and Terminator pane ID. If delivery stops, inspect the target before retrying. It might already contain part of the message. Type <code>COPY</code> at the recovery prompt or run <code>./voice recover</code> in a new terminal. Choose a note and type <code>COPY</code> to place only the transcript on the clipboard. Paste manually with Ctrl+Shift+V. Recovery never submits a message.</p>
+<h2>1. Hear a four-second microphone check</h2>
+<p>Use a Linux desktop with PipeWire. The keyboard and controller workflows below use an unlocked X11 session, Terminator with its D-Bus interface enabled, and AwesomeWM for the Super shortcuts. On Debian or Ubuntu the desktop tools include <code>pipewire-bin</code>, <code>wireplumber</code>, <code>pulseaudio-utils</code>, <code>terminator</code>, <code>python3-dbus</code>, <code>xdotool</code> and <code>wmctrl</code>. Use the distribution Python for desktop integration.</p>
+<pre><code>mkdir -p ~/Workspace
+git clone https://github.com/antshiv/LinuxUtilities.git ~/Workspace/LinuxUtilities
+cd ~/Workspace/LinuxUtilities
+pactl get-default-source
+/usr/bin/python3 scripts/voice_microphone_check.py</code></pre>
+<p>Press Enter, say a few words, and listen for the playback. The check uses the default input and removes its temporary audio afterwards. If a headset is plugged in but you hear the laptop mic, select the headset under Sound → Input, then run the check again.</p>
+<h2>2. Save your first transcript</h2>
+<p>Transcription uses a separate <a href="https://github.com/C-Kernel-Engine/C-Kernel-Engine">C-Kernel-Engine checkout</a>, its <code>.venv/bin/python</code> with the Whisper dependencies, and a prepared Whisper Base encoder and decoder. The defaults are <code>~/Workspace/C-Kernel-Engine</code> and <code>~/.cache/ck-engine-v8/models/whisper-base-local</code>. Follow the Whisper audio example in the <a href="https://c-kernel-engine.github.io/C-Kernel-Engine/v8-runbook.html">CKE runbook</a> to build the artifacts and transcribe a known WAV before using the shortcut. Downloading model weights alone does not build those directories.</p>
+<pre><code>/usr/bin/python3 scripts/voice_note.py --narrate --mic-target "$(pactl get-default-source)"</code></pre>
+<p>Press Enter to record, speak, then press Enter to finish. Watch the microphone meter while you talk. Keyboard capture is open-ended unless you pass a limit such as <code>--max-seconds 120</code>. CKE transcribes after capture ends. This command saves the recording, text, and ASR report and prints their paths; it works without an agent or a TTS server.</p>
+<h2 id="live-dictation">Try live dictation without sending a message</h2>
+<p>Open the picker with <kbd>Super</kbd> + <kbd>V</kbd> in a supported Terminator pane, or run this command to keep the transcript in a local file. Use a recent CKE v8 Whisper runner with persistent workers, NumPy and tokenizers in the CKE virtual environment.</p>
+<pre><code>/usr/bin/python3 scripts/voice_note.py --live --allow-default-mic</code></pre>
+<video controls muted playsinline preload="none" width="1080" height="680" style="max-width:100%;height:auto" poster="assets/voice/picker.png" aria-label="Choose Parakeet, follow draft text and review the saved transcript">
+<source src="assets/voice/super-v.mp4" type="video/mp4">
+<a href="assets/voice/super-v.mp4">Download the silent demonstration</a></video>
+<p>This 16-second screen recording uses sample speech played into the real CLI in an isolated xterm. The frame and step labels guide you through the recording. No text was delivered to an agent.</p>
+<ol>
+<li><strong>Choose a model.</strong> Press Enter for local Whisper Base. Use ↑, ↓ or Tab to highlight another option. Type <code>/</code> to search by name or machine. Esc clears search, then cancels. The picker shows where audio will go.</li>
+<li><strong>Speak.</strong> Watch the meter and the <a href="assets/voice/live.png">draft lines</a>. Drafts appear after a few seconds. The model can revise earlier words as it receives more audio.</li>
+<li><strong>Review.</strong> Press Enter to stop. Check the <a href="assets/voice/review.png">finished transcript</a>. The standalone command saves text under <code>~/VoiceNotes/</code>. Use it with your own assistant or any program that reads text. A connected agent may have its own data policy.</li>
+</ol>
+<p>Choose B to transcribe the entire recording after you stop, or N for a long local narration. If the live worker fails, the CLI retries the saved WAV with local Whisper. Each note’s <code>asr.json</code> lists the requested and actual models, engine revision when available, fallback status and time to finish. Use <code>--no-live</code> or set <code>VOICE_LIVE=0</code> to turn off live previews.</p>
+<details><summary>Optional second computer and model checks</summary>
+<p>The demo uses a second Linux machine with the SSH alias <code>ryzen</code>. This is a lab configuration. Local Whisper works independently. After configuring the remote runtimes, try <code>/para</code> for Parakeet, <code>/nano</code> for Cohere Transcribe 2 Nano or <code>/2b</code> for Cohere Transcribe 2 (2B).</p>
+<p>Selecting a remote model sends audio windows over SSH as you speak, before final review. Cancelling cannot recall audio already sent. The runner uses a temporary directory under <code>/dev/shm</code> and removes it on normal exit. The selection resets for every note.</p>
+<p>Review the paths in <code>scripts/voice_ryzen.py</code> before enabling the legacy lab setup with <code>VOICE_RYZEN=1</code>. A verified paired build also enables these options. The reference script <code>scripts/voice_build_cke.sh</code> fetches CKE main and builds on both machines. It requires prepared models, oneDNN, SLEEF, noninteractive SSH and the matching Zaya test WAV. Those assets are not bundled. The verification script checks four live paths and Whisper batch before switching the current build. Opening the picker does not fetch updates.</p>
+</details>
+<h2>3. Talk to one pane</h2>
+<pre><code>/usr/bin/python3 scripts/voice_note.py --list-panes
+/usr/bin/python3 scripts/voice_split.py</code></pre>
+<p>Run the second command from a Terminator shell. For use while a CLI occupies the foreground, the included AwesomeWM bindings open a horizontal recording pane from the focused window. To use this repository’s full AwesomeWM configuration, review the <a href="setup.html">desktop setup</a> and the backed-up <code>make awesome-user-update</code> installation before reloading Awesome. To keep a custom configuration, copy just the two <code>voice_split.py</code> bindings from <code>linuxutils/bindings.lua</code>. A key binding must pass the originating X11 window ID before the recorder changes focus.</p>
+<table><caption>Using the keyboard from the agent’s pane</caption><thead><tr><th>Key</th><th>What happens</th></tr></thead><tbody>
+<tr><td>Super + V</td><td>Record for the originating pane. Press Enter to start and again to stop. Check the displayed destination and transcript.</td></tr>
+<tr><td>Super + Shift + V</td><td>Ask the focused local agent for a fresh status summary. This shortcut sends the summary request immediately.</td></tr></tbody></table>
+<p>For a local Codex, Qwen, or Copilot prompt, the final confirmation offers Enter to submit, <code>SEND</code> to type a draft, or <code>CANCEL</code>. For an SSH pane the meanings differ: Enter types a draft; <code>SEND</code> submits. Always follow the displayed prompt. SSH delivery checks the local SSH session; the remote agent and its files are outside local discovery. Window numbers can change. For a repeated target, use its pane UUID.</p>
+<h2>4. Listen to the matching answer</h2>
+<p>The local agent receives a request ID and a path under its workspace’s <code>.codex_local/agent-replies/</code>. When it writes the completed summary there, the inbox matches the ID before playing it. The local ledger lives in <code>~/.local/state/linuxutilities/agent-replies/</code>. Spoken replies use the CKE Kokoro speech service. In my setup “p3” is an SSH alias for the machine running it. You can use your own host.</p>
+<pre><code>export LINUXUTILS_KOKORO_SSH_HOST=my-speech-worker
+export LINUXUTILS_KOKORO_URL=http://127.0.0.1:8111/audio/speech
+/usr/bin/python3 scripts/agent_summary_inbox.py --list
+/usr/bin/python3 scripts/agent_summary_inbox.py --id YOUR_REQUEST_ID --play</code></pre>
+<p>The URL is resolved <em>on the SSH host</em>. That host needs curl, noninteractive SSH access and a running service that returns CKE’s checked speech chunks. Summary text is sent to that host for synthesis; the WAV from your microphone stays on the recording machine. If playback fails after submission, retry the ID. The original request has already gone to the agent. The <a href="cke-kokoro-reader.html">local document reader</a> is also available for reading a file with a separately configured local CKE runtime.</p>
+<h2 id="missing-speech">When a long dictation loses a sentence</h2>
+<p>Listen to the saved WAV at the point where the text jumps. If you can hear the missing sentence, you can recover it without recording the whole note again.</p>
+<p>On December 1, 2026, a 99-second recording exposed a problem in Super + V. The old decoder advanced in fixed 30-second windows. It returned just “The” for seconds 30 through 60, then resumed at second 60. The terminal faithfully received that shortened transcript.</p>
+<p>For takes longer than 30 seconds, LinuxUtilities now asks CKE Whisper to use its decoded timestamps to choose where to resume. On the same recording the transcript grew from 179 to 242 words. A second local recognizer also recovered the missing discussion. In a fresh 53-second keyboard take, all three decoded passages reached the saved transcript, including the closing sentence. Technical names can still need correction.</p>
+<pre><code>/usr/bin/python3 scripts/voice_note.py --narrate --audio-file ~/VoiceNotes/TAKE/recording.wav</code></pre>
+<p>Replace <code>TAKE</code> with the original folder name. Open <code>whisper.json</code> in the new take and look at <code>windowing.policy</code>. A long take should say <code>timestamp_seek</code>. In <code>segments</code>, the start and end times show which audio each passage used. Compare the passages with the WAV if something sounds missing.</p>
+<h2>Recover a recording or move the installation</h2>
+<ul><li>If the pane closes, look in <code>~/VoiceNotes/</code>. Each keyboard take has its own folder. <code>recording.wav</code> is saved before transcription; <code>transcript.txt</code> and <code>whisper.json</code> appear after successful decoding.</li><li>If audio exists but the transcript is missing, fix the ASR setup and run <code>/usr/bin/python3 scripts/voice_note.py --narrate --audio-file /path/to/recording.wav</code>. This creates a new take.</li><li>For a long blog, choose <strong>N</strong> at the Super+V prompt and give the saved transcript path to a local agent. Pane delivery has a 4,096-byte limit including any reply instructions.</li><li>To relocate your setup, set <code>LINUXUTILITIES_DIR</code>, <code>LINUXUTILS_CKE_ROOT</code>, and <code>LINUXUTILS_WHISPER_RUN_DIR</code> to the corresponding directories. Set them in the graphical session environment for desktop shortcuts; a shell export applies to programs started by that shell.</li></ul>
+<h3>Control speech in the terminal</h3>
+<p>With <code>mpv</code> installed, Super + Shift + V opens the player in the same terminal pane when Kokoro finishes the reply. The moving line on the waveform shows your position in the recording. Press Space to pause, Left or Right to seek five seconds, and [ or ] to adjust playback in quarter-speed steps from 0.5× to 3×. Press 0 for normal speed, Up or Down for volume, m to mute, Home to replay, and q to close. At the end the player waits so you can hear a passage again. A redirected command plays once and exits.</p>
+<pre><code>/usr/bin/python3 scripts/agent_summary_inbox.py --latest --play --speed 1.5</code></pre>
+<p><code>--latest</code> chooses the newest completed request across panes. Use <code>--id</code> for a particular reply. Speed and seeking reuse the saved WAV. To start every reply at your preferred rate, set <code>LINUXUTILS_PLAYBACK_SPEED</code> in the environment that launches the shortcut.</p>
+<p>For project names or acronyms, save a JSON dictionary at <code>~/.config/linuxutilities/pronunciations.json</code>, or pass <code>--pronunciations /path/to/terms.json</code>. For example:</p>
+<pre><code>{"CKE": "C K E", "ASR": "A S R"}</code></pre>
+<p>Matching is case-sensitive and uses whole terms. The inbox synthesizes the spoken wording once and caches it. Your agent’s original written reply stays available. Install <code>mpv</code> to enable the waveform and keyboard controls. At normal speed, systems without it can still play replies with <code>pw-play</code>.</p>
+<h2>Controller and optional tools</h2>
+<p>On first playback, <code>agent_summary_inbox.py --id REQUEST_ID --play</code> sends each verified Kokoro phrase to PipeWire as it arrives. Slow generation can leave a gap between phrases. Use <code>--play --buffered</code> to wait for the full reply and play it continuously. Ctrl+C stops playback. Replaying a completed reply uses its saved WAV. An interrupted first playback can be requested again with the same ID.</p>
+<p>Run <code>/usr/bin/python3 scripts/voice_desktop.py</code> in a spare pane with a Linux joystick attached. The default device is <code>/dev/input/js0</code>. Follow the button setup or add <code>--remap</code>. On the tested Logitech Dual Action, right stick left/right changes Awesome workspaces, right stick up/down changes tabs, left stick left/right selects a split and left stick up/down selects a terminal window. Controller dictation has its own 90-second turn. Spoken navigation uses cached Kokoro cues. The optional <code>--hands-free</code> mode listens on the default mic and accepts a bounded set of desktop commands.</p>
+<p>For a visual microphone preview, build the existing GTK control center and open <code>./build/bin/linux_control_center --panel accessibility</code>. Its recording deck has a 60-second limit and its own replay button. The deck preview is temporary; use the voice-note command above for a durable recording.</p>
+<h2>Where the implementation lives</h2>
+<ul><li><code>voice_agent.py</code> and <code>voice_note.py</code> handle capture, Whisper, vocabulary cleanup and local storage.</li><li><code>voice_split.py</code>, <code>voice_terminator_targets.py</code> and <code>voice_send_pane.py</code> select and recheck the target terminal.</li><li><code>agent_reply_ledger.py</code>, <code>agent_summary_inbox.py</code> and <code>cke_summary_reader.py</code> match requests, verify speech chunks and play summaries.</li><li><code>voice_desktop.py</code>, <code>voice_controller.py</code> and <code>controller_cue.py</code> provide controller input and spoken navigation. All these scripts are under <code>scripts/</code>.</li></ul>
+</main>

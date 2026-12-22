@@ -42,6 +42,27 @@ class AgentSummaryInboxTest(unittest.TestCase):
             inbox.reader_audio(page).unlink()
             self.assertEqual(inbox.summary_state(latest)[0], "new completed summary")
 
+    def test_changed_source_stops_live_speech_and_preserves_retry(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {"XDG_STATE_HOME": temporary}):
+            record = ledger.new_request(TARGET)
+            ledger.register_request(record)
+            path = Path(record["summary_path"])
+            header = f"Request ID: {record['id']}\nStatus: complete\n\n"
+            path.write_text(header + "First reply.")
+            completed = ledger.completed_summary(record)
+
+            def change_before_second_chunk(text_file, output_dir, title, *, before_play):
+                before_play()
+                path.write_text(header + "Updated reply.")
+                before_play()
+                self.fail("Changed source reached second playback chunk")
+
+            with patch.object(inbox, "make_reader", side_effect=change_before_second_chunk):
+                with self.assertRaisesRegex(ValueError, "changed during synthesis"):
+                    inbox.build_or_reuse_reader(record, completed, play=True)
+            latest = ledger.load_ledger()["requests"][-1]
+            self.assertEqual(inbox.summary_state(latest)[0], "new completed summary")
+
     def test_missing_summary_does_not_become_ready(self):
         with tempfile.TemporaryDirectory() as temporary, \
                 patch.dict(os.environ, {"XDG_STATE_HOME": temporary}):
