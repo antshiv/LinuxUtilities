@@ -17,6 +17,17 @@ Reference for the current setup in this repo (`rc.lua`, `workspace_shortcuts.sh`
 | `Start+/` | Search folders |
 | `Button 9` | Open brightness and night light |
 
+## Day Notes  ·  Writing and accessibility
+
+| Shortcut | Action |
+| --- | --- |
+| `Start+V` | Open Talk to review and insert dictation at the cursor |
+| `Start+Shift+V` | Open the shared reader for the selection or focused note |
+| `Start+F / F11` | Toggle fullscreen. Esc exits fullscreen |
+| `Ctrl++ / Ctrl+− / Ctrl+Wheel` | Adjust text size from 70% to 300% |
+| `Ctrl+0` | Reset zoom to 100% |
+| `Ctrl+Shift+D` | Start or stop direct recording into the note without the overlay |
+
 ## Voice input  ·  ASR and dictation
 
 | Shortcut | Action |

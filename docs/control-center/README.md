@@ -32,13 +32,13 @@ Samba lets you use a folder shared by another computer or network drive. Enter `
 
 From `~/Workspace/LinuxUtilities` on a Debian or Ubuntu AwesomeWM desktop with systemd user services, run `./install-desktop --check` to simulate the package changes. Run `./install-desktop --install` for the combined installation. This downloads several GB, installs the system packages, builds Whisper and Kokoro for the user, enables the local Kokoro service at login, installs Control Center and monitor-sync, and backs up and replaces the user Awesome configuration. Reload with **Start+Ctrl+R**. A different checkout path requires LINUXUTILITIES_DIR in the desktop session.
 
-For voice only, use `./install-voice --full`. The Kokoro build requires AVX2, FMA and Python 3.11–3.13 with venv. The service listens on loopback port 8111 and the installer checks a short audio response. Check logs with `journalctl --user -u cke-kokoro`. An existing reader-host setting or LINUXUTILS_KOKORO_SSH_HOST can still route speech to a remote host. Day Notes uses offline eSpeak NG for its own Read aloud control.
+For voice only, use `./install-voice --full`. The Kokoro build requires AVX2, FMA and Python 3.11–3.13 with venv. The service listens on loopback port 8111 and the installer checks a short audio response. Check logs with `journalctl --user -u cke-kokoro`. An existing reader-host setting or LINUXUTILS_KOKORO_SSH_HOST can still route speech to a remote host. Day Notes opens this same reader. Check the displayed host before pressing Space to play.
 
 ## Calendar and notes
 
-[Installed calendar](calendar.png) · [Floating notes](day-notes.png) · [Notepad concept](day-notes-concept.png) · [Proposed calendar design](calendar-concept.png)
+[Installed calendar](calendar.png) · [Day Notes editor](day-notes.png) · [Split preview](day-notes-split.png) · [Notepad concept](day-notes-concept.png) · [Proposed calendar design](calendar-concept.png)
 
-Press **Start+Shift+N** for a small calendar that stays above other windows across workspaces. Use **Unpin** to return to normal window behavior. Pick a date, click in the note and use **Start+V** with a local model. Press Enter to insert the transcript. You can also use **Dictate** inside the note. Use **Read aloud** for a selection or the whole draft.
+Press **Start+Shift+N** for a note editor with a calendar that stays above other windows across workspaces. Use **Unpin** to return to normal window behavior. Pick a date, click in the note and use **Start+V** with a local model. Press Enter to insert the transcript. You can also use **Talk** inside the note. Use **Read aloud** for a selection or the whole draft.
 
 The calendar calculates dates locally. Daily notes autosave to `~/.local/share/linuxutilities/notes/YYYY-MM-DD.txt` under the default XDG data directory. **Ctrl+N** creates a separate draft for the date. **Ctrl+S** saves immediately. These are plain text files. Back up the notes folder and remember that the voice tools can also retain recordings and transcripts under `~/VoiceNotes`. GNOME Calendar manages its own events separately.
 
@@ -85,3 +85,23 @@ Use **Save style defaults** to remember the ink, stroke, arrow head, shadow and 
 ### Headset recovery
 
 Both Audio and Connectivity → Bluetooth have a [Headset recovery panel](headset-recovery.png). Reconnect checks the current paired devices. If BlueZ reports a stale device, it scans and retries. For an unpaired headset or multiple options, use Pair or connect. Reset manager reopens Blueman. Repair audio interrupts streams, Restart adapter disconnects Bluetooth devices, and Reload USB driver needs administrator approval and can disconnect input devices. Use these last three only when needed.
+
+## Day Notes
+
+Press **Start+R → Day Notes** or open a day from Calendar. Choose a date in the left sidebar to open its daily note, drafts and local schedule. Bold dates have a note or appointment. **Open calendar** opens the selected day in Control Center for editing appointments. Returning focus to Day Notes refreshes the schedule from the same local calendar file.
+
+Drag the dividers to resize the left and right sidebars, the outline above the scratchpad and the Markdown split preview. Click a section heading to fold it, or use the two sidebar buttons beside the tabs to hide a whole side. Sizes and visibility are saved locally. Narrow windows temporarily hide sidebars to keep writing space available.
+
+Closing a tab keeps its file. **Ctrl+N** creates a draft, **Ctrl+F** searches the current note, **Enter** finds the next match, **Ctrl+S** saves, and **Ctrl+W** closes a tab when several are open.
+
+New notes start in **Plain text**. Switch to **Markdown** to show the outline and formatting tools. The mode is remembered per note. Older notes with Markdown headings initially open in Markdown. Switching modes leaves all characters intact.
+
+Use the **− / percentage / +** controls, Ctrl+wheel or Ctrl+plus/minus to zoom the editor, preview and scratchpad. Ctrl+0 resets to 100%. Zoom persists across launches. Use **F11** or **Start+F** for fullscreen and **Esc** to exit. Start+Space still cycles Awesome layouts.
+
+**Talk** or **Start+V** opens the review overlay at the cursor. **Read aloud** or **Start+Shift+V** opens the shared reader for a selection or the focused text. The scratchpad can be targeted by focusing it first. Press Space in the reader to start playback. Your configured reader may use a remote host. Direct local recording remains available with **Ctrl+Shift+D**. Regular clipboard shortcuts are unchanged.
+
+[Plain text at 140%](day-notes-plain.png) · [Markdown](day-notes.png) · [Split preview](day-notes-split.png)
+
+Use **Edit**, **Split**, or **Preview** for headings, lists, tasks, quotes, inline code, bold and italic. Click a heading in the outline to jump to it. The two sidebar buttons free up writing space. Line numbers, current-line highlighting and undo use the optional GTK 3 binding `gir1.2-gtksource-4`.
+
+Notes remain UTF-8 text files under `$XDG_DATA_HOME/linuxutilities/notes` (normally `~/.local/share/linuxutilities/notes`). The scratchpad autosaves to `scratchpad.txt` and stays shared across dates.

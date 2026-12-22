@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<style-scheme id="linuxutilities-lagoon" name="Lagoon" version="1.0">
+  <style name="text" foreground="#dfedf5" background="#111a22"/>
+  <style name="selection" foreground="#ffffff" background="#305671"/>
+  <style name="cursor" foreground="#6ef4ff"/>
+  <style name="current-line" background="#19303c"/>
+  <style name="current-line-number" foreground="#92edf2" background="#19303c"/>
+  <style name="line-numbers" foreground="#758d9a" background="#111a22"/>
+</style-scheme>

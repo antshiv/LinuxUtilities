@@ -166,6 +166,7 @@ typedef struct {
     gint accessibility_page;
     gint connectivity_page;
     gchar *initial_panel;
+    GDateTime *calendar_date;
 
     gchar *launch_dir;
     gchar *shots_dir;
@@ -7852,6 +7853,7 @@ static void gtk4_state_free(Gtk4State *state) {
     g_free(state->shots_dir);
     g_free(state->editor_image_path);
     g_free(state->initial_panel);
+    g_clear_pointer(&state->calendar_date, g_date_time_unref);
     g_free(state->ui_state_file);
     g_free(state);
 }
@@ -7889,6 +7891,11 @@ int main(int argc, char **argv) {
         if (g_strcmp0(argv[i], "--panel") == 0 && i + 1 < argc) {
             g_free(state->initial_panel);
             state->initial_panel = g_ascii_strdown(argv[++i], -1);
+        } else if (g_strcmp0(argv[i], "--calendar-date") == 0 && i + 1 < argc) {
+            g_autofree char *stamp = g_strconcat(argv[++i], "T12:00:00", NULL);
+            g_autoptr(GTimeZone) local = g_time_zone_new_local();
+            g_clear_pointer(&state->calendar_date, g_date_time_unref);
+            state->calendar_date = g_date_time_new_from_iso8601(stamp, local);
         } else if (g_file_test(argv[i], G_FILE_TEST_IS_DIR)) {
             g_free(target_dir);
             target_dir = g_canonicalize_filename(argv[i], NULL);

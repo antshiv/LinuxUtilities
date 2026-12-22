@@ -406,7 +406,9 @@ static GtkWidget *calendar_page(Gtk4State *app) {
     }
     const char *options[] = {"Day", "3 days", "5 days", "7 days", NULL};
     p->view = gtk_drop_down_new_from_strings(options);
-    gtk_drop_down_set_selected(GTK_DROP_DOWN(p->view), 2);
+    if (app->calendar_date)
+        gtk_calendar_select_day(GTK_CALENDAR(p->calendar), app->calendar_date);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(p->view), app->calendar_date ? 0 : 2);
     gtk_box_append(GTK_BOX(bar), p->view);
     GtkWidget *local=settings_label("Local calendar","catalog-badge");
     gtk_widget_set_hexpand(local,TRUE);

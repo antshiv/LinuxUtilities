@@ -22,6 +22,23 @@ class OtherApplication(DeliveryError):
     """Focused client does not belong to a Terminator D-Bus service."""
 
 
+def notes_action(xid, summary):
+    """Route only the focused Day Notes window. The app checks its XID again."""
+    try:
+        role = subprocess.check_output(["xprop", "-id", str(xid), "WM_WINDOW_ROLE"],
+                                       text=True, timeout=1, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if role.strip().partition(" = ")[2] != '"linuxutilities-notes"':
+        return False
+    app = dbus.SessionBus().get_object("com.antshiv.LinuxUtilities.DayNotes",
+                                       "/com/antshiv/LinuxUtilities/DayNotes")
+    actions = dbus.Interface(app, "org.gtk.Actions")
+    actions.Activate("read" if summary else "talk", dbus.Array([dbus.UInt32(xid)], signature="v"),
+                     dbus.Dictionary({}, signature="sv"))
+    return True
+
+
 def active_origin(xid):
     """Match the active X11 client to its own Terminator D-Bus process."""
     def active():
@@ -121,6 +138,8 @@ def main():
     mode.add_argument("--record-for", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
+        if args.active_window and not args.classic and not args.server and notes_action(args.active_window, args.summary):
+            return 0
         # Opt in without changing the installed AwesomeWM key map. Leave the
         # summary, remote mode and explicit split-pane commands untouched.
         flag = Path(os.getenv("XDG_CONFIG_HOME", Path.home()/".config"))/"linuxutilities/voice-overlay"
