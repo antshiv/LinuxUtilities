@@ -13,7 +13,8 @@ mode=${1:---install}
 case "$mode" in
     --awesome|--desktop|--full|--install|--client|--build-only|--check) ;;
     -h|--help)
-        echo 'Usage: ./install-voice [--model NAME] [--desktop | --full | --install | --client | --build-only | --check]'
+        echo 'Usage: ./install-voice [--model NAME] [--awesome | --desktop | --full | --install | --client | --build-only | --check]'
+        echo '--awesome installs Whisper and enables the Kokoro login service.'
         echo '--desktop starts Whisper Base and binds Super+V for this X11 session.'
         echo '--full installs and serves the selected model and Kokoro on this computer.'
         echo 'Default: install the Debian package, prepare Whisper Base and open the picker.'
@@ -21,7 +22,7 @@ case "$mode" in
         exit 0 ;;
     *) echo "Unknown option: $mode" >&2; exit 2 ;;
 esac
-if [[ ( $mode == --install || $mode == --full || $mode == --desktop ) && $EUID == 0 ]]; then
+if [[ ( $mode == --awesome || $mode == --install || $mode == --full || $mode == --desktop ) && $EUID == 0 ]]; then
     echo "Run as your desktop user. The installer invokes sudo only for APT." >&2
     exit 1
 fi

@@ -241,7 +241,7 @@ class VoiceNoteTest(unittest.TestCase):
 
     def test_ssh_review_and_session_replacement(self):
         target = ("window", "pane", "Window 1", "Shell 2")
-        for answer, expected in [("", True), ("SEND", True), ("DRAFT", False), ("CANCEL", None)]:
+        for answer, expected in [("", False), ("SEND", True), ("DRAFT", False), ("CANCEL", None)]:
             with patch.object(voice_note, "resolve_pane_id", return_value=target), \
                  patch.object(voice_note, "foreground_ssh_panes", return_value={"pane": "2:61"}) as sessions, \
                  patch("builtins.input", return_value=answer), patch.object(voice_note, "send_to_pane") as send:

@@ -30,9 +30,9 @@ Samba lets you use a folder shared by another computer or network drive. Enter `
 
 ## Installation
 
-From `~/Workspace/LinuxUtilities` on a Debian or Ubuntu AwesomeWM desktop with systemd user services, run `./install-desktop --check` to simulate the package changes. Run `./install-desktop --install` for the combined installation. This downloads several GB, installs the system packages, builds Whisper and Kokoro for the user, enables the local Kokoro service at login, installs Control Center and monitor-sync, and backs up and replaces the user Awesome configuration. Reload with **Start+Ctrl+R**. A different checkout path requires LINUXUTILITIES_DIR in the desktop session.
+From `~/Workspace/LinuxUtilities` on a Debian or Ubuntu AwesomeWM desktop with systemd user services, run `./install-desktop --check` to simulate the package changes. Run `./install-desktop --install` for the combined installation. This downloads several GB, installs the system packages, builds Whisper and Kokoro for the user, enables the local Kokoro service at login, installs Control Center and monitor-sync, and backs up and replaces the user Awesome configuration. Reload with **Start+Ctrl+R**. Setup records the checkout path automatically. See [installation and updates](../desktop-install.md).
 
-For voice only, use `./install-voice --full`. The Kokoro build requires AVX2, FMA and Python 3.11–3.13 with venv. The service listens on loopback port 8111 and the installer checks a short audio response. Check logs with `journalctl --user -u cke-kokoro`. An existing reader-host setting or LINUXUTILS_KOKORO_SSH_HOST can still route speech to a remote host. Day Notes opens this same reader. Check the displayed host before pressing Space to play.
+For the standalone voice server, use `./install-voice --full`. The Awesome installer uses `./install-voice --awesome` to configure the login service. The Kokoro build requires AVX2, FMA and Python 3.11–3.13 with venv. The service listens on loopback port 8111 and the installer checks a short audio response. Check logs with `journalctl --user -u cke-kokoro`. An existing reader-host setting or LINUXUTILS_KOKORO_SSH_HOST can still route speech to a remote host. Day Notes opens this same reader. Check the displayed host before pressing Space to play.
 
 ## Calendar and notes
 
@@ -85,6 +85,17 @@ Use **Save style defaults** to remember the ink, stroke, arrow head, shadow and 
 ### Headset recovery
 
 Both Audio and Connectivity → Bluetooth have a [Headset recovery panel](headset-recovery.png). Reconnect checks the current paired devices. If BlueZ reports a stale device, it scans and retries. For an unpaired headset or multiple options, use Pair or connect. Reset manager reopens Blueman. Repair audio interrupts streams, Restart adapter disconnects Bluetooth devices, and Reload USB driver needs administrator approval and can disconnect input devices. Use these last three only when needed.
+
+## Printers and scanners
+
+Open **Start+R → Printers**. Choose **Add or manage printers**, use **Add** in the system printer settings, then **Refresh**. USB driverless queues may appear only while the device is connected. Select the queue and PDF, check the paper and colour choices, then choose **Print 1 copy**. This submits one single-sided copy. Use **Open queue** for progress or cancellation and **Open Document Scanner** for scans.
+
+![Printers page with a demonstration queue](printers.png)
+
+The panel uses CUPS and python3-cups. Printer settings use system-config-printer and scanning uses simple-scan. For matching local ipp-usb services, ipptool checks reported tray media before printing. When the tray is unreported, check it manually. Queue acceptance does not prove paper came out.
+
+Run `linuxutilities hands-free` and say “open printers”, then confirm. The listener opens this page without submitting a job.
+
 
 ## Day Notes
 

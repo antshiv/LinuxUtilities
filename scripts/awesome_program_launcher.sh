@@ -134,6 +134,7 @@ action_label() {
     workday) echo "Workday · Open missing workspaces" ;;
     day_notes) echo "Day Notes · Notepad and dictation" ;;
     panel_night-light) echo "Night Light · Brightness and contrast" ;;
+    panel_printers) echo "Printers · Add printer, print PDF, queue and scan" ;;
     panel_layout) echo "Awesome Layout · Workspaces, Terminator panes and startup" ;;
     panel_calendar) echo "Calendar · Dates and world clocks" ;;
     panel_screenshots) echo "Screenshot Studio · Capture and annotate" ;;
@@ -182,6 +183,7 @@ action_icon() {
   case "$1" in
     workday) echo "preferences-desktop-workspaces" ;;
     day_notes) echo "accessories-text-editor" ;;
+    panel_printers) echo "printer" ;;
     panel_calendar) echo "x-office-calendar" ;;
     panel_night-light|monitor_sync) echo "video-display" ;;
     panel_screenshots) echo "camera-photo" ;;
@@ -216,7 +218,7 @@ known_action() {
 
 panels=(panel_night-light panel_calendar panel_screenshots panel_system panel_connectivity
         panel_audio panel_folders panel_utilities panel_accessibility panel_drives
-        panel_commands panel_shortcuts panel_dependencies panel_layout monitor_sync workday)
+        panel_commands panel_shortcuts panel_dependencies panel_printers panel_layout monitor_sync workday)
 
 label_to_action() {
   local label="$1"

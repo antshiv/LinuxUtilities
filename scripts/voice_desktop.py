@@ -224,7 +224,11 @@ def parse_command(text):
     words = [str(NUMBERS.index(w)) if w in NUMBERS else w for w in normalize(text).split()]
     cmd = " ".join(words)
     cmd = re.sub(r"^(?:select|go to|switch to) ", "", cmd)
-    for pattern, kind in ((r"window (\d+)(?: shell (\d+))?", "window"), (r"shell (\d+)", "shell"),
+    cmd = re.sub(r"\b(?:pane|panel)\b", "shell", cmd)
+    if cmd in ("open printers", "open printer settings"):
+        return "printers", ()
+    for pattern, kind in ((r"window (\d+) shell (\d+) (?:read )?summary", "target_summary"),
+                          (r"window (\d+)(?: shell (\d+))?", "window"), (r"shell (\d+)", "shell"),
                           (r"open (\d+) tabs?", "tabs")):
         match = re.fullmatch(pattern, cmd)
         if match:
@@ -291,7 +295,7 @@ def hands_free():
     from voice_note import send_to_shell
     from voice_terminator_targets import local_agent_workspace
     pane = os.environ.get("TERMINATOR_UUID")
-    say("Voice commands on. Say window two shell three, open Terminator, or stop listening. Pause after speaking.")
+    say("Voice commands on. Say window two pane three, open printers, or stop listening. Pause after speaking.")
     while True:
         text = hear()
         if not text:
@@ -304,10 +308,24 @@ def hands_free():
         if kind == "stop":
             say("Listening stopped.")
             return
+        if kind == "printers":
+            say("Open printer settings. Say confirm to continue.")
+            if normalize(hear()) != "confirm":
+                say("Cancelled.")
+                continue
+            root = Path(__file__).resolve().parents[1]
+            binary = root / "build/bin/linux_control_center"
+            if not binary.is_file():
+                binary = Path.home() / "Programs/bin/linux_control_center"
+            try:
+                subprocess.Popen([str(binary), str(root), "--panel", "printers"])
+            except OSError:
+                say("Cannot open Control Center. Check the installation.")
+            continue
         rows = rows_now()
         row = next((r for r in rows if r[1] == pane), None)
-        if kind in ("window","shell"):
-            window = f"Window {args[0]}" if kind == "window" else (row[2] if row else None)
+        if kind in ("window", "shell", "target_summary"):
+            window = f"Window {args[0]}" if kind != "shell" else (row[2] if row else None)
             index = args[-1] if kind == "shell" or len(args) == 2 else 1
             row = next((r for r in rows if r[2] == window and r[3].startswith(f"Shell {index}:")), None)
         if kind != "open" and row is None:
@@ -333,7 +351,10 @@ def hands_free():
             elif kind in ("window", "shell"):
                 focus_target(row)
                 pane = row[1]
-            elif kind == "summary":
+            elif kind in ("summary", "target_summary"):
+                if not any(r[1:3] == row[1:3] and r[3].split(":")[0] == row[3].split(":")[0]
+                           for r in rows_now()):
+                    raise DeliveryError("The selected pane changed. Choose it again.")
                 request_summary(row)
             elif kind == "dictate":
                 workspace = local_agent_workspace(pane, foreground=True)

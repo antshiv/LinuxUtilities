@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Use a disposable home and a staged package. Never run sudo, reload Awesome or start speech.
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")/.."
+tmp=$(mktemp -d)
+trap 'rm -r -- "$tmp"' EXIT
+export HOME="$tmp/demo user" XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data"
+export XDG_CACHE_HOME="$tmp/cache" XDG_STATE_HOME="$tmp/state"
+mkdir -p "$HOME" "$XDG_CONFIG_HOME/awesome" "$XDG_DATA_HOME/linuxutilities/notes"
+printf 'original\n' > "$XDG_CONFIG_HOME/awesome/rc.lua"
+echo 'private' > "$XDG_DATA_HOME/linuxutilities/notes/example.txt"
+mkdir -p "$tmp/test path"
+dpkg-deb -x "$1" "$tmp/test path"
+app="$tmp/test path/usr/lib/linuxutilities"
+cd "$app"
+./install-desktop --deploy
+grep -qx original "$XDG_CONFIG_HOME"/awesome.backup-*/rc.lua
+grep -Fq "$app" "$XDG_CONFIG_HOME/awesome/rc.lua"
+test -x "$HOME/.local/bin/desk-start"
+test -x "$HOME/.local/bin/monitor-sync"
+"$HOME/.local/bin/linuxutilities" --help
+for script in voice_overlay voice_split printer_panel day_notes workday_profile; do
+    test -f "$app/scripts/$script.py"
+done
+test -f "$app/assets/notes/lagoon.xml"
+test -f "$app/icons/LinuxUtilitiesStatus/index.theme"
+test ! -e "$XDG_CONFIG_HOME/linuxutilities/workday.json"
+echo 'second install' > "$XDG_CONFIG_HOME/awesome/local.txt"
+./install-desktop --deploy
+grep -qx 'second install' "$XDG_CONFIG_HOME/awesome/local.txt"
+grep -qx private "$XDG_DATA_HOME/linuxutilities/notes/example.txt"
+awesome -k -c "$XDG_CONFIG_HOME/awesome/rc.lua"
+test -x "$HOME/Programs/bin/linux_control_center"
+./install-voice --build-only
+dpkg-deb -x build/cke-voice_*.deb "$tmp/voice"
+"$tmp/voice/usr/bin/cke-voice" --help >/dev/null
+/usr/bin/python3 "$tmp/voice/usr/lib/cke-voice/scripts/voice_split.py" --help >/dev/null
+echo 'Desktop deployment, repeat install, backup and voice package passed.'

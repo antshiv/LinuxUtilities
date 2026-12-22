@@ -7673,6 +7673,7 @@ static GtkWidget *gtk4_panel_tab(const char *label, const char *icon_name) {
 }
 
 #include "awesome_layout.h"
+#include "printer_panel.h"
 
 static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     static const char *themes[] = { "Dark", "Light", NULL };
@@ -7729,6 +7730,7 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
         {"audio","Audio","audio-volume-high-symbolic",settings_wrap(tab_audio,"ocean",TRUE),&state->audio_page},
         {"connectivity","Connectivity","network-wireless-symbolic",settings_wrap(tab_connectivity,"sky",TRUE),&state->connectivity_page},
         {"system","System","power-profile-performance-symbolic",settings_wrap(system_page(state),"sky",TRUE),NULL},
+        {"printers","Printers","printer-symbolic",settings_wrap(printer_page(state),"sky",TRUE),NULL},
         {"layout","Awesome Layout","preferences-desktop-workspaces-symbolic",settings_wrap(desk_page(state),"sky",TRUE),NULL},
         {"calendar","Calendar","x-office-calendar-symbolic",settings_wrap(calendar_page(state),"sky",TRUE),NULL},
         {"folders","Folders","folder-symbolic",settings_wrap(folders_page(state),"forest",TRUE),NULL},

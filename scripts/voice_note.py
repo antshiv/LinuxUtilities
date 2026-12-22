@@ -199,8 +199,12 @@ def send_to_shell(transcript: str, window: int | None, shell: int | None, submit
         confirmed_submit = review(target, transcript)
     else:
         if ssh_session is not None:
-            print("Destination: remote SSH prompt.")
-        confirmed_submit = confirm_delivery(submit or ssh_session is not None)
+            print("SSH destination. Check the remote prompt before submitting.")
+            discard_queued_keys()
+            choice = input("Enter for a draft, SEND to submit, or CANCEL: ").strip()
+            confirmed_submit = {"": False, "DRAFT": False, "SEND": True}.get(choice)
+        else:
+            confirmed_submit = confirm_delivery(submit)
     if confirmed_submit is None:
         print("Not sent. The transcript remains saved.")
         return
@@ -404,7 +408,7 @@ def main() -> int:
             elif args.narrate:
                 input("Narration. Press Enter to start recording to a local file. ")
             else:
-                allow_remote = args.live is not False and (args.live or os.environ.get("VOICE_LIVE", "1") != "0")
+                allow_remote = (bool(revision) or os.environ.get("VOICE_RYZEN") == "1") and args.live is not False and (args.live or os.environ.get("VOICE_LIVE", "1") != "0")
                 mode = choose_voice(allow_remote, revision[:9])
                 if mode in voice_models.KEYS:
                     local = voice_models.KEYS[mode]

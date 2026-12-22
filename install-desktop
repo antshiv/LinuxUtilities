@@ -1,29 +1,106 @@
 #!/usr/bin/env bash
-# Full Debian/Ubuntu desktop installation. Existing Awesome files are backed up by make.
+# System packages use APT. The desktop configuration always belongs to the user.
 set -euo pipefail
 cd "$(dirname "$(realpath "$0")")"
-packages=(awesome rofi thunar gvfs-backends gvfs-fuse network-manager network-manager-gnome
-          blueman bluez pavucontrol terminator flameshot pkg-config libgtk-4-dev libxrandr-dev libx11-dev)
-case ${1:-} in
-  --check) apt-get -s --no-remove install "${packages[@]}"; exec ./install-voice --check ;;
-  --install) ;;
-  *) echo 'Use ./install-desktop --check to simulate packages or --install to install desktop tools, CKE, Whisper and Kokoro and deploy the backed-up Awesome configuration.'; exit 2 ;;
+root=$PWD
+packages=(awesome lua-lgi rofi thunar gvfs-backends gvfs-fuse network-manager network-manager-gnome
+          blueman bluez pavucontrol terminator flameshot ffmpeg xclip xdotool wmctrl x11-utils
+          x11-xserver-utils python3 python3-gi python3-gi-cairo python3-dbus gir1.2-gtk-3.0
+          gir1.2-gtksource-4 gir1.2-atspi-2.0 libnotify-bin cups cups-client cups-ipp-utils
+          python3-cups system-config-printer ipp-usb simple-scan sane-airscan sane-utils
+          pulseaudio-utils pipewire-bin wireplumber)
+build=(build-essential pkg-config libgtk-4-dev libxrandr-dev libx11-dev)
+mode=${1:---help}
+case "$mode" in
+    --check|--install|--update|--deploy|--build-deb) ;;
+    *) echo 'Usage: ./install-desktop --check | --install [--without-voice] | --update | --build-deb'
+       echo '--deploy applies a prebuilt desktop without APT. Full setup also downloads several GB of local voice models.'
+       [[ "$mode" == --help || "$mode" == -h ]] && exit 0
+       exit 2 ;;
 esac
-if (( EUID == 0 )); then echo 'Run as your desktop user. Only APT needs sudo.' >&2; exit 1; fi
-if [[ $(realpath "$PWD") != "$(realpath -m "${LINUXUTILITIES_DIR:-$HOME/Workspace/LinuxUtilities}")" ]]; then
-    echo 'Set LINUXUTILITIES_DIR in your desktop session to this checkout or use ~/Workspace/LinuxUtilities.' >&2
+if (( $# > 2 )) || [[ -n ${2:-} && $2 != --without-voice ]]; then echo 'Unknown option' >&2; exit 2; fi
+if (( EUID == 0 )); then echo 'Run as the desktop user. Only APT needs sudo.' >&2; exit 1; fi
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+settings=$config/linuxutilities
+voice=1
+if [[ ${2:-} == --without-voice ]]; then voice=0; fi
+if [[ "$mode" == --update ]]; then
+    if [[ ! -d .git && ! -f .git ]]; then
+        echo 'For a package install, upgrade the .deb with APT, then run linuxutilities setup.' >&2
+        exit 1
+    fi
+    git diff --quiet && git diff --cached --quiet || { echo 'Save local changes before updating.' >&2; exit 1; }
+    git pull --ff-only
+    if [[ -e "$settings/desktop-without-voice" || $voice == 0 ]]; then
+        exec ./install-desktop --install --without-voice
+    fi
+    exec ./install-desktop --install
+fi
+if [[ "$mode" == --build-deb ]]; then
+    bash build_linux_control_center.sh
+    exec scripts/package_desktop.sh "${packages[@]}"
+fi
+if [[ "$mode" == --check ]]; then
+    apt-get -s --no-remove install "${packages[@]}" "${build[@]}"
+    if (( voice )); then ./install-voice --check; fi
+    exit 0
+fi
+if [[ "$mode" == --install ]]; then
+    if [[ "$root" != /usr/lib/linuxutilities ]]; then
+        sudo apt-get update
+        sudo apt-get -y --no-remove install "${packages[@]}" "${build[@]}"
+        bash build_linux_control_center.sh
+    fi
+    if (( voice )); then
+        ./install-voice --awesome
+    fi
+fi
+test -x build/bin/linux_control_center || { echo 'Build Control Center before deploying.' >&2; exit 1; }
+awesome -k -c "$root/rc.lua"
+# Stage and validate first. Preserve user files and replace only managed paths.
+umask 077
+mkdir -p "$config" "$settings" "$HOME/.local/bin" "$HOME/Programs/bin"
+stage=$(mktemp -d "$config/.linuxutilities.XXXXXXXX")
+trap 'rm -r -- "$stage"' EXIT
+mkdir "$stage/awesome"
+if [[ -d "$config/awesome" ]]; then cp -a "$config/awesome/." "$stage/awesome/"; fi
+for name in linuxutils icons rc.lua; do
+    if [[ -e "$stage/awesome/$name" || -L "$stage/awesome/$name" ]]; then
+        mv "$stage/awesome/$name" "$stage/$name"
+    fi
+done
+cp -R linuxutils icons "$stage/awesome/"
+# Inject the checkout path as quoted Lua data even when it contains spaces.
+python3 - "$root" "$stage/awesome/rc.lua" <<'PY'
+import json, sys
+from pathlib import Path
+root = json.dumps(sys.argv[1], ensure_ascii=False)
+prefix = ''.join(f'require("lgi").GLib.setenv("{name}", {root}, true)\n'
+                 for name in ("LINUXUTILITIES_DIR", "LINUXUTILITIES_ROOT"))
+Path(sys.argv[2]).write_text(prefix + Path("rc.lua").read_text())
+PY
+awesome -k -c "$stage/awesome/rc.lua"
+backup=
+if [[ -e "$config/awesome" || -L "$config/awesome" ]]; then
+    backup=$config/awesome.backup-$(date +%Y%m%d-%H%M%S)-$$
+    mv -T "$config/awesome" "$backup"
+    echo "Previous Awesome configuration saved in $backup"
+fi
+if ! mv -T "$stage/awesome" "$config/awesome"; then
+    if [[ -n "$backup" ]]; then mv -T "$backup" "$config/awesome"; fi
     exit 1
 fi
-echo 'Installs desktop packages and several GB of models, enables local Kokoro at login and backs up and replaces your Awesome user config.'
-sudo apt-get --no-remove install "${packages[@]}"
-./install-voice --full
-bash build_linux_control_center.sh --install
-make monitor-sync-install
-mkdir -p "$HOME/.local/bin"
-ln -sfn "$PWD/scripts/workday.py" "$HOME/.local/bin/desk-start"
-awesome -k -c "$PWD/rc.lua"
-make awesome-user-update
-config="${XDG_CONFIG_HOME:-$HOME/.config}/linuxutilities"
-mkdir -p "$config"
-touch "$config/voice-overlay"
-echo 'Reload Awesome with Start+Ctrl+R and press Start+S for your shortcuts.'
+install -m755 build/bin/linux_control_center "$HOME/Programs/bin/linux_control_center"
+ln -sfn "$root/linuxutilities" "$HOME/.local/bin/linuxutilities"
+ln -sfn "$root/scripts/monitor-sync" "$HOME/.local/bin/monitor-sync"
+ln -sfn "$root/scripts/workday.py" "$HOME/.local/bin/desk-start"
+if [[ "$mode" == --install ]]; then
+    if (( voice )); then
+        touch "$settings/voice-overlay"
+        if [[ -f "$settings/desktop-without-voice" ]]; then unlink "$settings/desktop-without-voice"; fi
+    else
+        touch "$settings/desktop-without-voice"
+    fi
+fi
+echo 'Ready. Choose Awesome at login or press Start+Ctrl+R in Awesome. Start+S shows shortcuts.'
+echo 'Open Control Center with ~/.local/bin/linuxutilities'

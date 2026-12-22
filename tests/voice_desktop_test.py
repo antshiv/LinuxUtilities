@@ -96,3 +96,27 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual([c.args[0] for c in run.call_args_list[1:]],
                              [["xdotool","key","Super_L+Right"],["xdotool","key","Super_L+Left"]])
             summary.assert_not_called()
+
+    def test_printers_without_terminal(self):
+        with patch.object(d,"hear",side_effect=["open printers","cancel","open printers","confirm","stop listening"]), \
+             patch.object(d,"say"), patch.object(d,"rows_now") as rows, patch.object(d.subprocess,"Popen") as launch:
+            d.hands_free()
+            rows.assert_not_called()
+            launch.assert_called_once()
+            self.assertEqual(launch.call_args.args[0][-2:], ["--panel","printers"])
+            self.assertIsNone(d.parse_command("open printers and print"))
+
+    def test_addressed_summary(self):
+        with patch.object(d,"rows_now",return_value=ROWS), patch.object(d,"describe",return_value="agent"), \
+             patch.object(d,"hear",side_effect=["window two panel one summary","confirm","stop listening"]), \
+             patch.object(d,"say"), patch.object(d,"request_summary") as summary:
+            d.hands_free()
+            summary.assert_called_once_with(ROWS[2])
+
+    def test_replaced_pane_during_confirmation(self):
+        replaced = ROWS[:2] + [("w2","replacement","Window 2","Shell 1: third")]
+        with patch.object(d,"rows_now",side_effect=[ROWS, replaced]), patch.object(d,"describe",return_value="agent"), \
+             patch.object(d,"hear",side_effect=["window two pane one summary","confirm","stop listening"]), \
+             patch.object(d,"say"), patch.object(d,"request_summary") as summary:
+            d.hands_free()
+            summary.assert_not_called()

@@ -2,6 +2,18 @@
 
 [Linux Utilities manual](https://linuxutilities.antshiv.com/) · [Dictate a request](https://linuxutilities.antshiv.com/guides/record-a-voice-note) · [Hear the reply](https://linuxutilities.antshiv.com/guides/hear-an-agent-reply)
 
+## Set up a new AwesomeWM laptop
+
+On Ubuntu 24.04 or Linux Mint 22 with Git, sudo, PipeWire and a systemd user session, run this once as your regular user from a folder that can hold a permanent checkout.
+
+```bash
+git clone https://github.com/antshiv/LinuxUtilities.git && ./LinuxUtilities/install-desktop --install
+```
+
+This installs system packages, builds Control Center, installs local Whisper and Kokoro (several GB), enables the speech service at login and backs up and replaces your user Awesome configuration. Choose **Awesome** at login or press **Start+Ctrl+R** inside Awesome. **Start+S** opens shortcuts. **Start+R** finds Printers, Calendar, Day Notes and Awesome Layout.
+
+For the desktop without models, append `--without-voice`. Full speech needs AVX2, FMA and Python 3.11–3.13. Keep the checkout in place. For updates use `~/.local/bin/linuxutilities update`. [Installation, package builds and rollback](docs/desktop-install.md).
+
 ![Linux Terminal](assets/linuxterminal.png)
 
 This repository is best understood as three connected pieces rather than a generic utilities dump:
