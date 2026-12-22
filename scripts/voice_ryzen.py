@@ -7,6 +7,7 @@ import sys
 import time
 import wave
 
+REQUEST_TIMEOUT = 65
 MODELS = {"m": "Cohere Transcribe 2 Nano", "c": "Cohere Transcribe 2 2B", "p": "Parakeet"}
 
 def remote(key, revision):
@@ -63,7 +64,7 @@ def decode(path, key, revision=""):
     start = time.monotonic()
     data = subprocess.check_output(
         ["ssh", "-T", "-oBatchMode=yes", "-oConnectTimeout=4", "-oClearAllForwardings=yes",
-         "ryzen", "python3 -c " + shlex.quote(program)], input=path.read_bytes(), timeout=65)
+         "ryzen", "python3 -c " + shlex.quote(program)], input=path.read_bytes(), timeout=REQUEST_TIMEOUT)
     result = json.loads(data)
     if result["status"] != "pass" or result["frames"] != frames:
         raise ValueError("Incomplete Ryzen transcription")
