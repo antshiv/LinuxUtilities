@@ -72,6 +72,8 @@ help:
 >@echo "  make awesome-user-update Backup + install $(LOCAL_RC) + $(AWESOME_MODULE_DIR)/*.lua + $(AWESOME_ICON_DIR)/ -> $(AWESOME_USER_RC)"
 >@echo "  make awesome-system-backup Alias for awesome-backup"
 >@echo "  make awesome-system-update Alias for awesome-update"
+>@echo "  make monitor-sync        Merge or restore AwesomeWM workspaces after HDMI changes"
+>@echo "  make monitor-sync-install  Link monitor-sync into ~/.local/bin"
 >@echo "  make awesome-test        Run AwesomeWM config validation tests"
 >@echo "  make test-fast           Run fast repo checks used by pre-commit"
 >@echo "  local overrides: config/local.mk and config/host/$(HOST_SHORT).mk"
@@ -233,6 +235,14 @@ awesome-system-backup: awesome-backup
 awesome-system-update: awesome-update
 >@:
 
+.PHONY: monitor-sync monitor-sync-install
+monitor-sync:
+>@./scripts/monitor-sync
+
+monitor-sync-install:
+>@mkdir -p "$(HOME)/.local/bin"
+>@ln -sfn "$(CURDIR)/scripts/monitor-sync" "$(HOME)/.local/bin/monitor-sync"
+
 awesome-test:
 >@bash tests/awesomewm_config_test.sh
 
@@ -284,11 +294,12 @@ deps-check-build:
 >if command -v pkg-config >/dev/null 2>&1; then \
 >  check_pkg "x11 xext xfixes xrender cairo" "libx11-dev libxext-dev libxfixes-dev libxrender-dev libcairo2-dev"; \
 >  check_pkg "gtk4" "libgtk-4-dev"; \
+>  check_pkg "xrandr" "libxrandr-dev"; \
 >fi; \
 >if [ "$$missing" -ne 0 ]; then \
 >  echo ""; \
 >  echo "Build dependencies are missing. Install and retry."; \
->  echo "sudo apt install build-essential pkg-config libx11-dev libxext-dev libxfixes-dev libxrender-dev libcairo2-dev libgtk-4-dev"; \
+>  echo "sudo apt install build-essential pkg-config libx11-dev libxext-dev libxfixes-dev libxrender-dev libcairo2-dev libgtk-4-dev libxrandr-dev"; \
 >  exit 1; \
 >fi; \
 >echo "Build dependencies look good."
@@ -698,3 +709,9 @@ umount-530:
 
 desktop-install:
 >@./scripts/install_desktop_entries.sh
+
+.PHONY: night-display-test
+night-display-test:
+>@mkdir -p build/bin
+>@cc -O2 -Wall -Wextra tests/night_display_test.c -o build/bin/night_display_test $$(pkg-config --cflags --libs gtk4 xrandr x11) -lm
+>@GDK_BACKEND=x11 xvfb-run -a build/bin/night_display_test

@@ -411,6 +411,7 @@ function M.new(opts)
             end, calendar_theme.header_fg),
             make_text_action("Tasks", launchers.open_tasks_note, calendar_theme.weekday_fg),
             make_text_action("Notes App", launchers.open_notes_app, calendar_theme.weekday_fg),
+            make_text_action("Reminders", launchers.open_reminders, calendar_theme.weekday_fg),
             make_text_action("Calendar App", launchers.open_calendar_app, calendar_theme.weekday_fg),
             layout = wibox.layout.fixed.horizontal,
             spacing = 8,

@@ -1,0 +1,186 @@
+.lcu-root { background: #10182a; color: #e9f1ff; }
+.lcu-header { background: #10182a; border-bottom: 1px solid #27364e; padding: 14px 22px; }
+.lcu-title { font-size: 19px; }
+.lcu-navigation > header.left { background: #101b2f; border-right: 1px solid #27364e; padding: 12px 9px; }
+.lcu-navigation > header.left tab { margin: 2px; padding: 12px 14px; border: none; border-radius: 10px; color: #bdcce2; font-weight: 600; }
+.lcu-navigation > header.left tab:hover { background: #213451; }
+.lcu-root .lcu-navigation > header.left tab:checked { color: #a1f3e5; background: #204055; box-shadow: none; }
+.lcu-root .settings-hero { color: white; background-size: 100% 850%; background-color: #1c3656; border-radius: 15px; padding: 30px 0; font-weight: 800; font-size: 27px; text-shadow: 0 1px 6px #071227; }
+.settings-hero.sky { background-position: center 7.5%; }
+.settings-hero.ocean { background-position: center 36%; }
+.settings-hero.sun { background-position: center 64%; }
+.settings-hero.forest { background-position: center 92.5%; }
+.lcu-root .lcu-panel { padding: 16px 18px; border-radius: 14px; background: #18243b; border-color: #30415b; box-shadow: none; }
+.lcu-root .night-controls { padding: 24px 28px; }
+.lcu-root .utility-btn { padding: 14px 18px; border-radius: 13px; background: #192741; border: 1px solid #314260; }
+.lcu-root .utility-btn:hover { background: #233958; border-color: #66cfc4; }
+.lcu-root .utility-btn:active, .lcu-root .utility-btn.utility-btn-active { background: #255467; }
+.utility-title { font-size: 15px; color: #edf4ff; }
+.utility-subtitle { font-size: 13px; color: #b4c7df; margin-top: 3px; }
+.lcu-root .lcu-section-label { color: #8fe3d5; margin-top: 0; }
+.stat-number { font-weight: 700; font-size: 20px; color: #f3f6ff; }
+.process-list { font: 15px monospace; line-height: 1.6; color: #d6e4fa; }
+.lcu-root progressbar trough, .lcu-root progressbar progress { min-height: 8px; border-radius: 6px; border: none; }
+.lcu-root progressbar trough { background: #324463; }
+.sea progress { background: #75e0d2; }
+.lilac progress { background: #b6a7fb; }
+.peach progress { background: #fac290; }
+.lcu-root calendar { background: #18243b; border-radius: 16px; border: 1px solid #394969; color: #eef5ff; padding: 16px; font-size: 16px; }
+.lcu-root calendar header { font-weight: bold; padding-bottom: 10px; }
+.lcu-root calendar label.day-number { padding: 10px; border-radius: 10px; }
+.lcu-root calendar label.day-number:checked, .lcu-root calendar label.day-number:selected { background: #93dfd5; color: #10182a; }
+.lcu-root calendar label.other-month { color: #8897ae; }
+.lcu-root calendar label.week-number { color: #c2afff; }
+.lcu-root calendar label.day-name { color: #fbc992; font-weight: 600; }
+.lcu-root .shortcut-row { padding: 6px; }
+.lcu-root .shortcut-key-chip { background: #1d4254; color: #adf1e6; }
+.lcu-root .lcu-panel textview text { background: #101b2f; color: #d1e2f5; }
+.lcu-root .lcu-panel textview { padding: 10px; }
+.lcu-root .lcu-surface { border-color: #324764; background: #101b2f; }
+.lcu-root .lcu-audio-hero { background: #163248; border-color: #315570; }
+.lcu-root .lcu-audio-scale highlight { background: #73dbd4; }
+.lcu-root .lcu-voice-deck { border-color: #356174; background: #153247; }
+.lcu-root .lcu-access-card { border-color: #30415b; background: #18243b; }
+.lcu-root .thumb-card { border-radius: 12px; background: #172741; }
+.lcu-root .thumb-card:hover { background: #233958; border-color: #66cfc4; }
+.lcu-root progressbar progress { margin: 0; min-width: 1px; }
+.lcu-root .dim-label { opacity: 1; color: #b4c5df; }
+.lcu-root .lcu-panel button:not(.utility-btn):not(.suggested-action):not(.lcu-primary-action),
+.lcu-root .lcu-access-card button:not(.lcu-primary-action), .lcu-root .today-button {
+    background: #233753; color: #e9f2ff; border: 1px solid #405673; font-weight: 600; padding: 8px 12px;
+}
+.lcu-root .lcu-panel button:not(.utility-btn):not(.suggested-action):not(.lcu-primary-action):hover,
+.lcu-root .lcu-access-card button:hover, .lcu-root .today-button:hover { background: #2a4963; border-color: #74d9c8; }
+.lcu-root .lcu-panel button:disabled { opacity: 0.55; }
+.lcu-root searchentry, .lcu-root .lcu-panel entry { background: #18263d; color: #eff6ff; border: 1px solid #405673; padding: 6px; border-radius: 10px; }
+.lcu-root .folder-icon { color: #8ce0d4; }
+.lcu-root .lcu-panel textview { border-radius: 8px; }
+.lcu-root .lcu-section-label { margin-top: 4px; }
+.lcu-root .studio .settings-hero { padding: 10px 0; font-size: 22px; }
+.lcu-root .studio button:not(.suggested-action):not(.lcu-primary-action) { background: #1c2d48; color: #e1ecfc; border: 1px solid #344d69; padding: 5px 8px; }
+.lcu-root .studio button:hover, .lcu-root .studio button:checked { background: #255367; border-color: #75dfd1; }
+.studio drawingarea { border: 1px solid #39516d; border-radius: 9px; }
+.studio paned > separator { background: #344661; }
+.lcu-root .guide-band { background: linear-gradient(to right,#88f5d6,#56c5c1); color:#0b1930; padding:10px 15px; border-radius:10px; }
+.lcu-root .guide-band.speech { background:linear-gradient(to right,#dcc0ff,#989cf6); }
+.lcu-root .guide-band.capture { background:linear-gradient(to right,#ffd2a1,#f4a78f); }
+.lcu-root .shortcut-key-chip { border: 1px solid #49827f; font-weight:600; padding:3px 9px; }
+.lcu-root .shortcut-row:hover { background:#233753; }
+.lcu-root .radio-tab { background:#18263d; padding:16px; border:1px solid #405673; border-radius:14px; }
+.lcu-root .radio-tab:hover { background:#233958; border-color:#99efdf; }
+.lcu-root .radio-tab:checked { background:linear-gradient(to right,#194552,#183049); border-color:#81edcf; }
+.lcu-root expander > title { font-size:16px; font-weight:600; padding:10px 0; color:#ccdeef; }
+.lcu-root .device-name { font-weight:700; color:#f3f7ff; font-size:18px; }
+.lcu-root .device-hint { font-size:15px; color:#8cead6; }
+.lcu-root .device-hint.offline { color:#ffcb89; }
+.lcu-root .lcu-audio-hero { padding:14px; border-radius:14px; }
+.lcu-root .lcu-audio-hero button { padding:9px 16px; border-radius:9px; font-size:15px; }
+.lcu-root .lcu-audio-hero button:not(.suggested-action) { background:#243e59; color:#eff7ff; border:1px solid #476887; }
+.lcu-root .lcu-audio-hero button:not(.suggested-action):hover { background:#345774; }
+.lcu-root .lcu-panel button.destructive-action:not(.utility-btn):not(.suggested-action):not(.lcu-primary-action) { color:#ffd9dc; background:#6a3044; border-color:#d28498; }
+.lcu-root calendar.mini-month { font-size:14px; padding:9px; border-radius:12px; }
+.lcu-root calendar.mini-month label.day-number { padding:4px; }
+.lcu-root .calendar-tag { font-weight:700; padding:6px 12px; border-radius:7px; }
+.lcu-root .planner-day,.lcu-root .planner-today { padding:9px 3px; border-radius:7px; background:#1d3046; font-size:15px; font-weight:700; color:#dce9f6; }
+.lcu-root .planner-today { background:#225361; color:#9bf7e2; }
+.lcu-root .calendar-hour { color:#a1bcd5; min-height:52px; font-size:14px; font-weight:600; }
+.lcu-root button.time-slot { min-height:50px; padding:0 6px; border-radius:6px; border:1px solid #25374c; color:#52667c; background:#142237; box-shadow:none; font-size:15px; }
+.lcu-root button.current-hour { background:#1a3948; border-color:#479eae; }
+.lcu-root button.time-slot:hover { background:#27445c; color:white; border-color:#83e5f5; }
+.lcu-root button.time-slot.focus-block,.lcu-root .calendar-tag.focus-block { color:#abf9ff; border:1px solid #3bc8dd; border-left-width:4px; background:linear-gradient(to right,#164659,#19364c); }
+.lcu-root button.time-slot.meeting-block,.lcu-root .calendar-tag.meeting-block { color:#ffe1a9; border:1px solid #efa948; border-left-width:4px; background:linear-gradient(to right,#503d29,#3c3230); }
+.lcu-root button.time-slot.personal-block,.lcu-root .calendar-tag.personal-block { color:#e1d8ff; border:1px solid #b497ed; border-left-width:4px; background:linear-gradient(to right,#403663,#2a3049); }
+.planner-editor { padding:24px; background:#142037; color:#eef7ff; }
+.planner-editor entry { padding:9px; font-size:17px; }
+.lcu-root .planner-bar button { padding:7px 12px; color:#eaf3ff; background:#1a2c44; border:1px solid #344b65; border-radius:8px; }
+.lcu-root .planner-bar button:hover { background:#27475b; }
+.lcu-root button.planner-day:hover,.lcu-root button.planner-today:hover { background:#306074; }
+.lcu-root button.time-slot.buffer-block,.lcu-root .calendar-tag.buffer-block { color:#d7e4ed; border:1px solid #7593a7; border-left-width:4px; background:#2a3d52; }
+.lcu-root .note-section { background:#18273c; border:1px solid #344a62; border-radius:12px; padding:6px 13px 9px; }
+.lcu-root .note-section > title { color:#a4f1ea; font-size:16px; padding:7px 0; }
+.lcu-root .note-section.takeaway { background:#393129; border-left:4px solid #ffc766; }
+.lcu-root .note-section.takeaway > title { color:#ffcf8a; }
+.lcu-root .note-section.scratch > title { color:#ccbfff; }
+.lcu-root .day-text, .lcu-root .day-text text { color:#eef5fe; background:transparent; font-size:16px; caret-color:#94ffe6; }
+.lcu-root .day-text { padding:5px; min-height:37px; }
+.lcu-root .day-text text selection { background:#396682; }
+.lcu-root .day-tools { background:#21334b; border:1px solid #405972; padding:5px; border-radius:24px; }
+.lcu-root .day-tools button { background:#21334b; color:#d6ebff; border:none; border-radius:15px; font-weight:600; }
+.lcu-root .day-tools button:hover { background:#34596b; }
+.lcu-root .day-tools button:last-child { color:#91f5db; }
+.lcu-root .note-section title { color:#9be3dd; font-weight:bold; font-size:16px; padding:7px 0; }
+.lcu-root .note-section.takeaway title { color:#ffcf8a; }
+.lcu-root .note-section.scratch title { color:#ccbfff; }
+.lcu-root button.time-slot.reserved { background:#22384e; color:#aacadf; }
+.lcu-root button.time-slot.overlap { border-color:#ff8f8f; }
+
+/* Screenshot Studio */
+.lcu-root .studio .lcu-panel { padding: 9px 11px; border-radius: 12px; background: #141f2f; border: 1px solid #2a3a4f; }
+.lcu-root .studio .studio-bar { padding: 11px 14px; background: linear-gradient(100deg,#192e41,#162234); }
+.studio .title-2 { font-size: 18px; font-weight: 750; }
+.studio-meta, .studio .thumb-name { font-size: 12px; color: #aac0d4; }
+.studio .inspector-label { color: #b3ccdf; font-size: 14px; font-weight: 700; margin-top: 3px; }
+.lcu-root .studio button.suggested-action { background: #40dfed; color: #06232c; border: 1px solid #80eafa; }
+.lcu-root .studio button.lcu-primary-action { background: #244457; color: #c2f7ff; border: 1px solid #376478; }
+.studio .tool-belt { padding: 4px; background: #202e40; border: 1px solid #35495b; border-radius: 12px; }
+.studio .studio-tool { border-radius: 8px; border: 1px solid transparent; padding: 4px 7px; margin: 0; }
+.studio .studio-tool radio, .studio .studio-tool check { min-height: 0; min-width: 0; margin: 0; padding: 0; border: none; opacity: 0; }
+.studio .studio-tool:hover { background: #32475d; }
+.studio .studio-tool:checked { background: #124557; border-color: #35d5e9; color: #81f3ff; }
+.studio .studio-tool label { font-size: 12px; font-weight: 600; }
+.studio .studio-inspector flowboxchild { padding: 3px; }
+.lcu-root .studio .studio-inspector button.preset { padding: 5px 2px; font-size: 12px; background: #223246; border: 1px solid #344b62; }
+.lcu-root .studio .studio-inspector button.preset:hover { border-color: #46d9ee; background: #244456; }
+.studio-menu { padding: 8px; }
+.lcu-root .studio .studio-inspector button.ink { border-radius: 50%; min-width: 25px; min-height: 25px; padding: 0; border: 2px solid #152334; margin: 3px; }
+.lcu-root .studio .studio-inspector button.ink.chosen, .lcu-root .studio .studio-inspector button.ink:hover { box-shadow: 0 0 0 2px #8ce6f2; }
+.lcu-root .studio .studio-inspector button.ink.Red { background: #ef5b5b; }
+.lcu-root .studio .studio-inspector button.ink.Cyan { background: #4dd3ff; }
+.lcu-root .studio .studio-inspector button.ink.Green { background: #6edc6e; }
+.lcu-root .studio .studio-inspector button.ink.Yellow { background: #ffd84d; }
+.lcu-root .studio .studio-inspector button.ink.White { background: #f8f9ff; }
+.lcu-root .studio scale trough { background: #34485e; min-height: 5px; }
+.lcu-root .studio scale highlight { background: #39d5ea; }
+.lcu-root .studio scale slider { background: #bdebf5; border-color: #405d74; }
+.lcu-root .studio flowboxchild:selected { border-radius: 11px; background: #123e50; }
+.lcu-root .studio flowboxchild:selected .thumb-card { border-color: #38e5f4; box-shadow: 0 0 0 1px #38e5f4; }
+.lcu-root .studio .thumb-card { background: #1c2b3d; padding: 5px; }
+.studio paned > separator { background: #233447; }
+.lcu-root .headset-card { background: linear-gradient(115deg,#143043,#17253e); border: 1px solid #315265; padding: 14px; }
+.lcu-root .headset-card button:not(.destructive-action) { padding: 12px; border: 1px solid #365168; border-radius: 11px; background: #1a3249; }
+.lcu-root .headset-card button:hover { background: #25445b; border-color: #75d7db; }
+.headset-card .repair-advanced { color: #ffc893; }
+.lcu-root .studio .tool-belt button { min-width: 22px; padding: 3px 5px; }
+.studio .tool-belt .studio-tool { padding: 3px 4px; }
+.lcu-root .studio .studio-inspector button.ink:not(.suggested-action):not(.lcu-primary-action) { min-height: 26px; min-width: 26px; padding: 0; }
+
+/* Device, calendar and launcher views */
+.lcu-root .lcu-navigation > header.left tab:checked { background:linear-gradient(to right,#164451,#1b3247); color:#9ef5f1; box-shadow:inset 3px 0 #57e6eb; }
+.lcu-root .radio-tab { background:linear-gradient(120deg,#19283b,#172436); padding:18px; }
+.lcu-root .radio-tab:checked { background:linear-gradient(120deg,#133d4e,#192d40); border-color:#59dfef; }
+.lcu-root .radio-tab .online { color:#96f3ed; }
+.lcu-root .tool-catalog .utility-btn { padding:11px 14px; border-radius:10px; }
+.lcu-root .catalog-heading { color:#a9c5df; font-size:14px; font-weight:700; margin:10px 0 1px 2px; }
+.lcu-root .catalog-badge { background:#20384f; color:#bde9f4; font-weight:600; font-size:12px; padding:4px 8px; border-radius:7px; }
+.lcu-root button.filter-chip { background:#192a40; color:#cce0ee; border:1px solid #334960; border-radius:18px; padding:5px 13px; }
+.lcu-root button.filter-chip:checked,.lcu-root button.filter-chip:hover { color:#98f5ff; background:#154255; border-color:#4bbacc; }
+.lcu-root .audio-page .lcu-panel { background:linear-gradient(120deg,#1b2c40,#162233); padding:14px; }
+.lcu-root .lcu-audio-hero { background:linear-gradient(110deg,#173248,#17263a); border:1px solid #324b61; }
+.lcu-root .lcu-audio-scale trough { min-height:8px; background:#344a60; }
+.lcu-root .lcu-audio-scale highlight { background:linear-gradient(to right,#22b0d7,#70f4ee); }
+.lcu-root .lcu-audio-scale slider { background:#c2faff; border-color:#59cfdf; }
+.lcu-root .audio-page .lcu-panel button.route-active:not(.utility-btn):not(.suggested-action):not(.lcu-primary-action),
+.lcu-root .audio-page .lcu-audio-hero button.route-active:not(.suggested-action) { color:#90f3ff; background:#154255; border:1px solid #55d8ee; }
+.lcu-root .audio-page .audio-routes button { padding:7px 10px; }
+.lcu-root .time-slot .event-meta { font-size:11px; opacity:.93; font-weight:500; }
+.lcu-root .time-slot .event-title { font-size:14px; font-weight:700; }
+.lcu-root button.time-slot { border-radius:5px; background:#121f31; }
+.lcu-root calendar.mini-month label.day-number:selected { background:#38d5e1; color:#092330; border-radius:9px; }
+.lcu-root switch { background:#35495e; border:1px solid #4b6178; border-radius:20px; }
+.lcu-root switch:checked { background:#26bacd; border-color:#69f4ff; }
+.lcu-root switch slider { min-width:18px; min-height:18px; border-radius:50%; background:#eefcff; }
+.lcu-root .radio-tab .stat-number { margin-top:6px; }
+.lcu-root .catalog-badge { margin:4px 0; }
+.lcu-root .studio .studio-inspector expander > title { color:#b3ccdf; font-size:14px; font-weight:700; padding:3px 0; }
+.lcu-root .studio .studio-inspector button.color { padding:2px; }
+.lcu-root .studio .studio-inspector colorswatch { border-radius:14px; }

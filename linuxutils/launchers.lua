@@ -344,6 +344,18 @@ function M.new(opts)
         end)
     end
 
+    function controller.open_task_manager_tmog()
+        if command_exists("tmog-task-manager") then
+            awful.spawn({ "tmog-task-manager" }, false)
+            return
+        end
+        naughty.notify({
+            preset = naughty.config.presets.warn,
+            title = "TMOG Not Installed",
+            text = "Install Task Manager TMOG to use the system widget's middle-click action.",
+        })
+    end
+
     function controller.show_world_clock_popup()
         world_clock_snapshot(function(snapshot)
             naughty.notify({

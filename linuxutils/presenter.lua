@@ -14,6 +14,31 @@ function M.new(opts)
     local gromit_action_lock = false
     local controller = {}
 
+    local function expand_tilde_path(path)
+        if not path or path == "" then
+            return nil
+        end
+        if path == "~" then
+            return os.getenv("HOME")
+        end
+        if path:sub(1, 2) == "~/" then
+            return (os.getenv("HOME") or "") .. path:sub(2)
+        end
+        return path
+    end
+
+    local function workspace_root()
+        local explicit = expand_tilde_path(os.getenv("LINUXUTILITIES_DIR"))
+        if explicit and explicit ~= "" then
+            return explicit
+        end
+        local home = os.getenv("HOME") or ""
+        if home ~= "" then
+            return home .. "/Workspace/LinuxUtilities"
+        end
+        return "."
+    end
+
     local function release_spotlight_toggle_lock()
         gears.timer.start_new(0.2, function()
             spotlight_toggle_lock = false
@@ -55,16 +80,18 @@ function M.new(opts)
 
     local function start_cursor_spotlight(restart_existing, notify_on_start)
         local restart_cmd = ""
+        local repo_bin = workspace_root() .. "/build/bin/cursor_spotlight"
         if restart_existing then
             restart_cmd = "pkill -u \"$USER\" -f \"(^|/)cursor_spotlight( |$)\" >/dev/null 2>&1 || true\nsleep 0.1\n"
         end
 
         awful.spawn.easy_async_with_shell(string.format([[
             spot_pat='(^|/)cursor_spotlight( |$)'
+            repo_bin=%s
             bin=""
             for candidate in \
                 "$HOME/Programs/bin/cursor_spotlight" \
-                "$HOME/Workspace/LinuxUtilities/build/bin/cursor_spotlight"; do
+                "$repo_bin"; do
                 if [ -x "$candidate" ]; then
                     bin="$candidate"
                     break
@@ -95,7 +122,7 @@ function M.new(opts)
                 fi
                 exit 3
             fi
-        ]], restart_cmd, spotlight_radius, spotlight_dim, spotlight_fps), function(stdout, _, _, exit_code)
+        ]], shell_quote(repo_bin), restart_cmd, spotlight_radius, spotlight_dim, spotlight_fps), function(stdout, _, _, exit_code)
             local result = (stdout or ""):gsub("%s+$", "")
             if notify_on_start and exit_code == 0 and result == "started" then
                 naughty.notify({
@@ -235,14 +262,15 @@ function M.new(opts)
     end
 
     local function run_presenter_dash(mode)
+        local script_path = workspace_root() .. "/presenter_dash.sh"
         awful.spawn.easy_async_with_shell(string.format([[
-            script="$HOME/Workspace/LinuxUtilities/presenter_dash.sh"
+            script=%s
             if [ ! -x "$script" ]; then
                 echo missing
                 exit 2
             fi
             "$script" %s >/dev/null 2>&1
-        ]], shell_quote(mode or "dash")), function(stdout, _, _, exit_code)
+        ]], shell_quote(script_path), shell_quote(mode or "dash")), function(stdout, _, _, exit_code)
             local result = (stdout or ""):gsub("%s+$", "")
             if result == "missing" or exit_code ~= 0 then
                 naughty.notify({

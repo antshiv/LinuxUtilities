@@ -1,10 +1,14 @@
 #include <gtk/gtk.h>
+#include "night_display.h"
 #include <glib/gstdio.h>
 #include <cairo-svg.h>
 #include <math.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <string.h>
 #include <pango/pango.h>
+
+#define VOICE_DECK_BARS 48
 
 typedef enum {
     GTK4_MARK_ARROW = 0,
@@ -129,6 +133,7 @@ typedef struct {
     gboolean rect_fill;
     gdouble rect_fill_alpha;
     gboolean rect_shadow;
+    int effect, blur;
     Gtk4CalloutStyle callout_style;
     gboolean callout_fill;
     gdouble callout_fill_alpha;
@@ -158,6 +163,7 @@ typedef struct {
     GtkWidget *global_status;
     gint screenshots_page;
     gint audio_page;
+    gint accessibility_page;
     gint connectivity_page;
     gchar *initial_panel;
 
@@ -166,6 +172,29 @@ typedef struct {
     gchar *editor_image_path;
 
     GtkWidget *status_label;
+    GtkWidget *accessibility_status;
+    GtkWidget *accessibility_shells;
+    GtkWidget *accessibility_shell_list;
+    GtkWidget *accessibility_selected_shell;
+    GtkWidget *accessibility_pane_message;
+    GtkWidget *accessibility_pane_status;
+    GtkWidget *accessibility_cke_entry;
+    GtkWidget *accessibility_repo_entry;
+    GtkWidget *accessibility_gamepad_entry;
+    GtkWidget *voice_deck_wave;
+    GtkWidget *voice_deck_status;
+    GtkWidget *voice_deck_record;
+    GtkWidget *voice_deck_stop;
+    GtkWidget *voice_deck_play;
+    GSubprocess *voice_deck_recorder;
+    GSubprocess *voice_deck_player;
+    gchar *voice_deck_dir;
+    gchar *voice_deck_path;
+    guint voice_deck_tick_id;
+    gint64 voice_deck_started_us;
+    gdouble voice_deck_duration;
+    gdouble voice_deck_progress;
+    gdouble voice_deck_levels[VOICE_DECK_BARS];
     GtkWidget *selected_label;
     GtkWidget *paths_view;
     GtkWidget *search_entry;
@@ -188,6 +217,9 @@ typedef struct {
     GtkWidget *editor_props_stack;
     GtkWidget *editor_props_title;
     GtkWidget *editor_styles_scroller;
+    GtkWidget *preset_grid;
+    GtkWidget *studio_zoom;
+    GtkWidget *studio_swatches;
     GtkWidget *editor_style_row;
     GtkWidget *editor_browser_box;
     GtkWidget *editor_split;
@@ -226,10 +258,13 @@ typedef struct {
     GtkWidget *step_label;
 
     GtkWidget *night_status;
-    GtkWidget *night_scale;
+    GtkWidget *night_scale, *night_brightness, *night_contrast;
+    guint night_wait;
+    GtkWidget *night_buttons[4];
     GtkWidget *night_auto_switch;
     GtkWidget *audio_status;
     GtkWidget *audio_scale;
+    guint volume_pending;
     GtkWidget *audio_details;
     GtkWidget *storage_status;
     GtkWidget *storage_details;
@@ -240,7 +275,14 @@ typedef struct {
     Gtk4Tool active_tool;
 
     GdkPixbuf *editor_pixbuf;
-    GPtrArray *marks;
+    GPtrArray *marks, *undo_marks, *redo_marks;
+    Gtk4Mark *selected_mark, original;
+    GtkWidget *caption_row;
+    gpointer last_control;
+    gint64 last_change;
+    int handle;
+    gboolean moved, prop_sync;
+    gboolean studio_busy;
 
     gdouble draw_scale;
     gdouble draw_offset_x;
@@ -263,6 +305,8 @@ typedef struct {
     gboolean editor_rect_fill;
     gdouble editor_rect_fill_alpha;
     gboolean editor_rect_shadow;
+    int editor_effect, editor_blur;
+    GtkWidget *effect_menu, *blur_scale, *step_start, *custom_color;
     Gtk4CalloutStyle editor_callout_style;
     gboolean editor_callout_fill;
     gdouble editor_callout_fill_alpha;
@@ -419,7 +463,9 @@ static gchar *gtk4_repo_shell(Gtk4State *state, const gchar *snippet) {
         return NULL;
     }
     quoted = g_shell_quote(state->launch_dir ? state->launch_dir : ".");
-    cmd = g_strdup_printf("bash -lc \"cd %s && %s\"", quoted, snippet);
+    g_autofree char *script = g_strdup_printf("cd %s && %s", quoted, snippet);
+    g_autofree char *arg = g_shell_quote(script);
+    cmd = g_strdup_printf("bash -lc %s", arg);
     g_free(quoted);
     return cmd;
 }
@@ -698,7 +744,7 @@ static gint gtk4_studio_shell_width(Gtk4State *state) {
 static gint gtk4_clamp_editor_split_position(Gtk4State *state, gint pos) {
     gint height = 820;
     const gint min_top = 240;
-    const gint min_bottom = 190;
+    const gint min_bottom = 110;
     gint max_top = 0;
     if (state && state->editor_split) {
         gint measured = gtk_widget_get_height(state->editor_split);
@@ -880,7 +926,7 @@ static void gtk4_ui_state_load(Gtk4State *state) {
         thumbs_visible = TRUE;
     }
     err = NULL;
-    styles_visible = g_key_file_get_boolean(kf, "screenshots", "styles_visible", &err);
+    styles_visible = g_key_file_get_boolean(kf, "screenshots", "inspector_presets", &err);
     if (err) {
         g_clear_error(&err);
         styles_visible = TRUE;
@@ -976,7 +1022,7 @@ static void gtk4_ui_state_save(Gtk4State *state) {
                            state->editor_thumbs_visible);
     g_key_file_set_boolean(kf,
                            "screenshots",
-                           "styles_visible",
+                           "inspector_presets",
                            state->editor_styles_visible);
 
     data = g_key_file_to_data(kf, &data_len, NULL);
@@ -1022,17 +1068,40 @@ static void gtk4_apply_css(Gtk4State *state) {
     static const gchar *css =
         "window { background: rgba(4,10,20,0.88); }\n"
         ".lcu-root { background: linear-gradient(145deg, rgba(7,17,33,0.91), rgba(12,28,48,0.86)); color: #d8e8ff; }\n"
-        ".lcu-header { background: rgba(10,25,44,0.70); border-bottom: 1px solid rgba(130,190,235,0.25); padding: 11px 13px; }\n"
-        ".lcu-title { font-weight: 700; font-size: 18px; }\n"
+        ".lcu-header { background: linear-gradient(105deg,#133949,#0d2238 72%); border-bottom: 1px solid #365568; padding: 15px 20px; }\n"
+        ".lcu-title { color: #f1f6fa; font-weight: 700; font-size: 20px; }\n"
         "notebook, notebook > stack { background: transparent; }\n"
         "notebook > header { background: rgba(7,16,29,0.58); border-bottom: 1px solid rgba(125,185,230,0.18); }\n"
         "notebook > header tab { padding: 5px 10px; border-bottom: 2px solid transparent; transition: 140ms ease-out; }\n"
         "notebook > header tab:hover { background: rgba(76,139,194,0.13); }\n"
-        "notebook > header tab:checked { background: rgba(54,119,178,0.15); border-bottom-color: #63c9f5; }\n"
+        "notebook > header tab:checked { background: rgba(54,119,178,0.15); border-bottom-color: #7ae3d2; color: #c1ffef; }\n"
         ".lcu-panel { background: rgba(17,35,58,0.57); border: 1px solid rgba(120,190,235,0.25); border-radius: 14px; padding: 12px; box-shadow: 0 12px 30px rgba(0,0,0,0.18); }\n"
         ".lcu-surface { background: rgba(8,23,40,0.60); border: 1px solid rgba(120,190,235,0.24); border-radius: 12px; }\n"
         ".lcu-section-label { color: #75d7ff; font-family: monospace; font-weight: 700; font-size: 11px; letter-spacing: 0.08em; margin-top: 8px; }\n"
         ".lcu-audio-hero { background: linear-gradient(110deg, rgba(25,72,105,0.67), rgba(20,43,69,0.58)); border: 1px solid rgba(111,212,255,0.42); border-radius: 14px; padding: 14px; }\n"
+        ".lcu-access-card { background: rgba(10,29,48,0.72); border: 1px solid rgba(112,188,228,0.28); border-radius: 14px; padding: 15px; }\n"
+        ".lcu-access-send { background: linear-gradient(110deg, rgba(17,61,84,0.54), rgba(12,34,57,0.72)); border-color: rgba(112,216,243,0.42); }\n"
+        ".lcu-access-list { background: rgba(4,15,29,0.68); border: 1px solid rgba(130,190,235,0.25); border-radius: 10px; }\n"
+        ".lcu-access-list row { border-bottom: 1px solid rgba(130,190,235,0.10); }\n"
+        ".lcu-access-list row:hover { background: rgba(91,169,224,0.16); }\n"
+        ".lcu-access-list row:selected { background: #235b83; color: #fff; }\n"
+        ".lcu-access-selected { background: rgba(47,112,149,0.21); border-left: 3px solid #70d5ff; border-radius: 5px; padding: 9px; }\n"
+        ".lcu-access-window { background: rgba(42,88,125,0.40); color: #a8e5ff; font-weight: 800; padding: 6px 10px; }\n"
+        ".lcu-access-step { background: rgba(28,76,105,0.38); border: 1px solid rgba(117,215,255,0.32); border-radius: 9px; padding: 8px; font-weight: 700; }\n"
+        ".lcu-access-step-pending { background: rgba(40,49,63,0.46); color: #a9b8c9; border-color: rgba(169,184,201,0.20); }\n"
+        ".lcu-root .title-2 { font-size: 22px; font-weight: 700; margin: 3px 0 4px; }\n"
+        ".lcu-root button:focus-visible { outline: 2px solid #81ded2; outline-offset: 1px; }\n"
+        ".lcu-panel { padding: 12px 16px; border-radius: 10px; }\n"
+        ".lcu-root button.suggested-action { background: #8ee3d5; color: #10272a; font-weight: 700; }\n"
+        ".lcu-root notebook > header tab:checked { box-shadow: inset 0 -2px #78d9c8; }\n"
+        ".lcu-navigation > header tab { padding: 9px 12px 8px; }\n"
+        ".lcu-voice-deck { background: linear-gradient(100deg, #092534, #123f4e 58%, #1b3f42); border: 1px solid #579ba1; border-radius: 15px; padding: 12px 16px; box-shadow: 0 10px 24px rgba(0,0,0,0.22); }\n"
+        ".lcu-voice-deck-title { color: #f8e3b7; font-weight: 800; font-size: 17px; letter-spacing: 0.03em; }\n"
+        ".lcu-voice-deck-status { color: #d7f2ed; font-family: monospace; font-size: 14px; }\n"
+        ".lcu-voice-deck-note { color: #b9d7d4; font-size: 13px; }\n"
+        ".lcu-voice-deck button { min-height: 38px; font-size: 14px; }\n"
+        ".lcu-voice-deck button.lcu-record { background: #e8a572; color: #17272b; font-weight: 800; }\n"
+        ".lcu-voice-deck button.lcu-record:disabled { background: #24414a; color: #9db4b5; }\n"
         "button { border-radius: 8px; transition: 120ms ease-out; }\n"
         "button:hover { box-shadow: 0 4px 14px rgba(0,0,0,0.18); }\n"
         "button.lcu-primary-action { background: #70d5ff; color: #071521; border: 1px solid #a7e7ff; border-radius: 9px; font-weight: 800; padding: 9px 14px; }\n"
@@ -1073,7 +1142,40 @@ static void gtk4_apply_css(Gtk4State *state) {
     }
     if (!state->css_provider) {
         state->css_provider = gtk_css_provider_new();
-        gtk_css_provider_load_from_string(state->css_provider, css);
+        g_autofree char *banner = g_build_filename(state->launch_dir, "assets", "night-light.png", NULL);
+        g_autofree char *uri = g_filename_to_uri(banner, NULL, NULL);
+        g_autofree char *art = uri && g_file_test(banner,G_FILE_TEST_IS_REGULAR) ?
+            g_strdup_printf(".night-hero { background-image: url(\"%s\"); }",uri) : g_strdup("");
+        g_autofree char *style = g_build_filename(state->launch_dir,"assets","control-center.css",NULL);
+        g_autofree char *sheet = g_build_filename(state->launch_dir,"assets","settings-scenes.png",NULL);
+        g_autofree char *sheet_uri = g_filename_to_uri(sheet,NULL,NULL);
+        g_autofree char *scenes = sheet_uri && g_file_test(sheet,G_FILE_TEST_IS_REGULAR) ?
+            g_strdup_printf(".settings-hero { background-image: linear-gradient(to right,rgba(7,20,42,0.65), transparent 75%%),url(\"%s\"); }",sheet_uri) : g_strdup("");
+        g_autofree char *extra = NULL;
+        g_file_get_contents(style,&extra,NULL,NULL);
+        g_autofree char *combined = g_strconcat(css,
+            ".night-page { padding: 22px 30px; background: #10182a; color: #edf1ff; }\n"
+            ".night-hero { background-color: #191b38; background-size: cover; background-position: center 54%; background-origin: border-box; padding: 60px 0; border-radius: 18px; color: #fff0dd; font-size: 15px; }\n"
+            ".night-heading { font-size: 34px; font-weight: 800; color: #fff7ea; }\n"
+            ".night-page button { padding: 13px; background: #202d45; border: 1px solid #364666; border-radius: 12px; color: #e6ecff; font-weight: 600; }\n"
+            ".night-page button.active { background: #f8c79c; color: #1e2135; border-color: #f8c79c; }\n"
+            ".night-page button:hover { color: #ffffff; background: #374460; border-color: #edb68d; }\n"
+            ".night-page .night-controls { background: #18243b; padding: 24px 28px; border-radius: 16px; border-color: #30415b; }\n"
+            ".night-controls separator { background: #30415b; }\n"
+            ".night-controls image { color: #f7c698; }\n"
+            ".night-title { color: #f3f6ff; font-weight: 700; font-size: 17px; }\n"
+            ".night-hint { color: #adbed8; font-size: 13px; }\n"
+            ".night-controls scale { margin: 8px 0; }\n"
+            ".night-controls scale value { min-width: 90px; font-size: 19px; font-weight: 700; color: #ffe0bb; }\n"
+            ".night-controls scale trough { background: #354561; min-height: 9px; border: none; border-radius: 10px; }\n"
+            ".night-controls scale.night-temperature trough { background: linear-gradient(to right,#ffa64e,#ffe4ba 54%,#b5dcff); }\n"
+            ".night-controls scale.night-temperature highlight { background: transparent; }\n"
+            ".night-controls scale.night-brightness highlight { background: #73dbd4; }\n"
+            ".night-controls scale.night-contrast highlight { background: #b3a8f8; }\n"
+            ".night-controls scale slider { min-width: 19px; min-height: 19px; border: 2px solid #162638; background: white; }\n"
+            ".night-controls scale:focus-visible slider { outline: 2px solid #6fe5e0; outline-offset: 2px; }\n"
+            , art, extra ? extra : "", scenes, NULL);
+        gtk_css_provider_load_from_string(state->css_provider, combined);
     }
     GdkDisplay *display = gdk_display_get_default();
     if (display) {
@@ -1631,18 +1733,11 @@ static void gtk4_draw_mark(cairo_t *cr, const Gtk4Mark *mark) {
     cairo_restore(cr);
 }
 
+#include "studio_selection.h"
+#include "studio_effects.h"
+
 static void gtk4_editor_undo_last(Gtk4State *state) {
-    if (!state || !state->marks || state->marks->len == 0) {
-        gtk4_set_status(state ? state->editor_status : NULL,
-                        "Nothing to undo.",
-                        "No annotations yet.");
-        return;
-    }
-    g_ptr_array_set_size(state->marks, state->marks->len - 1);
-    gtk4_set_status(state->editor_status, "Undo: removed last annotation.", "Undo.");
-    if (state->editor_area) {
-        gtk_widget_queue_draw(state->editor_area);
-    }
+    studio_history(state,FALSE);
 }
 
 static void gtk4_editor_clear_marks(Gtk4State *state) {
@@ -1653,6 +1748,8 @@ static void gtk4_editor_clear_marks(Gtk4State *state) {
         gtk4_set_status(state->editor_status, "Canvas already clear.", "No annotations.");
         return;
     }
+    studio_record(state,NULL);
+    studio_deselect(state);
     g_ptr_array_set_size(state->marks, 0);
     gtk4_set_status(state->editor_status, "Cleared annotations.", "Canvas cleared.");
     if (state->editor_area) {
@@ -1676,22 +1773,12 @@ static void gtk4_editor_edit_selected(Gtk4State *state) {
     g_ptr_array_free(paths, TRUE);
 }
 
-static void gtk4_editor_capture_new(Gtk4State *state) {
-    gchar *flameshot = g_find_program_in_path("flameshot");
-    gchar *gnome_shot = g_find_program_in_path("gnome-screenshot");
-    gboolean ok = FALSE;
-    if (flameshot) {
-        ok = gtk4_spawn_with_feedback(state, "flameshot gui", "Launching Flameshot capture...");
-    } else if (gnome_shot) {
-        ok = gtk4_spawn_with_feedback(state, "gnome-screenshot -a", "Launching GNOME screenshot...");
-    } else {
-        gtk4_set_global_status(state, "No capture tool found. Install flameshot or gnome-screenshot.");
-    }
-    if (ok) {
-        gtk4_set_status(state->status_label, "Capture launched. Save capture, then press Refresh.", "Capture launched.");
-    }
-    g_free(flameshot);
-    g_free(gnome_shot);
+#include "screenshot_transfer.h"
+
+static void studio_redo(GtkButton *button, gpointer data) {
+    Gtk4State *s = data;
+    (void)button;
+    studio_history(s,TRUE);
 }
 
 static gchar *gtk4_editor_make_output_path(Gtk4State *state, const gchar *suffix, const gchar *ext) {
@@ -1712,7 +1799,7 @@ static gchar *gtk4_editor_make_output_path(Gtk4State *state, const gchar *suffix
     dot = strrchr(base, '.');
     stem = dot ? g_strndup(base, (gsize)(dot - base)) : g_strdup(base);
     now = g_date_time_new_now_local();
-    stamp = g_date_time_format(now, "%Y%m%d-%H%M%S");
+    stamp = g_date_time_format(now, "%Y%m%d-%H%M%S-%f");
     name = g_strdup_printf("%s-%s-%s.%s",
                            stem ? stem : "capture",
                            suffix ? suffix : "annotated",
@@ -1733,11 +1820,8 @@ static gchar *gtk4_editor_make_output_path(Gtk4State *state, const gchar *suffix
 
 static void gtk4_editor_save_annotated(Gtk4State *state) {
     cairo_surface_t *surface = NULL;
-    cairo_t *cr = NULL;
     cairo_status_t st = CAIRO_STATUS_SUCCESS;
     gchar *out = NULL;
-    gint img_w = 0;
-    gint img_h = 0;
 
     if (!state || !state->editor_pixbuf) {
         gtk4_set_status(state ? state->editor_status : NULL, "Load an image before saving.", "No image.");
@@ -1749,18 +1833,7 @@ static void gtk4_editor_save_annotated(Gtk4State *state) {
         return;
     }
 
-    img_w = gdk_pixbuf_get_width(state->editor_pixbuf);
-    img_h = gdk_pixbuf_get_height(state->editor_pixbuf);
-    surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, img_w, img_h);
-    cr = cairo_create(surface);
-    gdk_cairo_set_source_pixbuf(cr, state->editor_pixbuf, 0.0, 0.0);
-    cairo_paint(cr);
-    if (state->marks) {
-        for (guint i = 0; i < state->marks->len; i += 1) {
-            gtk4_draw_mark(cr, g_ptr_array_index(state->marks, i));
-        }
-    }
-    cairo_destroy(cr);
+    surface = studio_render(state);
     st = cairo_surface_write_to_png(surface, out);
     cairo_surface_destroy(surface);
 
@@ -1801,12 +1874,16 @@ static void gtk4_editor_save_svg(Gtk4State *state) {
     img_h = gdk_pixbuf_get_height(state->editor_pixbuf);
     surface = cairo_svg_surface_create(out, (double)img_w, (double)img_h);
     cr = cairo_create(surface);
-    gdk_cairo_set_source_pixbuf(cr, state->editor_pixbuf, 0.0, 0.0);
-    cairo_paint(cr);
-    if (state->marks) {
-        for (guint i = 0; i < state->marks->len; i += 1) {
-            gtk4_draw_mark(cr, g_ptr_array_index(state->marks, i));
-        }
+    if (studio_masked(state)) {
+        /* Never embed an unobscured original under removable SVG overlays. */
+        cairo_surface_t *flat=studio_render(state);
+        cairo_set_source_surface(cr,flat,0,0);
+        cairo_paint(cr);
+        cairo_surface_destroy(flat);
+    } else {
+        gdk_cairo_set_source_pixbuf(cr,state->editor_pixbuf,0,0);
+        cairo_paint(cr);
+        studio_draw_annotations(state,cr);
     }
     st = cairo_status(cr);
     cairo_destroy(cr);
@@ -1838,6 +1915,15 @@ static void gtk4_set_editor_color(Gtk4State *state, const gchar *hex, const gcha
     if (!gdk_rgba_parse(&state->editor_color, hex)) {
         return;
     }
+    if (state->custom_color) gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(state->custom_color),&state->editor_color);
+    if (state->studio_swatches) {
+        for (GtkWidget *b = gtk_widget_get_first_child(state->studio_swatches); b; b = gtk_widget_get_next_sibling(b)) {
+            if (b==state->custom_color) continue;
+            if (!g_ascii_strcasecmp(hex, g_object_get_data(G_OBJECT(b), "color-hex")))
+                gtk_widget_add_css_class(b, "chosen");
+            else gtk_widget_remove_css_class(b, "chosen");
+        }
+    }
     if (name && state->editor_status) {
         gchar *msg = g_strdup_printf("Annotation color: %s", name);
         gtk4_set_status(state->editor_status, msg, "Color changed.");
@@ -1855,7 +1941,12 @@ static void gtk4_clear_editor(Gtk4State *state) {
     }
     g_clear_pointer(&state->editor_image_path, g_free);
     if (state->marks) {
-        g_ptr_array_set_size(state->marks, 0);
+        studio_deselect(state);
+        g_ptr_array_set_size(state->undo_marks,0);
+        g_ptr_array_set_size(state->redo_marks,0);
+        g_ptr_array_set_size(state->marks,0);
+        state->editor_next_step=1;
+        gtk4_update_step_label(state);
     }
     if (state->editor_path) {
         gtk_label_set_text(GTK_LABEL(state->editor_path), "No image selected");
@@ -1874,6 +1965,7 @@ static void gtk4_editor_load_image(Gtk4State *state, const gchar *path) {
         return;
     }
 
+    if (state->marks && state->marks->len && !g_strcmp0(path,state->editor_image_path)) return;
     pix = gdk_pixbuf_new_from_file(path, &error);
     if (!pix) {
         msg = g_strdup_printf("Failed to open image: %s", error ? error->message : "unknown");
@@ -1890,12 +1982,18 @@ static void gtk4_editor_load_image(Gtk4State *state, const gchar *path) {
     g_free(state->editor_image_path);
     state->editor_image_path = g_strdup(path);
     state->zoom_factor = 1.0;
+    if (state->studio_zoom) gtk_button_set_label(GTK_BUTTON(state->studio_zoom),"Fit");
     if (state->marks) {
-        g_ptr_array_set_size(state->marks, 0);
+        studio_deselect(state);
+        g_ptr_array_set_size(state->undo_marks,0);
+        g_ptr_array_set_size(state->redo_marks,0);
+        g_ptr_array_set_size(state->marks,0);
+        state->editor_next_step=1;
+        gtk4_update_step_label(state);
     }
     if (state->editor_path) {
         gchar *base = g_path_get_basename(path);
-        gchar *label = g_strdup_printf("Editing: %s", base ? base : path);
+        gchar *label = g_strdup_printf("%d × %d   ·   %s", gdk_pixbuf_get_width(pix), gdk_pixbuf_get_height(pix), base ? base : path);
         gtk_label_set_text(GTK_LABEL(state->editor_path), label);
         g_free(label);
         g_free(base);
@@ -1910,25 +2008,38 @@ static void gtk4_editor_draw(GtkDrawingArea *area, cairo_t *cr, gint width, gint
     Gtk4State *state = user_data;
     GtkWidget *widget = GTK_WIDGET(area);
 
-    cairo_set_source_rgb(cr, 0.10, 0.13, 0.18);
+    cairo_set_source_rgb(cr, 0.048, 0.081, 0.119);
     cairo_paint(cr);
+    cairo_save(cr);
+    cairo_set_source_rgba(cr, .48, .72, .87, .055);
+    cairo_set_line_width(cr, 1);
+    for (int x=0; x<width; x+=22) {
+        cairo_move_to(cr, x+.5, 0);
+        cairo_line_to(cr, x+.5, height);
+    }
+    for (int y=0; y<height; y+=22) {
+        cairo_move_to(cr, 0, y+.5);
+        cairo_line_to(cr, width, y+.5);
+    }
+    cairo_stroke(cr);
+    cairo_restore(cr);
 
     if (!state || !state->editor_pixbuf) {
         cairo_set_source_rgba(cr, 0.85, 0.90, 0.96, 0.95);
         cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
         cairo_set_font_size(cr, 19.0);
         cairo_move_to(cr, 16.0, (gdouble)height * 0.45);
-        cairo_show_text(cr, "Select a screenshot to start");
+        cairo_show_text(cr, "Capture a region or paste an image");
         cairo_set_font_size(cr, 13.0);
         cairo_move_to(cr, 16.0, (gdouble)height * 0.45 + 26.0);
-        cairo_show_text(cr, "Event controllers active: click/drag/move/ctrl+scroll");
+        cairo_show_text(cr, "Ctrl+V  Paste     ·     1–7  Tools     ·     Ctrl+C  Copy image");
         return;
     }
 
     {
         gint img_w = gdk_pixbuf_get_width(state->editor_pixbuf);
         gint img_h = gdk_pixbuf_get_height(state->editor_pixbuf);
-        gdouble fit_scale = MIN((gdouble)width / (gdouble)img_w, (gdouble)height / (gdouble)img_h);
+        gdouble fit_scale = MIN(MAX(1,width-44) / (gdouble)img_w, MAX(1,height-44) / (gdouble)img_h);
         gdouble zoom = state->zoom_factor > 0.0 ? state->zoom_factor : 1.0;
         gdouble draw_w = 0.0;
         gdouble draw_h = 0.0;
@@ -1948,14 +2059,10 @@ static void gtk4_editor_draw(GtkDrawingArea *area, cairo_t *cr, gint width, gint
         cairo_rectangle(cr, 0, 0, img_w, img_h);
         cairo_fill(cr);
 
-        if (state->marks) {
-            for (guint i = 0; i < state->marks->len; i += 1) {
-                const Gtk4Mark *mark = g_ptr_array_index(state->marks, i);
-                gtk4_draw_mark(cr, mark);
-            }
-        }
+        studio_draw_annotations(state,cr);
 
-        if (state->dragging &&
+        studio_handles(state,cr);
+        if (state->dragging && !state->handle &&
             (state->active_tool == GTK4_TOOL_ARROW ||
              state->active_tool == GTK4_TOOL_LINE ||
              state->active_tool == GTK4_TOOL_RECT ||
@@ -2002,7 +2109,11 @@ static void gtk4_editor_draw(GtkDrawingArea *area, cairo_t *cr, gint width, gint
             } else {
                 preview.kind = GTK4_MARK_RECT;
             }
-            gtk4_draw_mark(cr, &preview);
+            if (preview.kind==GTK4_MARK_RECT && state->editor_effect) {
+                preview.effect=state->editor_effect;
+                preview.blur=state->editor_blur;
+                studio_effect(cr,state->editor_pixbuf,&preview);
+            } else gtk4_draw_mark(cr, &preview);
         }
         cairo_restore(cr);
     }
@@ -2014,17 +2125,14 @@ static void gtk4_on_canvas_motion(GtkEventControllerMotion *controller, gdouble 
     Gtk4State *state = user_data;
     gdouble ix = 0.0;
     gdouble iy = 0.0;
-    (void)controller;
-
-    if (!state || !state->dragging) {
+    if (!state || !gtk4_widget_to_image(state,x,y,&ix,&iy,state->dragging)) return;
+    if (!state->dragging) {
+        int handle=state->selected_mark ? studio_hit(state->selected_mark,ix,iy,8/state->draw_scale) : 0;
+        gtk_widget_set_cursor_from_name(state->editor_area,handle==5 ? "move" :
+            handle ? "crosshair" : state->active_tool==GTK4_TOOL_SELECT ? "default" : "crosshair");
         return;
     }
-    if (!gtk4_widget_to_image(state, x, y, &ix, &iy, TRUE)) {
-        return;
-    }
-    state->drag_cur_x = ix;
-    state->drag_cur_y = iy;
-    gtk_widget_queue_draw(state->editor_area);
+    studio_drag(state,ix,iy,gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(controller)));
 }
 
 static Gtk4Mark *gtk4_find_last_stamp_mark(const Gtk4State *state) {
@@ -2048,17 +2156,46 @@ static void gtk4_on_canvas_pressed(GtkGestureClick *gesture, gint n_press, gdoub
     Gtk4Mark *mark = NULL;
     (void)n_press;
 
+    if (state && button == GDK_BUTTON_PRIMARY) gtk_widget_grab_focus(state->editor_area);
     if (!state || !state->editor_pixbuf || button != GDK_BUTTON_PRIMARY) {
         return;
     }
     if (!gtk4_widget_to_image(state, x, y, &ix, &iy, FALSE)) {
         return;
     }
-    if (state->active_tool == GTK4_TOOL_SELECT) {
-        gtk4_set_status(state->editor_status, "Select tool is active. Switch to another tool to annotate.", "Select mode.");
+    if (gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(gesture)) & GDK_ALT_MASK) {
+        GdkPixbuf *pix=state->editor_pixbuf;
+        guchar *rgb=gdk_pixbuf_get_pixels(pix)+(int)iy*gdk_pixbuf_get_rowstride(pix)+(int)ix*gdk_pixbuf_get_n_channels(pix);
+        g_autofree char *ink=g_strdup_printf("#%02x%02x%02x",rgb[0],rgb[1],rgb[2]);
+        gtk4_set_editor_color(state,ink,ink);
+        studio_apply(state,NULL);
         return;
     }
+    gboolean selecting=state->active_tool==GTK4_TOOL_SELECT;
+    for (int i=(int)state->marks->len-1;i>=0;i--) {
+        Gtk4Mark *candidate=g_ptr_array_index(state->marks,i);
+        if(!selecting && candidate!=state->selected_mark) continue;
+        int handle=studio_hit(candidate,ix,iy,8/state->draw_scale);
+        if(!handle) continue;
+        studio_select(state,candidate);
+        if(n_press>=2 && candidate->text) {
+            gtk_widget_grab_focus(state->text_entry);
+            gtk_editable_select_region(GTK_EDITABLE(state->text_entry),0,-1);
+        } else {
+            state->dragging=TRUE;
+            state->handle=handle;
+            state->moved=FALSE;
+            state->original=*candidate;
+            state->drag_start_x=ix;
+            state->drag_start_y=iy;
+        }
+        gtk4_set_status(state->editor_status,"Selected   ·   Drag to move or resize   ·   Delete removes the mark","");
+        return;
+    }
+    studio_deselect(state);
+    if (selecting) return;
     if (state->active_tool == GTK4_TOOL_TEXT || state->active_tool == GTK4_TOOL_STAMP) {
+        studio_record(state,NULL);
         mark = g_new0(Gtk4Mark, 1);
         mark->kind = (state->active_tool == GTK4_TOOL_TEXT) ? GTK4_MARK_TEXT : GTK4_MARK_STAMP;
         mark->x1 = ix;
@@ -2114,7 +2251,8 @@ static void gtk4_on_canvas_pressed(GtkGestureClick *gesture, gint n_press, gdoub
                 gtk4_set_status(state->editor_status, "Step/Stamp annotation added.", "Stamp added.");
             }
         }
-        g_ptr_array_add(state->marks, mark);
+        g_ptr_array_add(state->marks,mark);
+        studio_select(state,mark);
         gtk_widget_queue_draw(state->editor_area);
         return;
     }
@@ -2154,8 +2292,14 @@ static void gtk4_on_canvas_released(GtkGestureClick *gesture, gint n_press, gdou
         ix = state->drag_cur_x;
         iy = state->drag_cur_y;
     }
-    state->drag_cur_x = ix;
-    state->drag_cur_y = iy;
+    studio_drag(state,ix,iy,gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(gesture)));
+    if(state->handle) {
+        state->dragging=FALSE;
+        state->handle=0;
+        return;
+    }
+    ix=state->drag_cur_x;
+    iy=state->drag_cur_y;
     dx = state->drag_cur_x - state->drag_start_x;
     dy = state->drag_cur_y - state->drag_start_y;
 
@@ -2164,6 +2308,7 @@ static void gtk4_on_canvas_released(GtkGestureClick *gesture, gint n_press, gdou
         ((state->drag_kind == GTK4_MARK_RECT || state->drag_kind == GTK4_MARK_CALLOUT) &&
          fabs(dx) >= 6.0 && fabs(dy) >= 6.0)) {
         mark = g_new0(Gtk4Mark, 1);
+        studio_record(state,NULL);
         mark->kind = state->drag_kind;
         mark->x1 = state->drag_start_x;
         mark->y1 = state->drag_start_y;
@@ -2180,6 +2325,10 @@ static void gtk4_on_canvas_released(GtkGestureClick *gesture, gint n_press, gdou
         mark->rect_fill = state->editor_rect_fill;
         mark->rect_fill_alpha = state->editor_rect_fill_alpha;
         mark->rect_shadow = state->editor_rect_shadow;
+        if(mark->kind==GTK4_MARK_RECT) {
+            mark->effect=state->editor_effect;
+            mark->blur=state->editor_blur;
+        }
         mark->callout_style = state->editor_callout_style;
         mark->callout_fill = state->editor_callout_fill;
         mark->callout_fill_alpha = state->editor_callout_fill_alpha;
@@ -2192,7 +2341,8 @@ static void gtk4_on_canvas_released(GtkGestureClick *gesture, gint n_press, gdou
             }
             gtk4_apply_current_text_style_to_mark(state, mark);
         }
-        g_ptr_array_add(state->marks, mark);
+        g_ptr_array_add(state->marks,mark);
+        studio_select(state,mark);
         if (state->drag_kind == GTK4_MARK_ARROW) {
             gtk4_set_status(state->editor_status, "Arrow annotation added.", "Annotation added.");
         } else if (state->drag_kind == GTK4_MARK_LINE) {
@@ -2227,6 +2377,8 @@ static gboolean gtk4_on_canvas_scroll(GtkEventControllerScroll *controller, gdou
     zoom = CLAMP(zoom, 0.10, 8.0);
     state->zoom_factor = zoom;
     msg = g_strdup_printf("Canvas zoom: %.0f%% (Ctrl+Scroll).", zoom * 100.0);
+    g_autofree char *label = g_strdup_printf("%.0f%%",zoom*100);
+    gtk_button_set_label(GTK_BUTTON(state->studio_zoom),label);
     gtk4_set_status(state->editor_status, msg, "Zoom updated.");
     g_free(msg);
     gtk_widget_queue_draw(state->editor_area);
@@ -2331,6 +2483,7 @@ static void gtk4_update_step_label(Gtk4State *state) {
     }
     text = g_strdup_printf("Next step: %d", MAX(1, state->editor_next_step));
     gtk_label_set_text(GTK_LABEL(state->step_label), text);
+    if(state->step_start) gtk_spin_button_set_value(GTK_SPIN_BUTTON(state->step_start),state->editor_next_step);
     g_free(text);
 }
 
@@ -2464,10 +2617,14 @@ static void gtk4_sync_editor_property_widgets(Gtk4State *state) {
         gtk_check_button_set_active(GTK_CHECK_BUTTON(state->link_step_check), state->editor_link_steps);
     }
     gtk4_update_step_label(state);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(state->effect_menu),state->editor_effect);
+    gtk_range_set_value(GTK_RANGE(state->blur_scale),state->editor_blur);
+    gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(state->custom_color),&state->editor_color);
 }
 
 static void gtk4_on_arrow_props_changed(GtkWidget *widget, gpointer user_data) {
     Gtk4State *state = user_data;
+    if (state->prop_sync) return;
     const gchar *active = NULL;
     (void)widget;
     if (!state) {
@@ -2494,10 +2651,12 @@ static void gtk4_on_arrow_props_changed(GtkWidget *widget, gpointer user_data) {
     if (state->arrow_shadow_offset_scale) {
         state->editor_arrow_shadow_offset = gtk_range_get_value(GTK_RANGE(state->arrow_shadow_offset_scale));
     }
+    studio_apply(state,widget);
 }
 
 static void gtk4_on_rect_props_changed(GtkWidget *widget, gpointer user_data) {
     Gtk4State *state = user_data;
+    if (state->prop_sync) return;
     (void)widget;
     if (!state) {
         return;
@@ -2517,10 +2676,12 @@ static void gtk4_on_rect_props_changed(GtkWidget *widget, gpointer user_data) {
     if (state->rect_shadow_check) {
         state->editor_rect_shadow = gtk_check_button_get_active(GTK_CHECK_BUTTON(state->rect_shadow_check));
     }
+    studio_apply(state,widget);
 }
 
 static void gtk4_on_callout_props_changed(GtkWidget *widget, gpointer user_data) {
     Gtk4State *state = user_data;
+    if (state->prop_sync) return;
     const gchar *active = NULL;
     (void)widget;
     if (!state) {
@@ -2544,19 +2705,12 @@ static void gtk4_on_callout_props_changed(GtkWidget *widget, gpointer user_data)
     if (state->callout_shadow_check) {
         state->editor_callout_shadow = gtk_check_button_get_active(GTK_CHECK_BUTTON(state->callout_shadow_check));
     }
-}
-
-static void gtk4_on_line_props_changed(GtkWidget *widget, gpointer user_data) {
-    Gtk4State *state = user_data;
-    (void)widget;
-    if (!state || !state->editor_stroke_scale) {
-        return;
-    }
-    state->editor_stroke_width = gtk_range_get_value(GTK_RANGE(state->editor_stroke_scale));
+    studio_apply(state,widget);
 }
 
 static void gtk4_on_text_props_changed(GtkWidget *widget, gpointer user_data) {
     Gtk4State *state = user_data;
+    if (state->prop_sync) return;
     const gchar *active = NULL;
     (void)widget;
     if (!state) {
@@ -2589,6 +2743,7 @@ static void gtk4_on_text_props_changed(GtkWidget *widget, gpointer user_data) {
             gtk_check_button_set_active(GTK_CHECK_BUTTON(state->text_fill_check), TRUE);
         }
     }
+    studio_apply(state,widget);
 }
 
 static void gtk4_on_stamp_props_changed(GtkWidget *widget, gpointer user_data) {
@@ -2642,43 +2797,19 @@ static void gtk4_apply_current_text_style_to_mark(Gtk4State *state, Gtk4Mark *ma
     }
 }
 
-static void gtk4_on_apply_text_clicked(GtkButton *button, gpointer user_data) {
-    Gtk4State *state = user_data;
-    gchar *text = NULL;
-    gboolean applied = FALSE;
+static void studio_caption_changed(GtkEditable *entry,Gtk4State *s) {
+    if (s->prop_sync || !s->selected_mark || !s->selected_mark->text) return;
+    studio_record(s,entry);
+    g_free(s->selected_mark->text);
+    s->selected_mark->text=g_strdup(gtk_editable_get_text(entry));
+    gtk_widget_queue_draw(s->editor_area);
+}
+
+static void gtk4_on_apply_text_clicked(GtkWidget *button,Gtk4State *s) {
     (void)button;
-    if (!state || !state->marks) {
-        return;
-    }
-    text = gtk4_get_trimmed_entry_text(state->text_entry);
-    if (!text || text[0] == '\0') {
-        g_free(text);
-        text = g_strdup("Note");
-    }
-    for (gint i = (gint)state->marks->len - 1; i >= 0; i -= 1) {
-        Gtk4Mark *mark = g_ptr_array_index(state->marks, (guint)i);
-        if (!mark) {
-            continue;
-        }
-        if (mark->kind == GTK4_MARK_TEXT || mark->kind == GTK4_MARK_STAMP || mark->kind == GTK4_MARK_CALLOUT) {
-            g_free(mark->text);
-            mark->text = g_strdup(text);
-            if (mark->kind != GTK4_MARK_STAMP) {
-                gtk4_apply_current_text_style_to_mark(state, mark);
-            }
-            applied = TRUE;
-            break;
-        }
-    }
-    if (applied) {
-        gtk4_set_status(state->editor_status, "Updated latest text/callout/stamp annotation.", "Text updated.");
-        if (state->editor_area) {
-            gtk_widget_queue_draw(state->editor_area);
-        }
-    } else {
-        gtk4_set_status(state->editor_status, "Add a text/callout/stamp annotation first.", "No text target.");
-    }
-    g_free(text);
+    gtk_widget_grab_focus(s->editor_area);
+    if (s->selected_mark) studio_deselect(s);
+    gtk4_set_status(s->editor_status,"Click on the canvas to add a new label.","");
 }
 
 static void gtk4_sync_dock_width_controls(Gtk4State *state) {
@@ -2711,7 +2842,7 @@ static void gtk4_update_thumb_toggle_label(Gtk4State *state) {
         return;
     }
     gtk_button_set_label(GTK_BUTTON(state->editor_toggle_thumbs_btn),
-                         state->editor_thumbs_visible ? "Collapse Thumbs" : "Expand Thumbs");
+                         state->editor_thumbs_visible ? "Hide gallery" : "Show gallery");
 }
 
 static void gtk4_thumb_cancel_animation(Gtk4State *state) {
@@ -2779,12 +2910,12 @@ static gboolean gtk4_thumb_load_batch_cb(gpointer data) {
             preview = gtk_picture_new_for_paintable(GDK_PAINTABLE(texture));
             gtk_picture_set_can_shrink(GTK_PICTURE(preview), TRUE);
             gtk_picture_set_content_fit(GTK_PICTURE(preview), GTK_CONTENT_FIT_CONTAIN);
-            gtk_widget_set_size_request(preview, preview_w, preview_h);
+            gtk_widget_set_size_request(preview, preview_w, MAX(64, preview_h*2/3));
             g_object_unref(texture);
             g_object_unref(pix);
         } else {
             preview = gtk_image_new_from_icon_name("image-x-generic-symbolic");
-            gtk_widget_set_size_request(preview, preview_w, preview_h);
+            gtk_widget_set_size_request(preview, preview_w, MAX(64, preview_h*2/3));
         }
 
         gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
@@ -2903,9 +3034,20 @@ static void gtk4_apply_dock_layout(Gtk4State *state) {
     state->studio_dock_width_saved = gtk4_clamp_studio_dock_width(
         state,
         state->studio_dock_width_saved > 0 ? state->studio_dock_width_saved : 280);
+    GtkPaned *shell = GTK_PANED(state->editor_studio_shell);
+    GtkWidget *first = state->editor_dock_right ? state->editor_main_box : state->editor_dock;
+    GtkWidget *last = state->editor_dock_right ? state->editor_dock : state->editor_main_box;
+    if (gtk_paned_get_start_child(shell) != first) {
+        g_object_ref(first);
+        g_object_ref(last);
+        gtk_paned_set_start_child(shell,NULL);
+        gtk_paned_set_end_child(shell,NULL);
+        gtk_paned_set_start_child(shell,first);
+        gtk_paned_set_end_child(shell,last);
+        g_object_unref(first);
+        g_object_unref(last);
+    }
     if (state->editor_dock_right) {
-        gtk_paned_set_start_child(GTK_PANED(state->editor_studio_shell), state->editor_main_box);
-        gtk_paned_set_end_child(GTK_PANED(state->editor_studio_shell), state->editor_dock);
         target_pos = gtk4_clamp_studio_split_position(state, shell_w - state->studio_dock_width_saved);
         state->studio_split_pos_saved = target_pos;
         state->studio_dock_width_saved = gtk4_clamp_studio_dock_width(state, shell_w - target_pos);
@@ -2914,8 +3056,6 @@ static void gtk4_apply_dock_layout(Gtk4State *state) {
             gtk_button_set_label(GTK_BUTTON(state->editor_dock_toggle_btn), "Dock Left");
         }
     } else {
-        gtk_paned_set_start_child(GTK_PANED(state->editor_studio_shell), state->editor_dock);
-        gtk_paned_set_end_child(GTK_PANED(state->editor_studio_shell), state->editor_main_box);
         target_pos = state->studio_dock_width_saved;
         gtk_paned_set_position(GTK_PANED(state->editor_studio_shell), target_pos);
         if (state->editor_dock_toggle_btn) {
@@ -3178,6 +3318,7 @@ static void gtk4_on_zoom_reset_clicked(GtkButton *button, gpointer user_data) {
         return;
     }
     state->zoom_factor = 1.0;
+    if (state->studio_zoom) gtk_button_set_label(GTK_BUTTON(state->studio_zoom),"Fit");
     if (state->editor_area) {
         gtk_widget_queue_draw(state->editor_area);
     }
@@ -3215,6 +3356,7 @@ static void gtk4_apply_quick_style(Gtk4State *state, const gchar *style_id) {
     if (!state || !style_id) {
         return;
     }
+    if (g_str_has_prefix(style_id,"rect_")) state->editor_effect=STUDIO_SHAPE;
     if (g_strcmp0(style_id, "arrow_classic") == 0) {
         gtk4_set_active_tool(state, GTK4_TOOL_ARROW);
         gtk4_set_editor_color(state, "#ef5b5b", "Arrow Red");
@@ -3350,7 +3492,10 @@ static void gtk4_apply_quick_style(Gtk4State *state, const gchar *style_id) {
         state->editor_text_shadow_enabled = FALSE;
         status = "Quick style: Text Outline";
     }
+    state->prop_sync=TRUE;
     gtk4_sync_editor_property_widgets(state);
+    state->prop_sync=FALSE;
+    studio_apply(state,NULL);
     gtk4_set_status(state->editor_status, status, "Quick style applied.");
 }
 
@@ -3366,7 +3511,10 @@ static void gtk4_update_properties_panel(Gtk4State *state) {
     if (!state || !state->editor_props_stack || !state->editor_props_title) {
         return;
     }
-    switch (state->active_tool) {
+    Gtk4Tool current=state->selected_mark?mark_tool(state->selected_mark):state->active_tool;
+    gtk_widget_set_visible(state->caption_row, current==GTK4_TOOL_TEXT || current==GTK4_TOOL_CALLOUT ||
+        (current==GTK4_TOOL_STAMP && state->selected_mark));
+    switch (current) {
         case GTK4_TOOL_ARROW:
             page = "arrow";
             title = "Arrow properties";
@@ -3398,12 +3546,23 @@ static void gtk4_update_properties_panel(Gtk4State *state) {
     }
     gtk_stack_set_visible_child_name(GTK_STACK(state->editor_props_stack), page);
     gtk_label_set_text(GTK_LABEL(state->editor_props_title), title);
+    const char *group = !strcmp(page,"stamp") ? "step" : page;
+    for (GtkWidget *cell = gtk_widget_get_first_child(state->preset_grid); cell; cell = gtk_widget_get_next_sibling(cell)) {
+        GtkWidget *b = gtk_flow_box_child_get_child(GTK_FLOW_BOX_CHILD(cell));
+        const char *id = g_object_get_data(G_OBJECT(b),"style-id");
+        gboolean featured = !strcmp(id,"arrow_classic") || !strcmp(id,"arrow_bold") ||
+            !strcmp(id,"callout_highlight") || !strcmp(id,"step_badge_blue") ||
+            !strcmp(id,"rect_rounded") || !strcmp(id,"text_bold");
+        gtk_widget_set_visible(cell, !strcmp(group,"select") || !strcmp(group,"line")
+            ? featured : g_str_has_prefix(id,group));
+    }
 }
 
 static void gtk4_set_active_tool(Gtk4State *state, Gtk4Tool tool) {
     if (!state) {
         return;
     }
+    if(state->selected_mark && mark_tool(state->selected_mark)!=tool) studio_deselect(state);
     state->active_tool = tool;
     if (state->tool_syncing) {
         return;
@@ -3574,170 +3733,170 @@ static void gtk4_on_theme_selected(GObject *dropdown, GParamSpec *pspec, gpointe
     gtk4_set_global_status(state, sel == 0 ? "Theme switched to Dark." : "Theme switched to Light.");
 }
 
-static void gtk4_night_refresh(Gtk4State *state) {
-    gchar *redshift = NULL;
-    gboolean auto_on = FALSE;
-    if (!state || !state->night_status) {
-        return;
-    }
-    if (state->night_auto_switch) {
-        auto_on = gtk_switch_get_active(GTK_SWITCH(state->night_auto_switch));
-    }
-    redshift = g_find_program_in_path("redshift");
-    if (redshift) {
-        if (auto_on) {
-            gtk_label_set_text(GTK_LABEL(state->night_status),
-                               "Auto Night Light enabled (geoclue2 + randr). Manual actions pause auto.");
-        } else {
-            gtk_label_set_text(GTK_LABEL(state->night_status),
-                               "Manual Night Light mode. Apply/Warm/Cool hold temperature until Resume Auto.");
+/* Only hand off from Redshift instances on this user's current X display. */
+static gboolean night_auto_running(gboolean stop) {
+    GDir *proc = g_dir_open("/proc", 0, NULL);
+    if (!proc) return FALSE;
+    const char *name;
+    gboolean found = FALSE;
+    while ((name = g_dir_read_name(proc))) {
+        if (!g_ascii_isdigit(name[0])) continue;
+        g_autofree char *path = g_build_filename("/proc", name, "comm", NULL);
+        g_autofree char *comm = NULL;
+        if (!g_file_get_contents(path, &comm, NULL, NULL) || !g_str_equal(comm,"redshift\n")) continue;
+        g_autofree char *envpath = g_build_filename("/proc", name, "environ", NULL);
+        g_autofree char *env = NULL;
+        gsize len;
+        if (!g_file_get_contents(envpath, &env, &len, NULL)) continue;
+        for (char *p = env; p < env + len; p += strlen(p)+1) {
+            if (g_str_has_prefix(p,"DISPLAY=") && !g_strcmp0(p+8,g_getenv("DISPLAY"))) {
+                if (stop) kill(atoi(name), SIGTERM);
+                found = TRUE;
+                break;
+            }
         }
+    }
+    g_dir_close(proc);
+    return found;
+}
+
+static const NightLevels night_presets[] = {{6500,100,100},{4200,80,100},{3200,60,90},{2200,40,85}};
+
+static void night_highlight(Gtk4State *s) {
+    for (guint i=0; i<G_N_ELEMENTS(night_presets); ++i) {
+        NightLevels p = night_presets[i];
+        if (!gtk_switch_get_active(GTK_SWITCH(s->night_auto_switch)) &&
+            gtk_range_get_value(GTK_RANGE(s->night_scale)) == p.kelvin &&
+            gtk_range_get_value(GTK_RANGE(s->night_brightness)) == p.brightness &&
+            gtk_range_get_value(GTK_RANGE(s->night_contrast)) == p.contrast)
+            gtk_widget_add_css_class(s->night_buttons[i], "active");
+        else
+            gtk_widget_remove_css_class(s->night_buttons[i], "active");
+    }
+}
+
+static void night_set_controls(Gtk4State *s, NightLevels levels, gboolean automatic) {
+    s->night_switch_internal_update = TRUE;
+    gtk_switch_set_active(GTK_SWITCH(s->night_auto_switch), automatic);
+    gtk_range_set_value(GTK_RANGE(s->night_scale), levels.kelvin);
+    gtk_range_set_value(GTK_RANGE(s->night_brightness), levels.brightness);
+    gtk_range_set_value(GTK_RANGE(s->night_contrast), levels.contrast);
+    s->night_switch_internal_update = FALSE;
+}
+
+static void gtk4_night_refresh(Gtk4State *s) {
+    NightLevels levels = {4200,100,100};
+    gboolean ok = night_display(&levels, FALSE);
+    gboolean automatic = night_auto_running(FALSE);
+    night_set_controls(s, levels, automatic);
+    night_highlight(s);
+    gtk_label_set_text(GTK_LABEL(s->night_status), !ok ? "Could not read the display curve. Showing defaults." :
+        automatic ? "Redshift controls warmth. Adjust a slider to switch to manual." :
+        "Manual settings apply to all active displays.");
+}
+
+static gboolean night_apply(gpointer data) {
+    Gtk4State *s = data;
+    if (night_auto_running(s->night_wait == 0)) {
+        if (++s->night_wait < 50) return G_SOURCE_CONTINUE;
+        gtk_label_set_text(GTK_LABEL(s->night_status), "Redshift is still active. Try again.");
     } else {
-        gtk_label_set_text(GTK_LABEL(state->night_status),
-                           "redshift not found. Install with: sudo apt install redshift");
+        NightLevels levels = {gtk_range_get_value(GTK_RANGE(s->night_scale)),
+                              gtk_range_get_value(GTK_RANGE(s->night_brightness)),
+                              gtk_range_get_value(GTK_RANGE(s->night_contrast))};
+        gtk_label_set_text(GTK_LABEL(s->night_status), night_display(&levels, TRUE) ?
+            "Manual settings applied to all active displays." : "Could not adjust all displays. Check XRandR support.");
     }
-    g_free(redshift);
-}
-
-static void gtk4_night_apply_manual(Gtk4State *state) {
-    gint kelvin = 4200;
-    gchar *cmd = NULL;
-    gchar *msg = NULL;
-    if (!state || !state->night_scale) {
-        return;
-    }
-    if (state->night_auto_switch &&
-        gtk_switch_get_active(GTK_SWITCH(state->night_auto_switch))) {
-        /* Pause auto mode in UI without firing auto-off command (avoid reset/apply race). */
-        state->night_switch_internal_update = TRUE;
-        gtk_switch_set_active(GTK_SWITCH(state->night_auto_switch), FALSE);
-        state->night_switch_internal_update = FALSE;
-    }
-    kelvin = (gint)gtk_range_get_value(GTK_RANGE(state->night_scale));
-    cmd = g_strdup_printf(
-        "bash -lc \"pkill -x redshift >/dev/null 2>&1 || true; redshift -m randr -P -O %d >/dev/null 2>&1\"",
-        kelvin);
-    gtk4_spawn_with_feedback(state, cmd, "Applied manual Night Light temperature.");
-    g_free(cmd);
-    if (state->night_status) {
-        msg = g_strdup_printf("Manual Night Light hold at %dK. Click Resume Auto for timezone mode.", kelvin);
-        gtk_label_set_text(GTK_LABEL(state->night_status), msg);
-        g_free(msg);
-    }
-}
-
-static void gtk4_on_night_apply(GtkButton *button, gpointer user_data) {
-    (void)button;
-    gtk4_night_apply_manual(user_data);
-}
-
-static void gtk4_on_night_warmer(GtkButton *button, gpointer user_data) {
-    Gtk4State *state = user_data;
-    gdouble v = 0.0;
-    (void)button;
-    if (!state || !state->night_scale) {
-        return;
-    }
-    v = gtk_range_get_value(GTK_RANGE(state->night_scale));
-    gtk_range_set_value(GTK_RANGE(state->night_scale), CLAMP(v - 200.0, 1500.0, 6500.0));
-}
-
-static void gtk4_on_night_cooler(GtkButton *button, gpointer user_data) {
-    Gtk4State *state = user_data;
-    gdouble v = 0.0;
-    (void)button;
-    if (!state || !state->night_scale) {
-        return;
-    }
-    v = gtk_range_get_value(GTK_RANGE(state->night_scale));
-    gtk_range_set_value(GTK_RANGE(state->night_scale), CLAMP(v + 200.0, 1500.0, 6500.0));
-}
-
-static gboolean gtk4_on_night_scale_apply_timeout(gpointer user_data) {
-    Gtk4State *state = user_data;
-    if (!state) {
-        return G_SOURCE_REMOVE;
-    }
-    state->night_apply_source_id = 0;
-    gtk4_night_apply_manual(state);
+    s->night_apply_source_id = 0;
     return G_SOURCE_REMOVE;
 }
 
-static void gtk4_on_night_scale_value_changed(GtkRange *range, gpointer user_data) {
-    Gtk4State *state = user_data;
+static void night_schedule(Gtk4State *s) {
+    if (s->night_apply_source_id) g_source_remove(s->night_apply_source_id);
+    if (gtk_switch_get_active(GTK_SWITCH(s->night_auto_switch))) {
+        s->night_switch_internal_update = TRUE;
+        gtk_switch_set_active(GTK_SWITCH(s->night_auto_switch), FALSE);
+        s->night_switch_internal_update = FALSE;
+    }
+    night_highlight(s);
+    s->night_wait = 0;
+    s->night_apply_source_id = g_timeout_add(65, night_apply, s);
+}
+
+static void night_changed(GtkRange *range, gpointer data) {
+    Gtk4State *s = data;
     (void)range;
-    if (!state) {
+    if (!s->night_switch_internal_update) night_schedule(s);
+}
+
+static gboolean night_auto_check(gpointer data) {
+    Gtk4State *s = data;
+    s->night_apply_source_id = 0;
+    gtk4_night_refresh(s);
+    if (!gtk_switch_get_active(GTK_SWITCH(s->night_auto_switch))) {
+        gtk_label_set_text(GTK_LABEL(s->night_status), "Automatic warmth stopped. Check Redshift and location access.");
+        return G_SOURCE_REMOVE;
+    }
+    s->night_apply_source_id = g_timeout_add_seconds(30, night_auto_check, s);
+    return G_SOURCE_REMOVE;
+}
+
+static void night_auto_changed(GtkSwitch *sw, GParamSpec *spec, gpointer data) {
+    Gtk4State *s = data;
+    (void)spec;
+    if (s->night_switch_internal_update) return;
+    if (!gtk_switch_get_active(sw)) {
+        night_schedule(s);
         return;
     }
-    if (state->night_apply_source_id != 0) {
-        g_source_remove(state->night_apply_source_id);
-        state->night_apply_source_id = 0;
-    }
-    state->night_apply_source_id = g_timeout_add(120, gtk4_on_night_scale_apply_timeout, state);
-}
-
-static void gtk4_on_night_disable(GtkButton *button, gpointer user_data) {
-    Gtk4State *state = user_data;
-    (void)button;
-    if (state && state->night_auto_switch &&
-        gtk_switch_get_active(GTK_SWITCH(state->night_auto_switch))) {
-        gtk_switch_set_active(GTK_SWITCH(state->night_auto_switch), FALSE);
-    } else {
-        gtk4_spawn_with_feedback(state,
-                                 "bash -lc \"redshift -x >/dev/null 2>&1; pkill -x redshift >/dev/null 2>&1 || true\"",
-                                 "Night Light disabled.");
-    }
-    if (state && state->night_status) {
-        gtk_label_set_text(GTK_LABEL(state->night_status), "Night Light disabled.");
-    }
-}
-
-static void gtk4_on_night_resume_auto(GtkButton *button, gpointer user_data) {
-    Gtk4State *state = user_data;
-    (void)button;
-    if (!state) {
+    if (s->night_apply_source_id) g_source_remove(s->night_apply_source_id);
+    s->night_apply_source_id = 0;
+    g_autoptr(GError) error = NULL;
+    if (!night_auto_running(FALSE) && !g_spawn_command_line_async(
+          "redshift -P -r -l geoclue2 -t 5700:3600 -m randr", &error)) {
+        gtk4_night_refresh(s);
+        gtk_label_set_text(GTK_LABEL(s->night_status), error->message);
         return;
     }
-    if (state->night_auto_switch &&
-        !gtk_switch_get_active(GTK_SWITCH(state->night_auto_switch))) {
-        gtk_switch_set_active(GTK_SWITCH(state->night_auto_switch), TRUE);
-        return;
-    }
-    gtk4_spawn_with_feedback(state,
-                             "bash -lc \"pkill -x redshift >/dev/null 2>&1 || true; redshift -l geoclue2 -t 5700:3600 -m randr >/dev/null 2>&1 &\"",
-                             "Auto Night Light resumed.");
-    if (state->night_status) {
-        gtk_label_set_text(GTK_LABEL(state->night_status), "Auto Night Light resumed (geoclue2 + randr).");
-    }
+    night_highlight(s);
+    s->night_apply_source_id = g_timeout_add_seconds(2, night_auto_check, s);
+    gtk_label_set_text(GTK_LABEL(s->night_status), "Starting automatic warmth with Redshift. Move a slider for manual control.");
 }
 
-static void gtk4_on_night_refresh(GtkButton *button, gpointer user_data) {
-    (void)button;
-    gtk4_night_refresh(user_data);
+
+static void night_preset(GtkButton *button, gpointer data) {
+    Gtk4State *s = data;
+    int index = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button),"preset"));
+    night_set_controls(s, night_presets[index], FALSE);
+    night_schedule(s);
 }
 
-static gboolean gtk4_on_night_auto_toggled(GtkSwitch *sw, gboolean state, gpointer user_data) {
-    Gtk4State *app = user_data;
-    (void)sw;
-    if (app && app->night_switch_internal_update) {
-        return FALSE;
+/* A late mixer response must not overwrite a user's slider edit. */
+static void audio_volume_loaded(GObject *source, GAsyncResult *result, gpointer data) {
+    GtkRange *scale = data;
+    g_autofree char *out = NULL;
+    if (g_subprocess_communicate_utf8_finish(G_SUBPROCESS(source),result,&out,NULL,NULL) &&
+        g_subprocess_get_successful(G_SUBPROCESS(source)) && out &&
+        !g_object_get_data(G_OBJECT(scale),"editing")) {
+        char *slash = strchr(out,'/');
+        int pct;
+        if (slash && sscanf(slash+1,"%d",&pct)==1 && pct>=0 && pct<=150)
+            gtk_range_set_value(scale,pct);
     }
-    if (state) {
-        gtk4_spawn_with_feedback(app,
-                                 "bash -lc \"pkill -x redshift >/dev/null 2>&1 || true; redshift -l geoclue2 -t 5700:3600 -m randr >/dev/null 2>&1 &\"",
-                                 "Auto Night Light enabled.");
-        if (app && app->night_status) {
-            gtk_label_set_text(GTK_LABEL(app->night_status), "Auto Night Light enabled (geoclue2 + randr).");
-        }
-    } else {
-        gtk4_spawn_with_feedback(app,
-                                 "bash -lc \"redshift -x >/dev/null 2>&1; pkill -x redshift >/dev/null 2>&1 || true\"",
-                                 "Auto Night Light disabled.");
-        if (app && app->night_status) {
-            gtk_label_set_text(GTK_LABEL(app->night_status), "Auto Night Light disabled.");
-        }
-    }
-    return FALSE;
+    g_object_unref(scale);
+}
+
+static void audio_volume_read(Gtk4State *app) {
+    g_autoptr(GSubprocess) proc = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE,
+        NULL,"pactl","get-sink-volume","@DEFAULT_SINK@",NULL);
+    if (!proc) return;
+    g_object_set_data(G_OBJECT(app->audio_scale),"editing",NULL);
+    g_subprocess_communicate_utf8_async(proc,NULL,NULL,audio_volume_loaded,g_object_ref(app->audio_scale));
+}
+
+static void audio_volume_edited(GtkRange *scale, gpointer data) {
+    (void)data;
+    g_object_set_data(G_OBJECT(scale),"editing",GINT_TO_POINTER(1));
 }
 
 static void gtk4_audio_refresh(Gtk4State *state) {
@@ -3747,19 +3906,10 @@ static void gtk4_audio_refresh(Gtk4State *state) {
         return;
     }
     pactl = g_find_program_in_path("pactl");
-    msg = g_strdup_printf("Volume target: %.0f%%\nBackend: %s",
-                          state->audio_scale ? gtk_range_get_value(GTK_RANGE(state->audio_scale)) : 0.0,
-                          pactl ? "pactl available" : "pactl not found");
+    msg = g_strdup(pactl ? "Output volume    ·    Live adjustment" : "Volume controls need pactl.");
     gtk_label_set_text(GTK_LABEL(state->audio_status), msg);
-    if (state->audio_details) {
-        gtk4_set_text_view_text(state->audio_details, "Refreshing audio routing details...");
-    }
-    gtk4_repo_capture_async(state,
-                            "./scripts/audio_bt_profile.sh gui-summary; printf '\\nINPUT ROUTING\\n'; ./scripts/audio_source_route.sh gui-summary",
-                            "Audio routing details unavailable.",
-                            NULL,
-                            NULL,
-                            state->audio_details);
+    gtk4_repo_capture_async(state, "bash scripts/audio_overview.sh", "Audio routing details unavailable.",
+                            NULL,NULL,state->audio_details);
     g_free(msg);
     g_free(pactl);
 }
@@ -3809,6 +3959,47 @@ static void gtk4_deps_refresh(Gtk4State *state) {
                             state->deps_details);
 }
 
+/* The command may outlive the window. Only refresh a still-attached panel. */
+typedef struct {
+    Gtk4State *app;
+    GtkWidget *label;
+    char *message;
+} AudioChange;
+
+static void audio_change_finished(GObject *source,GAsyncResult *result,gpointer data) {
+    AudioChange *change=data;
+    g_autoptr(GError) error=NULL;
+    g_autofree char *err=NULL;
+    gboolean ok=g_subprocess_communicate_utf8_finish(G_SUBPROCESS(source),result,NULL,&err,&error)
+                && g_subprocess_get_successful(G_SUBPROCESS(source));
+    if (gtk_widget_get_root(change->label)) {
+        const char *message=ok ? change->message : (err && *err ? g_strstrip(err) :
+            (error ? error->message : "Audio change failed. Check Technical details."));
+        gtk4_set_global_status(change->app,message);
+        if (ok && !strcmp(change->message,"Playback output switched.")) audio_volume_read(change->app);
+        gtk4_audio_refresh(change->app);
+    }
+    g_object_unref(change->label);
+    g_free(change->message);
+    g_free(change);
+}
+
+static void audio_change(Gtk4State *app,const char *command,const char *message) {
+    g_auto(GStrv) args=NULL;
+    g_autoptr(GError) error=NULL;
+    if (!g_shell_parse_argv(command,NULL,&args,&error)) {
+        gtk4_set_global_status(app,error->message);
+        return;
+    }
+    g_autoptr(GSubprocess) proc=g_subprocess_newv((const gchar *const *)args,
+        G_SUBPROCESS_FLAGS_STDERR_PIPE|G_SUBPROCESS_FLAGS_STDOUT_SILENCE,&error);
+    if (!proc) { gtk4_set_global_status(app,error->message); return; }
+    AudioChange *change=g_new0(AudioChange,1);
+    *change=(AudioChange){app,g_object_ref(app->audio_status),g_strdup(message)};
+    gtk4_set_global_status(app,"Applying audio change…");
+    g_subprocess_communicate_utf8_async(proc,NULL,NULL,audio_change_finished,change);
+}
+
 static void gtk4_on_audio_apply(GtkButton *button, gpointer user_data) {
     Gtk4State *state = user_data;
     gint pct = 20;
@@ -3817,11 +4008,14 @@ static void gtk4_on_audio_apply(GtkButton *button, gpointer user_data) {
     if (!state || !state->audio_scale) {
         return;
     }
+    if(state->volume_pending) {
+        g_source_remove(state->volume_pending);
+        state->volume_pending=0;
+    }
     pct = (gint)gtk_range_get_value(GTK_RANGE(state->audio_scale));
     cmd = g_strdup_printf("pactl set-sink-volume @DEFAULT_SINK@ %d%%", pct);
-    gtk4_spawn_with_feedback(state, cmd, "Applied volume.");
+    audio_change(state, cmd, "Applied volume.");
     g_free(cmd);
-    gtk4_audio_refresh(state);
 }
 
 static void gtk4_on_audio_adjust(GtkButton *button, gpointer user_data) {
@@ -3845,8 +4039,7 @@ static void gtk4_on_audio_adjust(GtkButton *button, gpointer user_data) {
 static void gtk4_on_audio_toggle_mute(GtkButton *button, gpointer user_data) {
     Gtk4State *state = user_data;
     (void)button;
-    gtk4_spawn_with_feedback(state, "pactl set-sink-mute @DEFAULT_SINK@ toggle", "Toggled mute.");
-    gtk4_audio_refresh(state);
+    audio_change(state, "pactl set-sink-mute @DEFAULT_SINK@ toggle", "Toggled mute.");
 }
 
 static void gtk4_on_audio_open_mixer(GtkButton *button, gpointer user_data) {
@@ -3873,10 +4066,9 @@ static void gtk4_on_audio_bt_profile_action(GtkButton *button, gpointer user_dat
         snippet = g_strdup_printf("./scripts/audio_bt_profile.sh %s", mode);
     }
     cmd = gtk4_repo_shell(state, snippet);
-    gtk4_spawn_with_feedback(state, cmd, ok ? ok : "Audio profile action launched.");
+    audio_change(state, cmd, ok ? ok : "Audio profile action launched.");
     g_free(cmd);
     g_free(snippet);
-    gtk4_audio_refresh(state);
 }
 
 static void gtk4_on_audio_route_action(GtkButton *button, gpointer user_data) {
@@ -3895,14 +4087,14 @@ static void gtk4_on_audio_route_action(GtkButton *button, gpointer user_data) {
         snippet = g_strdup_printf("./scripts/audio_source_route.sh %s", mode);
     }
     cmd = gtk4_repo_shell(state, snippet);
-    gtk4_spawn_with_feedback(state, cmd, ok ? ok : "Audio routing action launched.");
+    audio_change(state, cmd, ok ? ok : "Audio routing action launched.");
     g_free(cmd);
     g_free(snippet);
-    gtk4_audio_refresh(state);
 }
 
 static void gtk4_on_audio_refresh(GtkButton *button, gpointer user_data) {
     (void)button;
+    audio_volume_read(user_data);
     gtk4_audio_refresh(user_data);
 }
 
@@ -3980,6 +4172,8 @@ static GtkWidget *gtk4_make_utility_button(Gtk4State *state,
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     GtkWidget *title_label = gtk_label_new(title);
     GtkWidget *subtitle_label = gtk_label_new(subtitle);
+    g_autofree char *keywords = g_strconcat(title," ",subtitle,NULL);
+    g_object_set_data_full(G_OBJECT(button),"keywords",g_utf8_casefold(keywords,-1),g_free);
     gtk_widget_add_css_class(button, "utility-btn");
     gtk_label_set_xalign(GTK_LABEL(title_label), 0.0f);
     gtk_label_set_xalign(GTK_LABEL(subtitle_label), 0.0f);
@@ -4065,7 +4259,7 @@ static void gtk4_open_bluetooth_center(Gtk4State *state) {
     gtk_widget_set_margin_end(root, 12);
 
     title = gtk_label_new("Bluetooth Center");
-    subtitle = gtk_label_new("Use this panel when clicks on tiny auth prompts fail or auto-connect becomes flaky.");
+    subtitle = gtk_label_new("Manage paired devices, adapters and audio recovery.");
     gtk_widget_add_css_class(title, "title-2");
     gtk_label_set_xalign(GTK_LABEL(title), 0.0f);
     gtk_label_set_xalign(GTK_LABEL(subtitle), 0.0f);
@@ -4205,10 +4399,12 @@ static void gtk4_on_command_palette_entry_activate(GtkEntry *entry, gpointer use
     }
 }
 
+#include "control_center_pages.h"
+
 static GtkWidget *gtk4_build_command_palette_tab(Gtk4State *state) {
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     GtkWidget *title = gtk_label_new("Command Palette");
-    GtkWidget *subtitle = gtk_label_new("Fast launcher matching Mod4+r favorites/recents flow. Use buttons or run any shell command.");
+    GtkWidget *subtitle = gtk_label_new("Choose a saved action or enter a command.");
     GtkWidget *quick_panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     GtkWidget *quick_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget *quick_entry = gtk_entry_new();
@@ -4282,6 +4478,8 @@ static GtkWidget *gtk4_build_command_palette_tab(Gtk4State *state) {
     gtk_box_append(GTK_BOX(root), title);
     gtk_box_append(GTK_BOX(root), subtitle);
     gtk_box_append(GTK_BOX(root), quick_panel);
+    gtk_grid_set_column_homogeneous(GTK_GRID(grid),TRUE);
+    utility_search(root,grid);
     gtk_box_append(GTK_BOX(root), scroll);
 
     for (gint i = 0; i < 14; i += 1) {
@@ -4309,7 +4507,9 @@ static GtkWidget *gtk4_make_tool_button(const gchar *tool_id, const gchar *label
     gtk_box_append(GTK_BOX(box), icon);
     gtk_box_append(GTK_BOX(box), text);
     gtk_check_button_set_child(GTK_CHECK_BUTTON(button), box);
-    gtk_widget_set_size_request(button, 104, -1);
+    gtk_widget_add_css_class(button, "studio-tool");
+    gtk_widget_set_tooltip_text(button,label);
+    gtk_widget_set_cursor_from_name(button,"pointer");
     g_object_set_data_full(G_OBJECT(button), "tool-id", g_strdup(tool_id), g_free);
     return button;
 }
@@ -4328,8 +4528,10 @@ static GtkWidget *gtk4_make_quick_style_button(const gchar *style_id, const gcha
         gtk_widget_set_size_request(icon, 20, 20);
     }
     gtk_label_set_xalign(GTK_LABEL(text), 0.5f);
-    gtk_widget_add_css_class(button, "lcu-panel");
-    gtk_widget_set_size_request(button, 106, -1);
+    gtk_widget_add_css_class(button, "preset");
+    gtk_widget_set_tooltip_text(button, label);
+    gtk_label_set_ellipsize(GTK_LABEL(text), PANGO_ELLIPSIZE_END);
+    gtk_widget_set_cursor_from_name(button,"pointer");
     gtk_box_append(GTK_BOX(box), icon);
     gtk_box_append(GTK_BOX(box), text);
     gtk_button_set_child(GTK_BUTTON(button), box);
@@ -4351,6 +4553,7 @@ static gchar *gtk4_strip_backticks(const gchar *text) {
     }
     out = g_string_sized_new(strlen(text));
     for (p = text; *p; p += 1) {
+        if (*p == '*' && p[1] == '*') { ++p; continue; }
         if (*p != '`') {
             g_string_append_c(out, *p);
         }
@@ -4451,9 +4654,11 @@ static GtkWidget *gtk4_shortcuts_make_table_row(const gchar *left_text,
                                                 const gchar *right_text,
                                                 gboolean header) {
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-    GtkWidget *left = gtk4_shortcuts_make_label(left_text ? left_text : "", NULL, FALSE);
+    GtkWidget *left = gtk4_shortcuts_make_label(left_text ? left_text : "", NULL, TRUE);
     GtkWidget *right = gtk4_shortcuts_make_label(right_text ? right_text : "", NULL, TRUE);
     gtk_widget_set_size_request(left, 240, -1);
+    gtk_widget_set_hexpand(left, FALSE);
+    gtk_label_set_max_width_chars(GTK_LABEL(left),24);
     gtk_widget_set_halign(left, GTK_ALIGN_START);
     gtk_widget_set_hexpand(right, TRUE);
     gtk_label_set_selectable(GTK_LABEL(right), TRUE);
@@ -4474,7 +4679,7 @@ static GtkWidget *gtk4_shortcuts_make_table_row(const gchar *left_text,
 static GtkWidget *gtk4_shortcuts_make_code_block(const gchar *text) {
     GtkWidget *label = gtk4_shortcuts_make_label(text ? text : "", "shortcut-code-block", FALSE);
     gtk_label_set_selectable(GTK_LABEL(label), TRUE);
-    gtk_label_set_wrap(GTK_LABEL(label), FALSE);
+    gtk_label_set_wrap(GTK_LABEL(label), TRUE);
     return label;
 }
 
@@ -4584,7 +4789,21 @@ static void gtk4_shortcuts_append_markdown_widget(GtkWidget *content, const gcha
             g_free(text);
         } else if (g_str_has_prefix(trimmed, "## ")) {
             gchar *text = gtk4_strip_backticks(trimmed + 3);
-            gtk_box_append(GTK_BOX(content), gtk4_shortcuts_make_label(text, "shortcut-h2", TRUE));
+            GtkWidget *band = gtk_box_new(GTK_ORIENTATION_HORIZONTAL,12);
+            gtk_widget_add_css_class(band,"guide-band");
+            const char *icon = "input-keyboard-symbolic";
+            if (strstr(text,"Voice")) { icon="audio-input-microphone-symbolic"; gtk_widget_add_css_class(band,"speech"); }
+            else if (strstr(text,"Mouse")) icon="input-mouse-symbolic";
+            else if (strstr(text,"Everyday")) icon="video-display-symbolic";
+            else if (strstr(text,"Shell")) icon="utilities-terminal-symbolic";
+            else if (strstr(text,"Screenshot") || strstr(text,"Recording")) {
+                icon="camera-photo-symbolic"; gtk_widget_add_css_class(band,"capture");
+            }
+            GtkWidget *image=gtk_image_new_from_icon_name(icon);
+            gtk_image_set_pixel_size(GTK_IMAGE(image),24);
+            gtk_box_append(GTK_BOX(band),image);
+            gtk_box_append(GTK_BOX(band),gtk4_shortcuts_make_label(text,"shortcut-h2",TRUE));
+            gtk_box_append(GTK_BOX(content),band);
             g_free(text);
         } else if (g_str_has_prefix(trimmed, "### ")) {
             gchar *text = gtk4_strip_backticks(trimmed + 4);
@@ -4616,70 +4835,126 @@ static void gtk4_shortcuts_append_markdown_widget(GtkWidget *content, const gcha
     g_strfreev(lines);
 }
 
-static GtkWidget *gtk4_build_night_tab(Gtk4State *state) {
-    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
-    GtkWidget *title = gtk_label_new("Night Light Control");
-    GtkWidget *panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    GtkWidget *status = gtk_label_new("Night Light ready.");
-    GtkWidget *auto_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *auto_label = gtk_label_new("Auto Night Light");
-    GtkWidget *auto_switch = gtk_switch_new();
-    GtkWidget *scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 1500, 6500, 100);
-    GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *apply = gtk_button_new_with_label("Apply Manual");
-    GtkWidget *warmer = gtk_button_new_with_label("Warmer");
-    GtkWidget *cooler = gtk_button_new_with_label("Cooler");
-    GtkWidget *resume_auto = gtk_button_new_with_label("Resume Auto");
-    GtkWidget *disable = gtk_button_new_with_label("Turn Off");
-    GtkWidget *refresh = gtk_button_new_with_label("Refresh");
-
-    gtk_widget_set_margin_top(root, 12);
-    gtk_widget_set_margin_bottom(root, 12);
-    gtk_widget_set_margin_start(root, 12);
-    gtk_widget_set_margin_end(root, 12);
-    gtk_label_set_xalign(GTK_LABEL(title), 0.0f);
-    gtk_label_set_xalign(GTK_LABEL(status), 0.0f);
-    gtk_widget_add_css_class(panel, "lcu-panel");
-    gtk_widget_add_css_class(title, "title-2");
-
-    gtk_label_set_xalign(GTK_LABEL(auto_label), 0.0f);
-    gtk_widget_set_hexpand(auto_label, TRUE);
-    gtk_switch_set_active(GTK_SWITCH(auto_switch), TRUE);
-    gtk_range_set_value(GTK_RANGE(scale), 4200);
-    gtk_scale_set_draw_value(GTK_SCALE(scale), TRUE);
-    gtk_scale_set_value_pos(GTK_SCALE(scale), GTK_POS_LEFT);
-
-    gtk_box_append(GTK_BOX(auto_row), auto_label);
-    gtk_box_append(GTK_BOX(auto_row), auto_switch);
-    gtk_box_append(GTK_BOX(buttons), apply);
-    gtk_box_append(GTK_BOX(buttons), warmer);
-    gtk_box_append(GTK_BOX(buttons), cooler);
-    gtk_box_append(GTK_BOX(buttons), resume_auto);
-    gtk_box_append(GTK_BOX(buttons), disable);
-    gtk_box_append(GTK_BOX(buttons), refresh);
-
-    gtk_box_append(GTK_BOX(panel), status);
-    gtk_box_append(GTK_BOX(panel), auto_row);
-    gtk_box_append(GTK_BOX(panel), scale);
-    gtk_box_append(GTK_BOX(panel), buttons);
-
-    gtk_box_append(GTK_BOX(root), title);
-    gtk_box_append(GTK_BOX(root), panel);
-
-    state->night_status = status;
-    state->night_scale = scale;
-    state->night_auto_switch = auto_switch;
-    g_signal_connect(apply, "clicked", G_CALLBACK(gtk4_on_night_apply), state);
-    g_signal_connect(warmer, "clicked", G_CALLBACK(gtk4_on_night_warmer), state);
-    g_signal_connect(cooler, "clicked", G_CALLBACK(gtk4_on_night_cooler), state);
-    g_signal_connect(resume_auto, "clicked", G_CALLBACK(gtk4_on_night_resume_auto), state);
-    g_signal_connect(disable, "clicked", G_CALLBACK(gtk4_on_night_disable), state);
-    g_signal_connect(refresh, "clicked", G_CALLBACK(gtk4_on_night_refresh), state);
-    g_signal_connect(scale, "value-changed", G_CALLBACK(gtk4_on_night_scale_value_changed), state);
-    g_signal_connect(auto_switch, "state-set", G_CALLBACK(gtk4_on_night_auto_toggled), state);
-    return root;
+static void night_tones(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data) {
+    (void)area;
+    (void)data;
+    /* The real display curve transforms these neutral tones exactly once. */
+    for (int i = 0; i < 21; ++i) {
+        double v = i / 20.0;
+        cairo_set_source_rgb(cr, v,v,v);
+        cairo_rectangle(cr, floor(i*width/21.0), 0, ceil(width/21.0), height);
+        cairo_fill(cr);
+    }
 }
 
+static gchar *night_value(GtkScale *scale, double value, gpointer data) {
+    (void)scale;
+    return g_strdup_printf(data ? "%.0f K" : "%.0f%%", value);
+}
+
+static GtkWidget *night_row(Gtk4State *s, GtkWidget *panel, const char *icon, const char *name,
+                            const char *note, double min, double max, double step, const char *style) {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+    GtkWidget *labels = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    GtkWidget *title = gtk_label_new(name), *hint = gtk_label_new(note);
+    GtkWidget *scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, min, max, step);
+    gtk_label_set_xalign(GTK_LABEL(title), 0);
+    gtk_label_set_xalign(GTK_LABEL(hint), 0);
+    gtk_widget_add_css_class(title, "night-title");
+    gtk_widget_add_css_class(hint, "night-hint");
+    gtk_widget_set_size_request(labels, 250, -1);
+    gtk_widget_set_valign(labels, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(labels), title);
+    gtk_box_append(GTK_BOX(labels), hint);
+    GtkWidget *image = gtk_image_new_from_icon_name(icon);
+    gtk_image_set_pixel_size(GTK_IMAGE(image), 24);
+    gtk_box_append(GTK_BOX(row), image);
+    gtk_box_append(GTK_BOX(row), labels);
+    gtk_widget_set_hexpand(scale, TRUE);
+    gtk_widget_add_css_class(scale, style);
+    gtk_scale_set_draw_value(GTK_SCALE(scale), TRUE);
+    gtk_scale_set_digits(GTK_SCALE(scale), 0);
+    gtk_scale_set_value_pos(GTK_SCALE(scale), GTK_POS_RIGHT);
+    gtk_scale_set_format_value_func(GTK_SCALE(scale), night_value, GINT_TO_POINTER(max == 6500), NULL);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(scale), GTK_ACCESSIBLE_PROPERTY_LABEL, name, -1);
+    gtk_box_append(GTK_BOX(row), scale);
+    gtk_box_append(GTK_BOX(panel), row);
+    g_signal_connect(scale, "value-changed", G_CALLBACK(night_changed), s);
+    return scale;
+}
+
+static GtkWidget *gtk4_build_night_tab(Gtk4State *s) {
+    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 16);
+    GtkWidget *hero = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    GtkWidget *panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
+    GtkWidget *presets = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    GtkWidget *footer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_widget_add_css_class(root, "night-page");
+    gtk_widget_add_css_class(hero, "night-hero");
+    gtk_widget_add_css_class(panel, "lcu-panel");
+    gtk_widget_add_css_class(panel, "night-controls");
+    GtkWidget *title = gtk_label_new("Night Light");
+    GtkWidget *subtitle = gtk_label_new("Choose a preset or fine-tune your display.");
+    gtk_widget_set_margin_start(title, 32);
+    gtk_widget_set_margin_start(subtitle, 32);
+    gtk_widget_add_css_class(title, "night-heading");
+    gtk_label_set_xalign(GTK_LABEL(title), 0);
+    gtk_label_set_xalign(GTK_LABEL(subtitle), 0);
+    gtk_box_append(GTK_BOX(hero), title);
+    gtk_box_append(GTK_BOX(hero), subtitle);
+    gtk_box_append(GTK_BOX(root), hero);
+    const char *names[] = {"Daylight  ·  Reset", "Evening", "Reading", "Late night"};
+    gtk_box_set_homogeneous(GTK_BOX(presets), TRUE);
+    for (guint i = 0; i < G_N_ELEMENTS(night_presets); ++i) {
+        GtkWidget *button = gtk_button_new_with_label(names[i]);
+        s->night_buttons[i] = button;
+        g_object_set_data(G_OBJECT(button),"preset", GINT_TO_POINTER(i));
+        g_signal_connect(button, "clicked", G_CALLBACK(night_preset), s);
+        g_autofree char *tip = g_strdup_printf("%.0f K    %.0f%% brightness    %.0f%% contrast",
+            night_presets[i].kelvin, night_presets[i].brightness, night_presets[i].contrast);
+        gtk_widget_set_tooltip_text(button, tip);
+        gtk_box_append(GTK_BOX(presets), button);
+    }
+    gtk_box_append(GTK_BOX(root), presets);
+    s->night_scale = night_row(s, panel, "weather-clear-night-symbolic", "Color temperature",
+        "Warm amber to daylight", 1500,6500,100,"night-temperature");
+    gtk_box_append(GTK_BOX(panel), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+    s->night_brightness = night_row(s, panel, "display-brightness-symbolic", "Brightness",
+        "Software dimming over your backlight", 20,100,1,"night-brightness");
+    gtk_box_append(GTK_BOX(panel), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+    s->night_contrast = night_row(s, panel, "preferences-color-symbolic", "Contrast",
+        "Softer to sharper tones", 50,150,1,"night-contrast");
+    gtk_box_append(GTK_BOX(root), panel);
+    s->night_status = gtk_label_new("");
+    gtk_widget_set_hexpand(s->night_status, TRUE);
+    gtk_label_set_xalign(GTK_LABEL(s->night_status), 0);
+    gtk_label_set_wrap(GTK_LABEL(s->night_status), TRUE);
+    gtk_widget_add_css_class(s->night_status, "night-hint");
+    s->night_auto_switch = gtk_switch_new();
+    gtk_widget_set_valign(s->night_auto_switch, GTK_ALIGN_CENTER);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(s->night_auto_switch), GTK_ACCESSIBLE_PROPERTY_LABEL, "Automatic warmth", -1);
+    g_signal_connect(s->night_auto_switch,"notify::active",G_CALLBACK(night_auto_changed),s);
+    gtk_box_append(GTK_BOX(footer), s->night_status);
+    gtk_box_append(GTK_BOX(footer), gtk_label_new("Automatic warmth"));
+    gtk_box_append(GTK_BOX(footer), s->night_auto_switch);
+    gtk_box_append(GTK_BOX(root), footer);
+    GtkWidget *check = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_widget_add_css_class(check, "lcu-panel");
+    GtkWidget *guide = gtk_label_new("Contrast check    ·    Adjust until you can distinguish the steps from black to white.");
+    gtk_label_set_xalign(GTK_LABEL(guide), 0);
+    gtk_widget_add_css_class(guide, "night-hint");
+    gtk_box_append(GTK_BOX(check), guide);
+    GtkWidget *tones = gtk_drawing_area_new();
+    gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(tones), 42);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(tones), night_tones, NULL, NULL);
+    gtk_box_append(GTK_BOX(check), tones);
+    gtk_box_append(GTK_BOX(root), check);
+    GtkWidget *scroll = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), root);
+    return scroll;
+}
+
+#include "audio_cards.h"
 static GtkWidget *gtk4_build_audio_tab(Gtk4State *state) {
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     GtkWidget *title = gtk_label_new("Audio Control");
@@ -4692,7 +4967,6 @@ static GtkWidget *gtk4_build_audio_tab(Gtk4State *state) {
     GtkWidget *bt_grid = gtk_grid_new();
     GtkWidget *details_scroll = gtk_scrolled_window_new();
     GtkWidget *details = gtk_text_view_new();
-    GtkWidget *apply = gtk_button_new_with_label("Apply Volume");
     GtkWidget *minus = gtk_button_new_with_label("-5%");
     GtkWidget *plus = gtk_button_new_with_label("+5%");
     GtkWidget *mute = gtk_button_new_with_label("Mute / Unmute");
@@ -4711,39 +4985,51 @@ static GtkWidget *gtk4_build_audio_tab(Gtk4State *state) {
     GtkWidget *bt_recover = gtk_button_new_with_label("Fix Headset Now");
     GtkWidget *bt_status = gtk_button_new_with_label("BT Status");
     GtkWidget *bt_help = gtk_button_new_with_label("Mic Help");
-    GtkWidget *mic_note = gtk_label_new("Audacity, Teams, and browsers record from the current default input. Use External Mic, then Route Audacity / Teams, or leave Auto Mic Route On.");
-    GtkWidget *bt_note = gtk_label_new("LinuxUtilities keeps music in high-quality A2DP, switches to the Sony microphone and call output while recording, then restores music automatically. Use Fix Headset Now if a meeting cannot hear you.");
-    GtkWidget *auto_label = gtk_label_new("AUTOMATIC HEADSET");
-    GtkWidget *input_label = gtk_label_new("INPUT ROUTING");
-    GtkWidget *manual_label = gtk_label_new("LIVE STATUS");
-
+    GtkWidget *manual=gtk_expander_new("Technical details   ·   Devices, routing and troubleshooting");
+    GtkWidget *devices=gtk_button_new_with_label("Pair or connect");
+    GtkWidget *columns=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,12);
+    gtk_box_set_homogeneous(GTK_BOX(columns),TRUE);
+    GtkWidget *bt_panel=settings_card(columns,"BLUETOOTH HEADSET");
+    GtkWidget *mic_panel=settings_card(columns,"MICROPHONE");
+    AudioCards *cards=g_new0(AudioCards,1);
+    cards->app=state;
+    cards->mute=mute;
+    cards->call=bt_mic_mode;
+    cards->music=bt_music_mode;
+    cards->bt_auto[0]=bt_auto_start;
+    cards->bt_auto[1]=bt_auto_stop;
+    cards->mic_auto[0]=mic_auto_start;
+    cards->mic_auto[1]=mic_auto_stop;
+    gtk_widget_set_sensitive(bt_mic_mode,FALSE);
+    gtk_widget_set_sensitive(bt_music_mode,FALSE);
+    gtk_widget_set_visible(bt_auto_stop,FALSE);
+    gtk_widget_set_visible(mic_auto_stop,FALSE);
+    gtk_button_set_label(GTK_BUTTON(mixer),"Open mixer");
+    gtk_widget_set_tooltip_text(mixer,"Choose playback devices and change volume per application.");
+    gtk_widget_set_tooltip_text(refresh,"Read the system volume and refresh connected devices.");
+    gtk_widget_set_tooltip_text(scale,"Adjust output volume. Levels above 100% may distort.");
+    gtk_widget_set_tooltip_text(minus,"Immediately lower the volume by five percentage points.");
+    gtk_widget_set_tooltip_text(plus,"Immediately raise the volume by five percentage points.");
+    g_object_set_data(G_OBJECT(devices),"cmd","blueman-manager");
+    g_signal_connect(devices,"clicked",G_CALLBACK(gtk4_on_utility_clicked),state);
     gtk_widget_set_margin_top(root, 12);
     gtk_widget_set_margin_bottom(root, 12);
     gtk_widget_set_margin_start(root, 12);
     gtk_widget_set_margin_end(root, 12);
     gtk_widget_add_css_class(panel, "lcu-panel");
+    gtk_widget_add_css_class(root,"audio-page");
     gtk_widget_add_css_class(hero, "lcu-audio-hero");
-    gtk_widget_add_css_class(bt_recover, "lcu-primary-action");
-    gtk_widget_add_css_class(auto_label, "lcu-section-label");
-    gtk_widget_add_css_class(input_label, "lcu-section-label");
-    gtk_widget_add_css_class(manual_label, "lcu-section-label");
-    gtk_widget_add_css_class(title, "title-2");
-    gtk_label_set_xalign(GTK_LABEL(title), 0.0f);
-    gtk_label_set_xalign(GTK_LABEL(status), 0.0f);
-    gtk_label_set_xalign(GTK_LABEL(mic_note), 0.0f);
-    gtk_label_set_xalign(GTK_LABEL(bt_note), 0.0f);
-    gtk_label_set_xalign(GTK_LABEL(auto_label), 0.0f);
-    gtk_label_set_xalign(GTK_LABEL(input_label), 0.0f);
-    gtk_label_set_xalign(GTK_LABEL(manual_label), 0.0f);
-    gtk_label_set_wrap(GTK_LABEL(mic_note), TRUE);
-    gtk_label_set_wrap(GTK_LABEL(bt_note), TRUE);
-    gtk_widget_add_css_class(mic_note, "dim-label");
-    gtk_widget_add_css_class(bt_note, "dim-label");
+    gtk_widget_add_css_class(title,"title-2");
+    gtk_label_set_xalign(GTK_LABEL(status),0);
     gtk_widget_add_css_class(scale, "lcu-audio-scale");
     gtk_scale_set_draw_value(GTK_SCALE(scale), TRUE);
-    gtk_range_set_value(GTK_RANGE(scale), 20);
+    g_signal_connect(scale,"value-changed",G_CALLBACK(audio_volume_edited),NULL);
+    gtk_scale_set_digits(GTK_SCALE(scale),0);
+    gtk_scale_set_format_value_func(GTK_SCALE(scale),night_value,NULL,NULL);
+    gtk_grid_set_column_homogeneous(GTK_GRID(mic_grid),TRUE);
     gtk_grid_set_row_spacing(GTK_GRID(mic_grid), 8);
     gtk_grid_set_column_spacing(GTK_GRID(mic_grid), 8);
+    gtk_grid_set_column_homogeneous(GTK_GRID(bt_grid),TRUE);
     gtk_grid_set_row_spacing(GTK_GRID(bt_grid), 8);
     gtk_grid_set_column_spacing(GTK_GRID(bt_grid), 8);
     gtk_widget_set_vexpand(details_scroll, TRUE);
@@ -4756,47 +5042,84 @@ static GtkWidget *gtk4_build_audio_tab(Gtk4State *state) {
     gtk_text_view_set_monospace(GTK_TEXT_VIEW(details), TRUE);
     gtk_widget_set_focusable(details, FALSE);
 
-    gtk_box_append(GTK_BOX(buttons), apply);
     gtk_box_append(GTK_BOX(buttons), minus);
     gtk_box_append(GTK_BOX(buttons), plus);
     gtk_box_append(GTK_BOX(buttons), mute);
     gtk_box_append(GTK_BOX(buttons), refresh);
     gtk_box_append(GTK_BOX(buttons), mixer);
-    gtk_grid_attach(GTK_GRID(mic_grid), mic_external, 0, 0, 1, 1);
-    gtk_grid_attach(GTK_GRID(mic_grid), mic_internal, 1, 0, 1, 1);
-    gtk_grid_attach(GTK_GRID(mic_grid), mic_route_recorders, 2, 0, 1, 1);
-    gtk_grid_attach(GTK_GRID(mic_grid), mic_auto_start, 0, 1, 1, 1);
-    gtk_grid_attach(GTK_GRID(mic_grid), mic_auto_stop, 1, 1, 1, 1);
-    gtk_grid_attach(GTK_GRID(mic_grid), mic_status, 2, 1, 1, 1);
-    gtk_grid_attach(GTK_GRID(bt_grid), bt_auto_start, 0, 0, 1, 1);
-    gtk_grid_attach(GTK_GRID(bt_grid), bt_auto_stop, 1, 0, 1, 1);
-    gtk_grid_attach(GTK_GRID(bt_grid), bt_recover, 2, 0, 1, 1);
-    gtk_grid_attach(GTK_GRID(bt_grid), bt_mic_mode, 0, 1, 1, 1);
-    gtk_grid_attach(GTK_GRID(bt_grid), bt_music_mode, 1, 1, 1, 1);
-    gtk_grid_attach(GTK_GRID(bt_grid), bt_status, 2, 1, 1, 1);
-    gtk_grid_attach(GTK_GRID(bt_grid), bt_help, 2, 2, 1, 1);
-
-    gtk_box_append(GTK_BOX(hero), status);
-    gtk_box_append(GTK_BOX(hero), scale);
-    gtk_box_append(GTK_BOX(hero), buttons);
-    gtk_box_append(GTK_BOX(panel), hero);
-    gtk_box_append(GTK_BOX(panel), auto_label);
-    gtk_box_append(GTK_BOX(panel), bt_grid);
-    gtk_box_append(GTK_BOX(panel), bt_note);
-    gtk_box_append(GTK_BOX(panel), input_label);
-    gtk_box_append(GTK_BOX(panel), mic_grid);
-    gtk_box_append(GTK_BOX(panel), mic_note);
-    gtk_box_append(GTK_BOX(panel), manual_label);
-    gtk_box_append(GTK_BOX(panel), details_scroll);
-    gtk_box_append(GTK_BOX(root), title);
-    gtk_box_append(GTK_BOX(root), panel);
-
+    GtkWidget *test=gtk_button_new_with_label("Test sound");
+    g_signal_connect(test,"clicked",G_CALLBACK(audio_test_sound),state);
+    gtk_widget_set_tooltip_text(test,"Play a short chime through the current output");
+    gtk_box_append(GTK_BOX(buttons),test);
+    g_signal_connect(scale,"change-value",G_CALLBACK(volume_gesture),state);
+    for(int i=0;i<2;i++) {
+        /* A wide GtkFlowBox can report zero height for a sparse last row. */
+        cards->routes[i]=gtk_grid_new();
+        gtk_grid_set_column_homogeneous(GTK_GRID(cards->routes[i]),TRUE);
+        gtk_grid_set_column_spacing(GTK_GRID(cards->routes[i]),6);
+        gtk_grid_set_row_spacing(GTK_GRID(cards->routes[i]),6);
+        gtk_widget_set_halign(cards->routes[i],GTK_ALIGN_START);
+        gtk_widget_set_visible(cards->routes[i],FALSE);
+        gtk_widget_add_css_class(cards->routes[i],"audio-routes");
+    }
+    audio_choice(bt_grid,0,devices,"bluetooth-symbolic","Pair or connect","Choose a headset in Bluetooth Manager.");
+    audio_choice(bt_grid,1,bt_mic_mode,"audio-input-microphone-symbolic","Call mode","Use the headset microphone for meetings.");
+    audio_choice(bt_grid,2,bt_music_mode,"audio-headphones-symbolic","Music mode","Use high-quality playback without the headset mic.");
+    audio_choice(bt_grid,3,bt_auto_start,"view-refresh-symbolic","Enable automatic switching","Switch to calls when recording, then restore music.");
+    audio_choice(bt_grid,4,bt_auto_stop,"view-refresh-symbolic","Automatic switching is on","Click to stop switching between calls and music.");
+    audio_choice(mic_grid,0,mic_internal,"audio-input-microphone-symbolic","Use internal microphone","Record with the built-in microphone.");
+    audio_choice(mic_grid,1,mic_external,"audio-input-microphone-symbolic","Use external microphone","Choose an attached microphone for recording.");
+    audio_choice(mic_grid,2,mic_route_recorders,"media-record-symbolic","Update running apps","Move active recordings to the default input.");
+    audio_choice(mic_grid,3,mic_auto_start,"view-refresh-symbolic","Enable automatic routing","Follow an external mic when it is plugged in.");
+    audio_choice(mic_grid,4,mic_auto_stop,"view-refresh-symbolic","Automatic routing is on","Click to stop following external microphones.");
+    GtkWidget *modes=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,6);
+    gtk_box_set_homogeneous(GTK_BOX(modes),TRUE);
+    GtkWidget *mode_buttons[]={bt_music_mode,bt_mic_mode};
+    for(int i=0;i<2;i++){
+        g_object_ref(mode_buttons[i]);
+        gtk_grid_remove(GTK_GRID(bt_grid),mode_buttons[i]);
+        gtk_box_append(GTK_BOX(modes),mode_buttons[i]);
+        g_object_unref(mode_buttons[i]);
+    }
+    gtk_box_append(GTK_BOX(bt_panel),modes);
+    gtk_box_append(GTK_BOX(bt_panel),bt_grid);
+    gtk_box_append(GTK_BOX(mic_panel),cards->routes[1]);
+    gtk_box_append(GTK_BOX(mic_panel),mic_grid);
+    GtkWidget *level_bar=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,8);
+    gtk_widget_set_hexpand(status,TRUE);
+    cards->format=settings_label("","device-hint");
+    gtk_box_append(GTK_BOX(level_bar),status);
+    gtk_box_append(GTK_BOX(level_bar),cards->format);
+    gtk_box_append(GTK_BOX(hero),level_bar);
+    gtk_box_append(GTK_BOX(hero),scale);
+    gtk_box_append(GTK_BOX(hero),buttons);
+    gtk_box_append(GTK_BOX(hero),cards->routes[0]);
+    GtkWidget *tools=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,8);
+    gtk_button_set_label(GTK_BUTTON(bt_status),"Headset report");
+    gtk_button_set_label(GTK_BUTTON(mic_status),"Microphone report");
+    gtk_widget_set_tooltip_text(bt_recover,"Repair headset routing and restart automatic switching.");
+    gtk_box_append(GTK_BOX(tools),bt_recover);
+    gtk_box_append(GTK_BOX(tools),bt_status);
+    gtk_box_append(GTK_BOX(tools),mic_status);
+    gtk_box_append(GTK_BOX(tools),bt_help);
+    gtk_box_append(GTK_BOX(panel),tools);
+    gtk_box_append(GTK_BOX(panel),details_scroll);
+    gtk_expander_set_child(GTK_EXPANDER(manual),panel);
+    gtk_box_append(GTK_BOX(root),title);
+    audio_cards_add(root,cards,details);
+    gtk_box_append(GTK_BOX(root),hero);
+    gtk_box_append(GTK_BOX(root),columns);
+    GtkWidget *repair=gtk_expander_new("Headset recovery    ·    Reconnect, scan or repair Bluetooth");
+    GtkWidget *repair_box=gtk_box_new(GTK_ORIENTATION_VERTICAL,0);
+    headset_controls(state,repair_box);
+    gtk_expander_set_child(GTK_EXPANDER(repair),repair_box);
+    gtk_box_append(GTK_BOX(root),repair);
+    gtk_box_append(GTK_BOX(root),manual);
     state->audio_status = status;
     state->audio_scale = scale;
     state->audio_details = details;
     g_object_set_data(G_OBJECT(minus), "delta", "-5");
     g_object_set_data(G_OBJECT(plus), "delta", "+5");
-    g_signal_connect(apply, "clicked", G_CALLBACK(gtk4_on_audio_apply), state);
     g_signal_connect(minus, "clicked", G_CALLBACK(gtk4_on_audio_adjust), state);
     g_signal_connect(plus, "clicked", G_CALLBACK(gtk4_on_audio_adjust), state);
     g_signal_connect(mute, "clicked", G_CALLBACK(gtk4_on_audio_toggle_mute), state);
@@ -4882,8 +5205,10 @@ static GtkWidget *gtk4_build_storage_tab(Gtk4State *state) {
     gtk_label_set_wrap(GTK_LABEL(samba_note), TRUE);
     gtk_widget_add_css_class(usb_note, "dim-label");
     gtk_widget_add_css_class(samba_note, "dim-label");
+    gtk_grid_set_column_homogeneous(GTK_GRID(usb_grid),TRUE);
     gtk_grid_set_row_spacing(GTK_GRID(usb_grid), 8);
     gtk_grid_set_column_spacing(GTK_GRID(usb_grid), 8);
+    gtk_grid_set_column_homogeneous(GTK_GRID(samba_grid),TRUE);
     gtk_grid_set_row_spacing(GTK_GRID(samba_grid), 8);
     gtk_grid_set_column_spacing(GTK_GRID(samba_grid), 8);
     gtk_widget_set_vexpand(details_scroll, TRUE);
@@ -4911,8 +5236,10 @@ static GtkWidget *gtk4_build_storage_tab(Gtk4State *state) {
     gtk_grid_attach(GTK_GRID(samba_grid), samba_guide, 0, 2, 3, 1);
 
     gtk_box_append(GTK_BOX(panel), status);
+    gtk_box_append(GTK_BOX(panel), settings_label("EXTERNAL DRIVES","lcu-section-label"));
     gtk_box_append(GTK_BOX(panel), usb_grid);
     gtk_box_append(GTK_BOX(panel), usb_note);
+    gtk_box_append(GTK_BOX(panel), settings_label("NETWORK SHARES","lcu-section-label"));
     gtk_box_append(GTK_BOX(panel), samba_grid);
     gtk_box_append(GTK_BOX(panel), samba_note);
     gtk_box_append(GTK_BOX(panel), details_scroll);
@@ -4965,9 +5292,9 @@ static GtkWidget *gtk4_build_deps_tab(Gtk4State *state) {
     GtkWidget *title = gtk_label_new("Dependencies");
     GtkWidget *panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     GtkWidget *status = gtk_label_new("Dependency checks unavailable.");
-    GtkWidget *note = gtk_label_new("This view mirrors make deps-check-build and make deps-check-runtime so you can see missing tools like pavucontrol, blueman, rofi, and redshift without leaving the app.");
+    GtkWidget *note = gtk_label_new("Check the tools needed to build and run LinuxUtilities.");
     GtkWidget *install_note = gtk_label_new("Common runtime install:\nsudo apt install pavucontrol rofi playerctl redshift network-manager-gnome blueman picom flameshot x11-xserver-utils xserver-xorg-input-wacom gromit-mpx xdotool xvfb");
-    GtkWidget *build_note = gtk_label_new("Build deps:\nsudo apt install build-essential pkg-config libx11-dev libxext-dev libxfixes-dev libxrender-dev libcairo2-dev libgtk-4-dev");
+    GtkWidget *build_note = gtk_label_new("Build deps:\nsudo apt install build-essential pkg-config libx11-dev libxext-dev libxfixes-dev libxrender-dev libcairo2-dev libgtk-4-dev libxrandr-dev");
     GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget *refresh = gtk_button_new_with_label("Refresh Checks");
     GtkWidget *setup_doc = gtk_button_new_with_label("Open Setup Doc");
@@ -5006,8 +5333,14 @@ static GtkWidget *gtk4_build_deps_tab(Gtk4State *state) {
     gtk_box_append(GTK_BOX(buttons), setup_doc);
     gtk_box_append(GTK_BOX(panel), status);
     gtk_box_append(GTK_BOX(panel), note);
-    gtk_box_append(GTK_BOX(panel), install_note);
-    gtk_box_append(GTK_BOX(panel), build_note);
+    GtkWidget *instructions = gtk_expander_new("Installation commands");
+    GtkWidget *packages = gtk_box_new(GTK_ORIENTATION_VERTICAL,8);
+    gtk_label_set_selectable(GTK_LABEL(install_note),TRUE);
+    gtk_label_set_selectable(GTK_LABEL(build_note),TRUE);
+    gtk_box_append(GTK_BOX(packages), install_note);
+    gtk_box_append(GTK_BOX(packages), build_note);
+    gtk_expander_set_child(GTK_EXPANDER(instructions),packages);
+    gtk_box_append(GTK_BOX(panel),instructions);
     gtk_box_append(GTK_BOX(panel), buttons);
     gtk_box_append(GTK_BOX(panel), details_scroll);
     gtk_box_append(GTK_BOX(root), title);
@@ -5027,7 +5360,7 @@ static GtkWidget *gtk4_build_deps_tab(Gtk4State *state) {
 static GtkWidget *gtk4_build_connectivity_tab(Gtk4State *state) {
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
     GtkWidget *title = gtk_label_new("Connectivity");
-    GtkWidget *intro = gtk_label_new("NetworkManager, BlueZ, PipeWire and Tailscale remain the system authorities. This panel provides one clear operational surface above them.");
+    GtkWidget *intro = gtk_label_new("Select a card to see connections, change power or manage devices.");
     GtkWidget *grid = gtk_grid_new();
     gchar *cmd_bt_refresh = gtk4_repo_shell(state, "./scripts/bluetooth_refresh.sh refresh");
     gchar *cmd_audio_recover = gtk4_repo_shell(state, "./scripts/audio_bt_profile.sh recover");
@@ -5075,17 +5408,22 @@ static GtkWidget *gtk4_build_connectivity_tab(Gtk4State *state) {
 
     gtk_box_append(GTK_BOX(root), title);
     gtk_box_append(GTK_BOX(root), intro);
-    gtk_box_append(GTK_BOX(root), grid);
+    gtk_grid_set_column_homogeneous(GTK_GRID(grid),TRUE);
+    radio_cards(state,root);
+    GtkWidget *advanced=gtk_expander_new("More tools   ·   Bluetooth repair, Tailscale, diagnostics and audio");
+    gtk_expander_set_child(GTK_EXPANDER(advanced),grid);
+    gtk_box_append(GTK_BOX(root),advanced);
     g_free(cmd_bt_refresh);
     g_free(cmd_audio_recover);
     (void)terminal;
     return root;
 }
 
+#include "utility_catalog.h"
 static GtkWidget *gtk4_build_utilities_tab(Gtk4State *state) {
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     GtkWidget *title = gtk_label_new("Utilities");
-    GtkWidget *subtitle = gtk_label_new("Fast launch pad for daily Linux tools, overlays, and animation helpers.");
+    GtkWidget *subtitle = gtk_label_new("Find desktop tools, presentation controls and animation helpers.");
     GtkWidget *scroll = gtk_scrolled_window_new();
     GtkWidget *grid = gtk_grid_new();
     gchar *launch_q = g_shell_quote(state->launch_dir ? state->launch_dir : ".");
@@ -5213,6 +5551,8 @@ static GtkWidget *gtk4_build_utilities_tab(Gtk4State *state) {
 
     gtk_box_append(GTK_BOX(root), title);
     gtk_box_append(GTK_BOX(root), subtitle);
+    gtk_grid_set_column_homogeneous(GTK_GRID(grid),TRUE);
+    utility_catalog(state->window,root,grid,buttons);
     gtk_box_append(GTK_BOX(root), scroll);
 
     g_free(launch_q);
@@ -5243,10 +5583,11 @@ static GtkWidget *gtk4_build_utilities_tab(Gtk4State *state) {
     return root;
 }
 
+#include "shortcut_guide.h"
 static GtkWidget *gtk4_build_shortcuts_tab(Gtk4State *state) {
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
-    GtkWidget *title = gtk_label_new("Shortcut Playbook");
-    GtkWidget *subtitle = gtk_label_new("Rendered keymaps for presenter flow, capture flow, and workspace commands.");
+    GtkWidget *title = gtk_label_new("Keyboard shortcuts");
+    GtkWidget *subtitle = gtk_label_new("Start = Super = Mod4     ·     Ctrl + wheel to zoom     ·     Ctrl + 0 to reset");
     GtkWidget *panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     GtkWidget *scroller = gtk_scrolled_window_new();
     GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -5275,7 +5616,8 @@ static GtkWidget *gtk4_build_shortcuts_tab(Gtk4State *state) {
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroller), content);
 
     if (g_file_get_contents(file, &contents, &len, NULL) && contents && len > 0) {
-        gtk4_shortcuts_append_markdown_widget(content, contents);
+        const char *first_group = strstr(contents,"\n## ");
+        gtk4_shortcuts_append_markdown_widget(content,first_group ? first_group+1 : contents);
     } else {
         gtk4_shortcuts_append_markdown_widget(
             content,
@@ -5287,6 +5629,7 @@ static GtkWidget *gtk4_build_shortcuts_tab(Gtk4State *state) {
     gtk_box_append(GTK_BOX(panel), scroller);
     gtk_box_append(GTK_BOX(root), title);
     gtk_box_append(GTK_BOX(root), subtitle);
+    guide_toolbar(root,content,scroller,state->window);
     gtk_box_append(GTK_BOX(root), panel);
     g_free(file);
     g_free(contents);
@@ -5325,10 +5668,12 @@ static void gtk4_on_editor_save_svg_clicked(GtkButton *button, gpointer user_dat
 
 static void gtk4_on_editor_stroke_changed(GtkRange *range, gpointer user_data) {
     Gtk4State *state = user_data;
+    if (state->prop_sync) return;
     if (!state || !range) {
         return;
     }
     state->editor_stroke_width = gtk_range_get_value(range);
+    studio_apply(state,range);
 }
 
 static void gtk4_on_editor_color_clicked(GtkButton *button, gpointer user_data) {
@@ -5336,6 +5681,7 @@ static void gtk4_on_editor_color_clicked(GtkButton *button, gpointer user_data) 
     const gchar *hex = g_object_get_data(G_OBJECT(button), "color-hex");
     const gchar *name = g_object_get_data(G_OBJECT(button), "color-name");
     gtk4_set_editor_color(state, hex ? hex : "#ef5b5b", name ? name : "Custom");
+    studio_apply(state,NULL);
 }
 
 static void gtk4_on_refresh_clicked(GtkButton *button, gpointer user_data) {
@@ -5423,6 +5769,26 @@ static gboolean gtk4_on_window_key(GtkEventControllerKey *controller,
         return FALSE;
     }
 
+    GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(app->window));
+    for (GtkWidget *target = focus; target; target = gtk_widget_get_parent(target)) {
+        if (GTK_IS_EDITABLE(target) || GTK_IS_TEXT_VIEW(target)) {
+            return FALSE;
+        }
+    }
+    if ((state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK)) == 0 &&
+        (keyval == GDK_KEY_i || keyval == GDK_KEY_I)) {
+        gtk4_copy_selected_payload(app, TRUE);
+        return TRUE;
+    }
+
+    if ((state & GDK_CONTROL_MASK) && !(state & (GDK_ALT_MASK | GDK_SUPER_MASK))) {
+        switch (gdk_keyval_to_lower(keyval)) {
+            case GDK_KEY_v: studio_paste(NULL,app); return TRUE;
+            case GDK_KEY_c: studio_copy(NULL,app); return TRUE;
+            case GDK_KEY_y: studio_redo(NULL,app); return TRUE;
+            case GDK_KEY_z: if (state & GDK_SHIFT_MASK) { studio_redo(NULL,app); return TRUE; } break;
+        }
+    }
     if ((state & GDK_CONTROL_MASK) && (keyval == GDK_KEY_a || keyval == GDK_KEY_A)) {
         for (GtkWidget *child = gtk_widget_get_first_child(app->thumb_flow); child; child = gtk_widget_get_next_sibling(child)) {
             if (GTK_IS_FLOW_BOX_CHILD(child)) {
@@ -5469,11 +5835,23 @@ static gboolean gtk4_on_window_key(GtkEventControllerKey *controller,
         return TRUE;
     }
     if (keyval == GDK_KEY_Escape) {
+        if (app->selected_mark || app->dragging) {
+            studio_deselect(app);
+            return TRUE;
+        }
         gtk_flow_box_unselect_all(GTK_FLOW_BOX(app->thumb_flow));
         gtk4_update_selection_ui(app);
         return TRUE;
     }
     if (keyval == GDK_KEY_Delete || keyval == GDK_KEY_KP_Delete) {
+        if (app->selected_mark) {
+            studio_record(app,NULL);
+            Gtk4Mark *target=app->selected_mark;
+            studio_deselect(app);
+            g_ptr_array_remove(app->marks,target);
+            return TRUE;
+        }
+        if (!focus || (focus!=app->thumb_flow && !gtk_widget_is_ancestor(focus,app->thumb_flow))) return TRUE;
         gtk4_delete_selected(app);
         gtk4_reload(app);
         gtk4_clear_editor(app);
@@ -5483,6 +5861,25 @@ static gboolean gtk4_on_window_key(GtkEventControllerKey *controller,
     return FALSE;
 }
 
+static GtkWidget *studio_menu(const char *label, GtkWidget *body) {
+    GtkWidget *button = gtk_menu_button_new();
+    GtkWidget *popup = gtk_popover_new();
+    gtk_widget_add_css_class(body, "studio-menu");
+    gtk_menu_button_set_label(GTK_MENU_BUTTON(button), label);
+    gtk_popover_set_child(GTK_POPOVER(popup), body);
+    gtk_menu_button_set_popover(GTK_MENU_BUTTON(button), popup);
+    return button;
+}
+
+static void studio_zoom_by(GtkButton *button, gpointer data) {
+    Gtk4State *s = data;
+    if (!s->editor_pixbuf) return;
+    s->zoom_factor = CLAMP(s->zoom_factor * (g_object_get_data(G_OBJECT(button),"plus") ? 1.25 : .8), .1, 8.);
+    g_autofree char *label = g_strdup_printf("%.0f%%", s->zoom_factor*100);
+    gtk_button_set_label(GTK_BUTTON(s->studio_zoom),label);
+    gtk_widget_queue_draw(s->editor_area);
+}
+
 static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     static const char *thumb_presets[] = { "Small", "Medium", "Large", NULL };
     static const char *thumb_columns[] = { "2 / row", "4 / row", "6 / row", "8 / row", NULL };
@@ -5490,13 +5887,23 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     GtkWidget *title = gtk_label_new("Screenshot Studio");
     GtkWidget *toolbar = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    GtkWidget *toolbar_actions = gtk_flow_box_new();
-    GtkWidget *btn_capture = gtk_button_new_with_label("Capture New");
+    GtkWidget *toolbar_actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *btn_capture = gtk_button_new_with_label("Capture region");
+    GtkWidget *paste = gtk_button_new_with_label("Paste image");
+    GtkWidget *copy = gtk_button_new_with_label("Copy image");
+    GtkWidget *redo = gtk_button_new_with_label("Redo");
+    gtk_widget_set_tooltip_text(paste,"Ctrl+V   Save clipboard image to Screenshots");
+    gtk_widget_set_tooltip_text(copy,"Ctrl+C   Copy full-resolution image and annotations");
+    g_signal_connect(copy,"clicked",G_CALLBACK(studio_copy),state);
+    g_signal_connect(paste,"clicked",G_CALLBACK(studio_paste),state);
+    g_signal_connect(redo,"clicked",G_CALLBACK(studio_redo),state);
+    gtk_widget_add_css_class(root,"studio");
+    gtk_widget_add_css_class(copy,"lcu-primary-action");
     GtkWidget *btn_edit = gtk_button_new_with_label("Edit Selected");
     GtkWidget *btn_refresh = gtk_button_new_with_label("Refresh");
     GtkWidget *btn_open_folder = gtk_button_new_with_label("Open Folder");
     GtkWidget *btn_copy_paths = gtk_button_new_with_label("Copy Path(s)");
-    GtkWidget *btn_copy_prompt = gtk_button_new_with_label("Copy Prompt");
+    GtkWidget *btn_copy_prompt = gtk_button_new_with_label("Copy Prompt  ·  I");
     GtkWidget *btn_delete = gtk_button_new_with_label("Delete Selected");
     GtkWidget *search = gtk_search_entry_new();
     GtkWidget *split = gtk_paned_new(GTK_ORIENTATION_VERTICAL);
@@ -5515,10 +5922,10 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     GtkWidget *btn_zoom_reset = gtk_button_new_with_label("Fit 100%");
     GtkWidget *tool_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget *tool_row_scroller = gtk_scrolled_window_new();
-    GtkWidget *quick_styles_scroller = gtk_scrolled_window_new();
-    GtkWidget *quick_styles_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    GtkWidget *style_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *style_label = gtk_label_new("Style");
+    GtkWidget *quick_styles_scroller = gtk_box_new(GTK_ORIENTATION_VERTICAL,8);
+    GtkWidget *quick_styles_row = gtk_flow_box_new();
+    GtkWidget *style_row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 7);
+    GtkWidget *style_label = gtk_label_new("Stroke & color");
     GtkWidget *stroke_label = gtk_label_new("Stroke");
     GtkWidget *stroke_scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 1.0, 14.0, 1.0);
     GtkWidget *color_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -5527,9 +5934,7 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     GtkWidget *editor_status = gtk_label_new("Editor ready.");
     GtkWidget *editor_dock = gtk_scrolled_window_new();
     GtkWidget *editor_dock_body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    GtkWidget *dock_title = gtk_label_new("Actions");
-    GtkWidget *dock_capture = gtk_button_new_with_label("Capture");
-    GtkWidget *dock_edit = gtk_button_new_with_label("Edit Selected");
+    GtkWidget *dock_title = gtk_label_new("Quick presets");
     GtkWidget *dock_undo = gtk_button_new_with_label("Undo");
     GtkWidget *dock_clear = gtk_button_new_with_label("Clear");
     GtkWidget *dock_save_png = gtk_button_new_with_label("Save Annotated Copy");
@@ -5631,8 +6036,8 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     gtk_paned_set_wide_handle(GTK_PANED(split), TRUE);
     gtk_paned_set_wide_handle(GTK_PANED(studio_shell), TRUE);
     gtk_paned_set_resize_start_child(GTK_PANED(split), TRUE);
-    gtk_paned_set_resize_end_child(GTK_PANED(split), TRUE);
-    gtk_paned_set_shrink_start_child(GTK_PANED(split), TRUE);
+    gtk_paned_set_resize_end_child(GTK_PANED(split), FALSE);
+    gtk_paned_set_shrink_start_child(GTK_PANED(split), FALSE);
     gtk_paned_set_shrink_end_child(GTK_PANED(split), TRUE);
     gtk_paned_set_resize_start_child(GTK_PANED(studio_shell), TRUE);
     gtk_paned_set_resize_end_child(GTK_PANED(studio_shell), FALSE);
@@ -5664,10 +6069,8 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     gtk_label_set_wrap(GTK_LABEL(dock_help), TRUE);
     gtk_widget_set_hexpand(browser_box, TRUE);
     gtk_widget_set_vexpand(browser_box, TRUE);
-    gtk_widget_set_size_request(browser_box, -1, 220);
-    gtk_widget_set_tooltip_text(split, "Drag the horizontal divider to resize editor and thumbnail browser.");
-    gtk_widget_set_tooltip_text(studio_shell, "Drag the vertical divider to resize canvas and properties dock.");
-    gtk_widget_set_tooltip_text(btn_toggle_thumbs, "Animate collapse/expand of thumbnail pane.");
+    gtk_widget_set_size_request(browser_box, -1, 100);
+    gtk_widget_set_tooltip_text(btn_toggle_thumbs, "Hide or show the capture gallery. Drag the divider to resize it.");
     gtk_scale_set_draw_value(GTK_SCALE(thumb_size_scale), TRUE);
     gtk_widget_set_hexpand(thumb_size_scale, TRUE);
     gtk_drop_down_set_selected(GTK_DROP_DOWN(thumb_preset_dropdown), 1);
@@ -5680,21 +6083,45 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     gtk_editable_set_text(GTK_EDITABLE(search), "");
     gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(search), "Filter thumbnails by filename...");
     gtk_widget_set_hexpand(search, TRUE);
-    gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(toolbar_actions), GTK_SELECTION_NONE);
-    gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(toolbar_actions), FALSE);
-    gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(toolbar_actions), 2);
-    gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(toolbar_actions), 8);
-    gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(toolbar_actions), 6);
-    gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(toolbar_actions), 6);
-    gtk_flow_box_insert(GTK_FLOW_BOX(toolbar_actions), btn_capture, -1);
-    gtk_flow_box_insert(GTK_FLOW_BOX(toolbar_actions), btn_edit, -1);
-    gtk_flow_box_insert(GTK_FLOW_BOX(toolbar_actions), btn_open_folder, -1);
-    gtk_flow_box_insert(GTK_FLOW_BOX(toolbar_actions), btn_copy_paths, -1);
-    gtk_flow_box_insert(GTK_FLOW_BOX(toolbar_actions), btn_copy_prompt, -1);
-    gtk_flow_box_insert(GTK_FLOW_BOX(toolbar_actions), btn_delete, -1);
-    gtk_flow_box_insert(GTK_FLOW_BOX(toolbar_actions), btn_refresh, -1);
+    GtkWidget *brand = gtk_box_new(GTK_ORIENTATION_VERTICAL,2);
+    gtk_widget_set_hexpand(brand,TRUE);
+    gtk_label_set_ellipsize(GTK_LABEL(editor_path),PANGO_ELLIPSIZE_MIDDLE);
+    gtk_label_set_ellipsize(GTK_LABEL(editor_status),PANGO_ELLIPSIZE_END);
+    gtk_label_set_ellipsize(GTK_LABEL(status),PANGO_ELLIPSIZE_MIDDLE);
+    gtk_label_set_ellipsize(GTK_LABEL(selected),PANGO_ELLIPSIZE_END);
+    gtk_widget_add_css_class(editor_path,"studio-meta");
+    gtk_widget_add_css_class(editor_status,"studio-meta");
+    gtk_widget_add_css_class(toolbar,"studio-bar");
+    gtk_box_append(GTK_BOX(brand),title);
+    gtk_box_append(GTK_BOX(brand),editor_path);
+    gtk_box_append(GTK_BOX(toolbar_actions),brand);
+    gtk_widget_add_css_class(btn_capture, "suggested-action");
+    gtk_button_set_label(GTK_BUTTON(btn_capture),"+  Capture");
+    gtk_widget_set_tooltip_text(btn_capture,"Select a region of the screen to capture");
+    gtk_button_set_label(GTK_BUTTON(paste),"Paste");
+    gtk_button_set_label(GTK_BUTTON(dock_save_png),"Save PNG copy    Ctrl+S");
+    gtk_widget_set_tooltip_text(btn_copy_prompt, "Copy selected paths as a prompt to paste into an agent");
+    GtkWidget *exports = gtk_box_new(GTK_ORIENTATION_VERTICAL,5);
+    gtk_box_append(GTK_BOX(exports),dock_save_png);
+    gtk_box_append(GTK_BOX(exports),dock_save_svg);
+    GtkWidget *files = gtk_box_new(GTK_ORIENTATION_VERTICAL,5);
+    GtkWidget *items[] = {btn_open_folder,btn_edit,btn_copy_paths,btn_copy_prompt,btn_delete};
+    for (guint i=0;i<G_N_ELEMENTS(items);i++) gtk_box_append(GTK_BOX(files),items[i]);
+    gtk_widget_add_css_class(btn_delete,"destructive-action");
+    gtk_box_append(GTK_BOX(toolbar_actions),btn_capture);
+    gtk_box_append(GTK_BOX(toolbar_actions),paste);
+    gtk_box_append(GTK_BOX(toolbar_actions),copy);
+    gtk_box_append(GTK_BOX(toolbar_actions),studio_menu("Export",exports));
+    gtk_box_append(GTK_BOX(toolbar_actions),studio_menu("Files",files));
+    GtkWidget *filter_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL,8);
+    gtk_box_append(GTK_BOX(filter_row),status);
+    gtk_widget_set_hexpand(status,TRUE);
+    gtk_box_append(GTK_BOX(filter_row),search);
+    gtk_box_append(GTK_BOX(filter_row),btn_refresh);
     gtk_box_append(GTK_BOX(toolbar), toolbar_actions);
-    gtk_box_append(GTK_BOX(toolbar), search);
+    gtk_box_set_spacing(GTK_BOX(tool_row),2);
+    gtk_widget_set_halign(tool_row, GTK_ALIGN_CENTER);
+    gtk_widget_add_css_class(tool_row,"tool-belt");
 
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(tool_row_scroller), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(tool_row_scroller), tool_row);
@@ -5710,13 +6137,14 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     gtk_flow_box_insert(GTK_FLOW_BOX(editor_top_actions), dock_width_label, -1);
     gtk_flow_box_insert(GTK_FLOW_BOX(editor_top_actions), dock_width_scale, -1);
     gtk_flow_box_insert(GTK_FLOW_BOX(editor_top_actions), dock_preset_dropdown, -1);
-    gtk_flow_box_insert(GTK_FLOW_BOX(editor_top_actions), btn_toggle_styles, -1);
-    gtk_flow_box_insert(GTK_FLOW_BOX(editor_top_actions), btn_toggle_thumbs, -1);
+    gtk_flow_box_insert(GTK_FLOW_BOX(editor_top_actions), btn_toggle_styles,-1);
+    gtk_box_append(GTK_BOX(toolbar_actions), btn_toggle_thumbs);
     gtk_flow_box_insert(GTK_FLOW_BOX(editor_top_actions), btn_thumbs_bigger, -1);
     gtk_flow_box_insert(GTK_FLOW_BOX(editor_top_actions), btn_thumbs_smaller, -1);
-    gtk_flow_box_insert(GTK_FLOW_BOX(editor_top_actions), btn_zoom_reset, -1);
     gtk_box_append(GTK_BOX(editor_top_row), tool_row_scroller);
-    gtk_box_append(GTK_BOX(editor_top_row), editor_top_actions);
+    gtk_widget_set_size_request(editor_top_actions,380,-1);
+    gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(editor_top_actions),3);
+    gtk_box_append(GTK_BOX(toolbar_actions),studio_menu("Layout",editor_top_actions));
 
     gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(thumb_flow), GTK_SELECTION_MULTIPLE);
     gtk_flow_box_set_activate_on_single_click(GTK_FLOW_BOX(thumb_flow), FALSE);
@@ -5729,7 +6157,7 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     gtk_widget_set_focusable(thumb_flow, TRUE);
     gtk_widget_set_tooltip_text(thumb_flow, "Ctrl+A select all, Delete remove selected.");
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(thumb_scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
-    gtk_widget_set_size_request(thumb_scroll, -1, 220);
+    gtk_widget_set_size_request(thumb_scroll, -1, 72);
     gtk_widget_set_vexpand(thumb_scroll, TRUE);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(thumb_scroll), thumb_flow);
 
@@ -5749,8 +6177,9 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     gtk_box_append(GTK_BOX(browser_info), selected);
     gtk_box_append(GTK_BOX(browser_info), thumb_controls);
     gtk_box_append(GTK_BOX(browser_info), paths_scroll);
-    gtk_box_append(GTK_BOX(browser_box), thumb_scroll);
-    gtk_box_append(GTK_BOX(browser_box), browser_info);
+    gtk_box_append(GTK_BOX(filter_row), studio_menu("Gallery",browser_info));
+    gtk_box_append(GTK_BOX(browser_box),filter_row);
+    gtk_box_append(GTK_BOX(browser_box),thumb_scroll);
 
     icons_dir = g_build_filename(state->launch_dir ? state->launch_dir : ".", "assets", "icons", NULL);
     icon_select = g_build_filename(icons_dir, "tool-select.svg", NULL);
@@ -5792,10 +6221,13 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     gtk_box_append(GTK_BOX(tool_row), tool_stamp);
     gtk_widget_set_hexpand(tool_row, TRUE);
 
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(quick_styles_scroller), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(quick_styles_scroller), quick_styles_row);
-    gtk_widget_set_hexpand(quick_styles_scroller, TRUE);
-    gtk_widget_set_size_request(quick_styles_scroller, -1, 112);
+    state->preset_grid = quick_styles_row;
+    gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(quick_styles_row),GTK_SELECTION_NONE);
+    gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(quick_styles_row),3);
+    gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(quick_styles_row),3);
+    gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(quick_styles_row),TRUE);
+    gtk_box_append(GTK_BOX(quick_styles_scroller),dock_title);
+    gtk_box_append(GTK_BOX(quick_styles_scroller),quick_styles_row);
     {
         gchar *style_arrow_classic = NULL;
         gchar *style_arrow_bold = NULL;
@@ -5853,24 +6285,24 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
         qs_text_bold = gtk4_make_quick_style_button("text_bold", "Text Bold", style_text);
         qs_text_outline = gtk4_make_quick_style_button("text_outline", "Text Out", style_text);
 
-        gtk_box_append(GTK_BOX(quick_styles_row), qs_arrow_classic);
-        gtk_box_append(GTK_BOX(quick_styles_row), qs_arrow_bold);
-        gtk_box_append(GTK_BOX(quick_styles_row), qs_arrow_pointer);
-        gtk_box_append(GTK_BOX(quick_styles_row), qs_arrow_dashed);
-        gtk_box_append(GTK_BOX(quick_styles_row), qs_arrow_dotted);
-        gtk_box_append(GTK_BOX(quick_styles_row), qs_arrow_double);
-        gtk_box_append(GTK_BOX(quick_styles_row), qs_callout_red);
-        gtk_box_append(GTK_BOX(quick_styles_row), qs_callout_green);
-        gtk_box_append(GTK_BOX(quick_styles_row), qs_callout_right);
-        gtk_box_append(GTK_BOX(quick_styles_row), qs_callout_highlight);
-        gtk_box_append(GTK_BOX(quick_styles_row), qs_callout_shadow);
-        gtk_box_append(GTK_BOX(quick_styles_row), qs_rect_rounded);
-        gtk_box_append(GTK_BOX(quick_styles_row), qs_rect_shadow);
-        gtk_box_append(GTK_BOX(quick_styles_row), qs_step_badge);
-        gtk_box_append(GTK_BOX(quick_styles_row), qs_step_badge_blue);
-        gtk_box_append(GTK_BOX(quick_styles_row), qs_step_badge_linked);
-        gtk_box_append(GTK_BOX(quick_styles_row), qs_text_bold);
-        gtk_box_append(GTK_BOX(quick_styles_row), qs_text_outline);
+        gtk_flow_box_append(GTK_FLOW_BOX(quick_styles_row), qs_arrow_classic);
+        gtk_flow_box_append(GTK_FLOW_BOX(quick_styles_row), qs_arrow_bold);
+        gtk_flow_box_append(GTK_FLOW_BOX(quick_styles_row), qs_arrow_pointer);
+        gtk_flow_box_append(GTK_FLOW_BOX(quick_styles_row), qs_arrow_dashed);
+        gtk_flow_box_append(GTK_FLOW_BOX(quick_styles_row), qs_arrow_dotted);
+        gtk_flow_box_append(GTK_FLOW_BOX(quick_styles_row), qs_arrow_double);
+        gtk_flow_box_append(GTK_FLOW_BOX(quick_styles_row), qs_callout_red);
+        gtk_flow_box_append(GTK_FLOW_BOX(quick_styles_row), qs_callout_green);
+        gtk_flow_box_append(GTK_FLOW_BOX(quick_styles_row), qs_callout_right);
+        gtk_flow_box_append(GTK_FLOW_BOX(quick_styles_row), qs_callout_highlight);
+        gtk_flow_box_append(GTK_FLOW_BOX(quick_styles_row), qs_callout_shadow);
+        gtk_flow_box_append(GTK_FLOW_BOX(quick_styles_row), qs_rect_rounded);
+        gtk_flow_box_append(GTK_FLOW_BOX(quick_styles_row), qs_rect_shadow);
+        gtk_flow_box_append(GTK_FLOW_BOX(quick_styles_row), qs_step_badge);
+        gtk_flow_box_append(GTK_FLOW_BOX(quick_styles_row), qs_step_badge_blue);
+        gtk_flow_box_append(GTK_FLOW_BOX(quick_styles_row), qs_step_badge_linked);
+        gtk_flow_box_append(GTK_FLOW_BOX(quick_styles_row), qs_text_bold);
+        gtk_flow_box_append(GTK_FLOW_BOX(quick_styles_row), qs_text_outline);
 
         g_free(style_arrow_classic);
         g_free(style_arrow_bold);
@@ -5896,9 +6328,13 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     gtk_scale_set_draw_value(GTK_SCALE(stroke_scale), TRUE);
     gtk_widget_set_hexpand(stroke_scale, TRUE);
     gtk_box_append(GTK_BOX(style_row), style_label);
-    gtk_box_append(GTK_BOX(style_row), stroke_label);
-    gtk_box_append(GTK_BOX(style_row), stroke_scale);
     gtk_box_append(GTK_BOX(style_row), color_row);
+    state->studio_swatches = color_row;
+    GtkWidget *weight = gtk_box_new(GTK_ORIENTATION_HORIZONTAL,8);
+    gtk_box_append(GTK_BOX(weight),stroke_label);
+    gtk_scale_set_value_pos(GTK_SCALE(stroke_scale), GTK_POS_RIGHT);
+    gtk_box_append(GTK_BOX(weight),stroke_scale);
+    gtk_box_append(GTK_BOX(style_row),weight);
     {
         const struct {
             const gchar *name;
@@ -5912,7 +6348,13 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
             { "White", "#f8f9ff", "White" }
         };
         for (guint i = 0; i < G_N_ELEMENTS(colors); i += 1) {
-            GtkWidget *btn = gtk_button_new_with_label(colors[i].label);
+            GtkWidget *btn = gtk_button_new();
+            gtk_widget_set_tooltip_text(btn,colors[i].label);
+            gtk_widget_set_halign(btn,GTK_ALIGN_CENTER);
+            gtk_widget_set_valign(btn,GTK_ALIGN_CENTER);
+            gtk_accessible_update_property(GTK_ACCESSIBLE(btn),GTK_ACCESSIBLE_PROPERTY_LABEL,colors[i].label,-1);
+            gtk_widget_add_css_class(btn,"ink");
+            gtk_widget_add_css_class(btn,colors[i].name);
             g_object_set_data_full(G_OBJECT(btn), "color-hex", g_strdup(colors[i].hex), g_free);
             g_object_set_data_full(G_OBJECT(btn), "color-name", g_strdup(colors[i].name), g_free);
             gtk_box_append(GTK_BOX(color_row), btn);
@@ -5920,11 +6362,15 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
         }
     }
 
+    state->custom_color=gtk_color_button_new();
+    gtk_widget_set_tooltip_text(state->custom_color,"Choose any ink color");
+    gtk_box_append(GTK_BOX(color_row),state->custom_color);
+    g_signal_connect(state->custom_color,"color-set",G_CALLBACK(studio_custom_color),state);
     gtk_stack_set_transition_type(GTK_STACK(props_stack), GTK_STACK_TRANSITION_TYPE_CROSSFADE);
     gtk_stack_set_transition_duration(GTK_STACK(props_stack), 120);
     {
-        GtkWidget *l1 = gtk_label_new("Pick an object to move/inspect.");
-        GtkWidget *l2 = gtk_label_new("Selection mode does not draw.");
+        GtkWidget *l1 = gtk_label_new("Click a mark to edit it.");
+        GtkWidget *l2 = gtk_label_new("Drag a handle to resize.");
         gtk_label_set_xalign(GTK_LABEL(l1), 0.0f);
         gtk_label_set_xalign(GTK_LABEL(l2), 0.0f);
         gtk_box_append(GTK_BOX(props_select), l1);
@@ -6029,9 +6475,11 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
         gtk_label_set_xalign(GTK_LABEL(l2), 0.0f);
         gtk_label_set_xalign(GTK_LABEL(l3), 0.0f);
         gtk_label_set_xalign(GTK_LABEL(l4), 0.0f);
-        gtk_box_append(GTK_BOX(props_text), l1);
-        gtk_box_append(GTK_BOX(props_text), text_entry);
-        gtk_box_append(GTK_BOX(props_text), btn_apply_text);
+        state->caption_row=gtk_box_new(GTK_ORIENTATION_VERTICAL,5);
+        gtk_button_set_label(GTK_BUTTON(btn_apply_text),"Done");
+        gtk_box_append(GTK_BOX(state->caption_row),l1);
+        gtk_box_append(GTK_BOX(state->caption_row),text_entry);
+        gtk_box_append(GTK_BOX(state->caption_row),btn_apply_text);
         gtk_box_append(GTK_BOX(props_text), l2);
         gtk_box_append(GTK_BOX(props_text), font_style_combo);
         gtk_box_append(GTK_BOX(props_text), l3);
@@ -6053,6 +6501,10 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
         gtk_label_set_xalign(GTK_LABEL(step_label), 0.0f);
         gtk_box_append(GTK_BOX(props_stamp), l1);
         gtk_box_append(GTK_BOX(props_stamp), stamp_combo);
+        state->step_start=gtk_spin_button_new_with_range(1,100000,1);
+        gtk_widget_set_tooltip_text(state->step_start,"Number for the next step");
+        g_signal_connect(state->step_start,"value-changed",G_CALLBACK(studio_step_start),state);
+        gtk_box_append(GTK_BOX(props_stamp),state->step_start);
         gtk_box_append(GTK_BOX(props_stamp), auto_step_check);
         gtk_box_append(GTK_BOX(props_stamp), link_step_check);
         gtk_box_append(GTK_BOX(props_stamp), step_label);
@@ -6066,32 +6518,79 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     gtk_stack_add_named(GTK_STACK(props_stack), props_text, "text");
     gtk_stack_add_named(GTK_STACK(props_stack), props_stamp, "stamp");
 
+    gtk_widget_set_focusable(editor_area,TRUE);
     gtk_widget_set_hexpand(editor_area, TRUE);
     gtk_widget_set_vexpand(editor_area, TRUE);
-    gtk_widget_set_size_request(editor_area, -1, 320);
+    gtk_widget_set_size_request(editor_area, -1, 230);
     gtk_widget_add_css_class(editor_area, "lcu-surface");
     gtk_box_append(GTK_BOX(editor_box), editor_top_row);
-    gtk_box_append(GTK_BOX(editor_box), quick_styles_scroller);
-    gtk_box_append(GTK_BOX(editor_box), style_row);
-    gtk_box_append(GTK_BOX(editor_box), editor_path);
+
     gtk_box_append(GTK_BOX(editor_box), editor_area);
-    gtk_box_append(GTK_BOX(editor_box), editor_status);
     gtk_widget_set_hexpand(editor_box, TRUE);
     gtk_widget_set_vexpand(editor_box, TRUE);
 
-    gtk_widget_set_size_request(editor_dock, 280, -1);
+    gtk_widget_set_size_request(editor_dock, 270, -1);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(editor_dock), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(editor_dock), editor_dock_body);
-    gtk_box_append(GTK_BOX(editor_dock_body), dock_title);
-    gtk_box_append(GTK_BOX(editor_dock_body), dock_capture);
-    gtk_box_append(GTK_BOX(editor_dock_body), dock_edit);
-    gtk_box_append(GTK_BOX(editor_dock_body), dock_undo);
-    gtk_box_append(GTK_BOX(editor_dock_body), dock_clear);
-    gtk_box_append(GTK_BOX(editor_dock_body), dock_save_png);
-    gtk_box_append(GTK_BOX(editor_dock_body), dock_save_svg);
+    GtkWidget *zoom_out = gtk_button_new_with_label("−");
+    GtkWidget *zoom_in = gtk_button_new_with_label("+");
+    state->studio_zoom = btn_zoom_reset;
+    gtk_widget_set_tooltip_text(btn_zoom_reset,"Fit image to canvas · Ctrl+wheel to zoom");
+    gtk_widget_set_tooltip_text(zoom_out,"Zoom out");
+    gtk_widget_set_tooltip_text(zoom_in,"Zoom in");
+    g_object_set_data(G_OBJECT(zoom_in),"plus",GINT_TO_POINTER(1));
+    g_signal_connect(zoom_in,"clicked",G_CALLBACK(studio_zoom_by),state);
+    g_signal_connect(zoom_out,"clicked",G_CALLBACK(studio_zoom_by),state);
+    gtk_box_append(GTK_BOX(tool_row),gtk_separator_new(GTK_ORIENTATION_VERTICAL));
+    gtk_button_set_icon_name(GTK_BUTTON(dock_undo),"edit-undo-symbolic");
+    gtk_button_set_icon_name(GTK_BUTTON(redo),"edit-redo-symbolic");
+    gtk_widget_set_tooltip_text(dock_undo,"Undo · Ctrl+Z");
+    gtk_widget_set_tooltip_text(redo,"Redo · Ctrl+Shift+Z");
+    gtk_box_append(GTK_BOX(tool_row),dock_undo);
+    gtk_box_append(GTK_BOX(tool_row),redo);
+    GtkWidget *foot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL,4);
+    gtk_widget_set_hexpand(editor_status,TRUE);
+    gtk_box_append(GTK_BOX(foot),editor_status);
+    GtkWidget *help=gtk_label_new("1  Select     2  Arrow     3  Line     4  Rectangle     5  Callout     6  Text     7  Step\n\nShift + drag    Snap lines and arrows to 45°\nAlt + click    Sample the original image color\nDouble-click a selected label to edit it\nEsc    Deselect       Delete    Remove annotation\nCtrl + Z    Undo       Ctrl + Shift + Z    Redo\nCtrl + C    Copy image       Ctrl + S    Export PNG");
+    gtk_label_set_xalign(GTK_LABEL(help),0);
+    gtk_box_append(GTK_BOX(foot),studio_menu("Shortcuts",help));
+    gtk_box_append(GTK_BOX(foot),zoom_out);
+    gtk_box_append(GTK_BOX(foot),btn_zoom_reset);
+    gtk_box_append(GTK_BOX(foot),zoom_in);
+    gtk_box_append(GTK_BOX(editor_box),foot);
+    gtk_widget_add_css_class(editor_dock_body,"studio-inspector");
+    gtk_widget_add_css_class(dock_title,"inspector-label");
+    gtk_widget_add_css_class(props_title,"inspector-label");
+    gtk_widget_add_css_class(style_label,"inspector-label");
+    gtk_stack_set_vhomogeneous(GTK_STACK(props_stack),FALSE);
+    gtk_box_append(GTK_BOX(editor_dock_body),state->caption_row);
+    GtkWidget *presets=gtk_expander_new("Quick presets");
+    gtk_expander_set_expanded(GTK_EXPANDER(presets),TRUE);
+    gtk_widget_set_visible(dock_title,FALSE);
+    gtk_expander_set_child(GTK_EXPANDER(presets),quick_styles_scroller);
+    gtk_box_append(GTK_BOX(editor_dock_body),presets);
+    gtk_box_append(GTK_BOX(editor_dock_body),style_row);
+    gtk_button_set_label(GTK_BUTTON(dock_clear),"Clear annotations");
+    const char *effects[]={"Rectangle","Blur region","Solid cover",NULL};
+    state->effect_menu=gtk_drop_down_new_from_strings(effects);
+    state->editor_blur=14;
+    state->blur_scale=gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL,3,48,1);
+    gtk_scale_set_draw_value(GTK_SCALE(state->blur_scale),TRUE);
+    gtk_widget_set_visible(state->blur_scale,FALSE);
+    gtk_widget_set_tooltip_text(state->blur_scale,"Blur strength");
+    gtk_box_append(GTK_BOX(editor_dock_body),settings_label("Shape, blur & cover","inspector-label"));
+    gtk_box_append(GTK_BOX(editor_dock_body),state->effect_menu);
+    gtk_box_append(GTK_BOX(editor_dock_body),state->blur_scale);
+    g_signal_connect(state->effect_menu,"notify::selected",G_CALLBACK(studio_effect_change),state);
+    g_signal_connect(state->blur_scale,"value-changed",G_CALLBACK(studio_blur_change),state);
     gtk_box_append(GTK_BOX(editor_dock_body), props_sep);
     gtk_box_append(GTK_BOX(editor_dock_body), props_title);
     gtk_box_append(GTK_BOX(editor_dock_body), props_stack);
+    GtkWidget *save_style=gtk_button_new_with_label("Save style defaults");
+    gtk_widget_set_tooltip_text(save_style,"Keep ink, stroke, arrow size, angle, shadow and blur for the next launch");
+    g_signal_connect(save_style,"clicked",G_CALLBACK(studio_save_style),state);
+    gtk_box_append(GTK_BOX(editor_dock_body),save_style);
+    gtk_box_append(GTK_BOX(editor_dock_body),dock_clear);
     gtk_box_append(GTK_BOX(editor_dock_body), dock_help);
 
     gtk_paned_set_start_child(GTK_PANED(studio_shell), editor_box);
@@ -6112,10 +6611,8 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     gtk_widget_set_hexpand(split, TRUE);
     gtk_widget_set_vexpand(split, TRUE);
 
-    gtk_box_append(GTK_BOX(root), title);
     gtk_box_append(GTK_BOX(root), toolbar);
     gtk_box_append(GTK_BOX(root), split);
-    gtk_box_append(GTK_BOX(root), status);
 
     state->status_label = status;
     state->selected_label = selected;
@@ -6138,7 +6635,7 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     state->editor_stroke_scale = stroke_scale;
     state->editor_props_stack = props_stack;
     state->editor_props_title = props_title;
-    state->editor_styles_scroller = quick_styles_scroller;
+    state->editor_styles_scroller = presets;
     state->editor_style_row = style_row;
     state->editor_browser_box = browser_box;
     state->editor_split = split;
@@ -6177,6 +6674,7 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     state->step_label = step_label;
     state->active_tool = GTK4_TOOL_ARROW;
     state->zoom_factor = 1.0;
+    if (state->studio_zoom) gtk_button_set_label(GTK_BUTTON(state->studio_zoom),"Fit");
     state->editor_stroke_width = 4.0;
     state->editor_arrow_style = GTK4_ARROW_STYLE_CLASSIC;
     state->editor_arrow_head_size = 16.0;
@@ -6204,7 +6702,7 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     state->editor_next_step = 1;
     gtk4_set_thumb_preview_width(state, state->thumb_preview_width > 0 ? state->thumb_preview_width : 170);
     gtk4_set_thumb_columns(state, state->thumb_columns > 0 ? state->thumb_columns : 8);
-    gdk_rgba_parse(&state->editor_color, "#ef5b5b");
+    gtk4_set_editor_color(state,"#ef5b5b",NULL);
     gtk4_apply_dock_layout(state);
     gtk4_apply_editor_panel_visibility(state);
 
@@ -6223,17 +6721,11 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     g_signal_connect(btn_thumbs_bigger, "clicked", G_CALLBACK(gtk4_on_thumb_region_bigger), state);
     g_signal_connect(btn_thumbs_smaller, "clicked", G_CALLBACK(gtk4_on_thumb_region_smaller), state);
     g_signal_connect(btn_zoom_reset, "clicked", G_CALLBACK(gtk4_on_zoom_reset_clicked), state);
-    g_signal_connect(dock_capture, "clicked", G_CALLBACK(gtk4_on_capture_clicked), state);
-    g_signal_connect(dock_edit, "clicked", G_CALLBACK(gtk4_on_edit_selected_clicked), state);
     g_signal_connect(dock_undo, "clicked", G_CALLBACK(gtk4_on_editor_undo_clicked), state);
     g_signal_connect(dock_clear, "clicked", G_CALLBACK(gtk4_on_editor_clear_clicked), state);
     g_signal_connect(dock_save_png, "clicked", G_CALLBACK(gtk4_on_editor_save_png_clicked), state);
     g_signal_connect(dock_save_svg, "clicked", G_CALLBACK(gtk4_on_editor_save_svg_clicked), state);
     g_signal_connect(stroke_scale, "value-changed", G_CALLBACK(gtk4_on_editor_stroke_changed), state);
-    g_signal_connect(stroke_scale, "value-changed", G_CALLBACK(gtk4_on_line_props_changed), state);
-    g_signal_connect(stroke_scale, "value-changed", G_CALLBACK(gtk4_on_arrow_props_changed), state);
-    g_signal_connect(stroke_scale, "value-changed", G_CALLBACK(gtk4_on_rect_props_changed), state);
-    g_signal_connect(stroke_scale, "value-changed", G_CALLBACK(gtk4_on_callout_props_changed), state);
     g_signal_connect(search, "changed", G_CALLBACK(gtk4_on_search_changed), state);
     g_signal_connect(thumb_size_scale, "value-changed", G_CALLBACK(gtk4_on_thumb_size_changed), state);
     g_signal_connect(thumb_preset_dropdown, "notify::selected", G_CALLBACK(gtk4_on_thumb_preset_selected), state);
@@ -6272,6 +6764,7 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     g_signal_connect(auto_step_check, "toggled", G_CALLBACK(gtk4_on_stamp_props_changed), state);
     g_signal_connect(link_step_check, "toggled", G_CALLBACK(gtk4_on_stamp_props_changed), state);
     g_signal_connect(btn_apply_text, "clicked", G_CALLBACK(gtk4_on_apply_text_clicked), state);
+    g_signal_connect(text_entry,"changed",G_CALLBACK(studio_caption_changed),state);
     g_signal_connect(text_entry, "activate", G_CALLBACK(gtk4_on_apply_text_clicked), state);
     g_signal_connect(qs_arrow_classic, "clicked", G_CALLBACK(gtk4_on_quick_style_clicked), state);
     g_signal_connect(qs_arrow_bold, "clicked", G_CALLBACK(gtk4_on_quick_style_clicked), state);
@@ -6308,11 +6801,15 @@ static GtkWidget *gtk4_build_screenshots_tab(Gtk4State *state) {
     gtk_widget_add_controller(editor_area, scroll);
 
     key = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(key,GTK_PHASE_CAPTURE);
     g_signal_connect(key, "key-pressed", G_CALLBACK(gtk4_on_window_key), state);
     gtk_widget_add_controller(state->window, key);
 
+    studio_load_style(state);
     gtk4_update_properties_panel(state);
+    state->prop_sync=TRUE;
     gtk4_sync_editor_property_widgets(state);
+    state->prop_sync=FALSE;
 
     return root;
 }
@@ -6371,10 +6868,13 @@ static void gtk4_on_notebook_switch_page(GtkNotebook *notebook,
                                          guint page_num,
                                          gpointer user_data) {
     Gtk4State *state = user_data;
-    const gchar *tab_text = gtk_notebook_get_tab_label_text(notebook, page);
-    gchar *msg = g_strdup_printf("Active tab: %s (%u)", tab_text ? tab_text : "unknown", page_num);
+    GtkWidget *tab = gtk_notebook_get_tab_label(notebook, page);
+    const gchar *tab_text = tab ? g_object_get_data(G_OBJECT(tab), "panel-name") : NULL;
+    gchar *msg = g_strdup_printf("%s", tab_text ? tab_text : "Ready");
     gtk4_set_global_status(state, msg);
     gtk4_start_page_fade(state, page);
+    if (gtk_notebook_get_current_page(notebook) == state->screenshots_page) gtk_window_set_focus(GTK_WINDOW(state->window),NULL);
+    if ((gint)page_num == state->audio_page) audio_volume_read(state);
     if (state &&
         (gint)page_num == state->screenshots_page &&
         !state->screenshots_loaded &&
@@ -6384,11 +6884,798 @@ static void gtk4_on_notebook_switch_page(GtkNotebook *notebook,
     g_free(msg);
 }
 
+static gboolean gtk4_accessibility_has_program(const gchar *name) {
+    gchar *path = g_find_program_in_path(name);
+    gboolean available = path != NULL;
+    g_free(path);
+    return available;
+}
+
+static const gchar *gtk4_accessibility_entry_text(GtkWidget *entry) {
+    return entry ? gtk_editable_get_text(GTK_EDITABLE(entry)) : "";
+}
+
+static gchar *gtk4_accessibility_default_audio_name(const gchar *target) {
+    gchar *argv[] = {"wpctl", "inspect", (gchar *)target, NULL};
+    gchar *output = NULL;
+    gint status = 0;
+    if (!g_spawn_sync(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL,
+                      &output, NULL, &status, NULL) || !g_spawn_check_wait_status(status, NULL)) {
+        g_free(output);
+        return g_strdup("not available");
+    }
+    const gchar *start = g_strstr_len(output, -1, "node.description = \"");
+    if (!start) {
+        g_free(output);
+        return g_strdup("not available");
+    }
+    start += strlen("node.description = \"");
+    const gchar *end = strchr(start, '"');
+    gchar *name = end ? g_strndup(start, end - start) : g_strdup("not available");
+    g_free(output);
+    return name;
+}
+
+static void gtk4_accessibility_refresh(Gtk4State *state) {
+    const gchar *cke_root = gtk4_accessibility_entry_text(state->accessibility_cke_entry);
+    const gchar *repo_root = gtk4_accessibility_entry_text(state->accessibility_repo_entry);
+    gchar *runner = g_build_filename(cke_root, "version", "v8", "scripts", "run_whisper_v8.py", NULL);
+    gchar *cke_python = g_build_filename(cke_root, ".venv", "bin", "python", NULL);
+    gchar *voice_script = g_build_filename(state->launch_dir, "scripts", "voice_agent.py", NULL);
+    gchar *model_dir = g_build_filename(g_get_home_dir(), ".cache", "ck-engine-v8", "models", "whisper-base-local", NULL);
+    gboolean cke_found = g_file_test(runner, G_FILE_TEST_IS_REGULAR);
+    gboolean python_found = g_file_test(cke_python, G_FILE_TEST_IS_REGULAR);
+    gboolean model_found = g_file_test(model_dir, G_FILE_TEST_IS_DIR);
+    gboolean script_found = g_file_test(voice_script, G_FILE_TEST_IS_REGULAR);
+    gboolean repo_found = g_file_test(repo_root, G_FILE_TEST_IS_DIR);
+    gboolean codex_found = gtk4_accessibility_has_program("codex");
+    gboolean mic_found = gtk4_accessibility_has_program("pw-record");
+    gboolean tts_found = gtk4_accessibility_has_program("spd-say");
+    gboolean terminal_found = gtk4_accessibility_has_program("terminator");
+    gchar *source_name = gtk4_accessibility_default_audio_name("@DEFAULT_AUDIO_SOURCE@");
+    gchar *sink_name = gtk4_accessibility_default_audio_name("@DEFAULT_AUDIO_SINK@");
+    gchar *source_lower = g_ascii_strdown(source_name, -1);
+    gchar *sink_lower = g_ascii_strdown(sink_name, -1);
+    gboolean headset_output = strstr(sink_lower, "wh-") || strstr(sink_lower, "sony") || strstr(sink_lower, "bluez");
+    gboolean headset_input = strstr(source_lower, "wh-") || strstr(source_lower, "sony") || strstr(source_lower, "bluez");
+    const gchar *route_warning = headset_output && !headset_input
+        ? "Warning: headset output is active, but the microphone is not the headset."
+        : "Check microphone playback before sending a request.";
+    gchar *status = g_strdup_printf(
+        "CKE Whisper runner: %s  |  Python environment: %s  |  Whisper Base cache: %s\n"
+        "Codex: %s  |  Recorder: %s  |  Speech: %s  |  Terminal: %s\n"
+        "Microphone: %s\nSpeaker: %s\n"
+        "Voice script: %s  |  Agent project: %s\n"
+        "%s\n%s",
+        cke_found ? "found" : "missing", python_found ? "found" : "missing",
+        model_found ? "found" : "not prepared",
+        codex_found ? "found" : "missing", mic_found ? "found" : "missing",
+        tts_found ? "found" : "missing", terminal_found ? "found" : "missing",
+        source_name, sink_name,
+        script_found ? "found" : "missing", repo_found ? "found" : "missing",
+        route_warning,
+        model_found ? "A cached model may still need compilation on first use."
+                    : "First CKE voice run may download and compile Whisper Base.");
+    gtk_label_set_text(GTK_LABEL(state->accessibility_status), status);
+    g_free(status);
+    g_free(source_name);
+    g_free(sink_name);
+    g_free(source_lower);
+    g_free(sink_lower);
+    g_free(model_dir);
+    g_free(cke_python);
+    g_free(voice_script);
+    g_free(runner);
+}
+
+static void gtk4_on_accessibility_refresh(GtkButton *button, gpointer user_data) {
+    (void)button;
+    gtk4_accessibility_refresh(user_data);
+}
+
+static void gtk4_on_accessibility_audio(GtkButton *button, gpointer user_data) {
+    Gtk4State *state = user_data;
+    (void)button;
+    gtk_notebook_set_current_page(GTK_NOTEBOOK(state->notebook), state->audio_page);
+}
+
+static void gtk4_on_accessibility_shells(GtkButton *button, gpointer user_data) {
+    Gtk4State *state = user_data;
+    gchar *script = g_build_filename(state->launch_dir, "scripts", "voice_terminator_targets.py", NULL);
+    gchar *argv[] = {"python3", script, "--focused-window", "--tsv", NULL};
+    gchar *output = NULL;
+    gint status = 0;
+    (void)button;
+    if (!g_spawn_sync(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL,
+                      &output, NULL, &status, NULL)) {
+        gtk_label_set_text(GTK_LABEL(state->accessibility_shells), "Cannot list Terminator shells.");
+    } else {
+        if (g_spawn_check_wait_status(status, NULL)) {
+            GtkWidget *child;
+            while ((child = gtk_widget_get_first_child(state->accessibility_shell_list))) {
+                gtk_list_box_remove(GTK_LIST_BOX(state->accessibility_shell_list), child);
+            }
+            gchar **lines = g_strsplit(output ? output : "", "\n", -1);
+            guint count = 0;
+            gchar *previous_group = NULL;
+            for (guint i = 0; lines[i]; i++) {
+                gchar **fields = g_strsplit(lines[i], "\t", 5);
+                if (g_strv_length(fields) == 5) {
+                    if (g_strcmp0(previous_group, fields[2]) != 0) {
+                        GtkWidget *group_row = gtk_list_box_row_new();
+                        GtkWidget *group_label = gtk_label_new(fields[2]);
+                        gtk_label_set_xalign(GTK_LABEL(group_label), 0.0f);
+                        gtk_widget_add_css_class(group_label, "lcu-access-window");
+                        gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(group_row), group_label);
+                        gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(group_row), FALSE);
+                        gtk_list_box_append(GTK_LIST_BOX(state->accessibility_shell_list), group_row);
+                        g_free(previous_group);
+                        previous_group = g_strdup(fields[2]);
+                    }
+                    gchar *label = g_strdup(fields[3]);
+                    GtkWidget *row = gtk_list_box_row_new();
+                    GtkWidget *row_label = gtk_label_new(label);
+                    gtk_label_set_xalign(GTK_LABEL(row_label), 0.0f);
+                    gtk_label_set_wrap(GTK_LABEL(row_label), TRUE);
+                    gtk_widget_set_margin_top(row_label, 6);
+                    gtk_widget_set_margin_bottom(row_label, 6);
+                    gtk_widget_set_margin_start(row_label, 10);
+                    gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), row_label);
+                    g_object_set_data_full(G_OBJECT(row), "terminal-id", g_strdup(fields[1]), g_free);
+                    gtk_list_box_append(GTK_LIST_BOX(state->accessibility_shell_list), row);
+                    if (g_strcmp0(fields[4], "1") == 0) {
+                        gtk_list_box_select_row(GTK_LIST_BOX(state->accessibility_shell_list), GTK_LIST_BOX_ROW(row));
+                    }
+                    g_free(label);
+                    count++;
+                }
+                g_strfreev(fields);
+            }
+            g_free(previous_group);
+            g_strfreev(lines);
+            gchar *summary = g_strdup_printf("%u panes in the focused Terminator window. Pane names are not physical positions.", count);
+            gtk_label_set_text(GTK_LABEL(state->accessibility_shells),
+                               count ? summary : "No Terminator panes found in the focused window.");
+            g_free(summary);
+        } else {
+            gtk4_set_global_status(state, "Terminator shell discovery is unavailable.");
+        }
+    }
+    g_free(output);
+    g_free(script);
+}
+
+static void gtk4_on_accessibility_shell_selected(GtkListBox *list, GtkListBoxRow *row,
+                                                  gpointer user_data) {
+    Gtk4State *state = user_data;
+    (void)list;
+    if (!row) return;
+    const gchar *id = g_object_get_data(G_OBJECT(row), "terminal-id");
+    GtkWidget *child = gtk_list_box_row_get_child(row);
+    const gchar *label = gtk_label_get_text(GTK_LABEL(child));
+    gchar *detail = g_strdup_printf("Selected: %s\nTerminator pane ID: %s\nVisual selection only; no command has been sent.",
+                                    label, id ? id : "unknown");
+    gtk_label_set_text(GTK_LABEL(state->accessibility_selected_shell), detail);
+    g_free(detail);
+}
+
+static void gtk4_on_accessibility_send_pane_text(GtkButton *button, gpointer user_data) {
+    Gtk4State *state = user_data;
+    GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(state->accessibility_shell_list));
+    const gchar *message = gtk_editable_get_text(GTK_EDITABLE(state->accessibility_pane_message));
+    (void)button;
+    if (!row) {
+        gtk_label_set_text(GTK_LABEL(state->accessibility_pane_status), "Select a pane first.");
+        return;
+    }
+    if (!message || !*message || strlen(message) > 4096) {
+        gtk_label_set_text(GTK_LABEL(state->accessibility_pane_status), "Enter 1 to 4096 bytes of text.");
+        return;
+    }
+    const gchar *id = g_object_get_data(G_OBJECT(row), "terminal-id");
+    gchar *script = g_build_filename(state->launch_dir, "scripts", "voice_pane_bridge.py", NULL);
+    const gchar *argv[] = {"python3", script, "send", "--uuid", id, NULL};
+    GError *error = NULL;
+    GSubprocess *process = g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDIN_PIPE |
+                                             G_SUBPROCESS_FLAGS_STDOUT_PIPE |
+                                             G_SUBPROCESS_FLAGS_STDERR_PIPE, &error);
+    if (!process) {
+        gtk_label_set_text(GTK_LABEL(state->accessibility_pane_status), "Could not start pane bridge.");
+        g_clear_error(&error);
+        g_free(script);
+        return;
+    }
+    gchar *output = NULL;
+    gchar *errors = NULL;
+    gboolean finished = g_subprocess_communicate_utf8(process, message, NULL, &output, &errors, &error);
+    if (finished && g_subprocess_get_successful(process) && output &&
+        g_strcmp0(g_strstrip(output), "RECEIVED") == 0) {
+        gtk_label_set_text(GTK_LABEL(state->accessibility_pane_status),
+                           "Delivered to this pane's receiver. Text was not executed or sent to Codex.");
+        gtk_editable_set_text(GTK_EDITABLE(state->accessibility_pane_message), "");
+    } else {
+        gtk_label_set_text(GTK_LABEL(state->accessibility_pane_status),
+                           "Not delivered. Start the pane receiver in the selected Terminator shell first.");
+    }
+    g_clear_error(&error);
+    g_free(output);
+    g_free(errors);
+    g_object_unref(process);
+    g_free(script);
+}
+
+static void gtk4_on_accessibility_gamepad_probe(GtkButton *button, gpointer user_data) {
+    Gtk4State *state = user_data;
+    gchar *script = g_build_filename(state->launch_dir, "scripts", "voice_agent.py", NULL);
+    gchar *argv[] = {"terminator", "-T", "Gamepad button probe", "-x", "python3", script,
+                     "--gamepad-probe", NULL};
+    (void)button;
+    if (g_file_test(script, G_FILE_TEST_IS_REGULAR) &&
+        g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL)) {
+        gtk4_set_global_status(state, "Press the intended talk button in the probe window; enter its number below.");
+    } else {
+        gtk4_set_global_status(state, "Could not start the gamepad button probe.");
+    }
+    g_free(script);
+}
+
+static void gtk4_on_accessibility_mic_check(GtkButton *button, gpointer user_data) {
+    Gtk4State *state = user_data;
+    gchar *script = g_build_filename(state->launch_dir, "scripts", "voice_microphone_check.py", NULL);
+    gchar *argv[] = {"terminator", "-T", "Microphone check", "-x", "python3", script, NULL};
+    (void)button;
+    if (g_file_test(script, G_FILE_TEST_IS_REGULAR) &&
+        g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL)) {
+        gtk4_set_global_status(state, "Microphone check opened. Press Enter there to record and replay four seconds.");
+    } else {
+        gtk4_set_global_status(state, "Could not start the microphone check.");
+    }
+    g_free(script);
+}
+
+static void gtk4_on_accessibility_launch(GtkButton *button, gpointer user_data) {
+    Gtk4State *state = user_data;
+    const gchar *mode = g_object_get_data(G_OBJECT(button), "voice-mode");
+    const gchar *cke_root = gtk4_accessibility_entry_text(state->accessibility_cke_entry);
+    const gchar *repo_root = gtk4_accessibility_entry_text(state->accessibility_repo_entry);
+    const gchar *button_number = gtk4_accessibility_entry_text(state->accessibility_gamepad_entry);
+    gboolean voice = g_strcmp0(mode, "voice") == 0;
+    gchar *script = g_build_filename(state->launch_dir, "scripts", "voice_agent.py", NULL);
+    gchar *runner = g_build_filename(cke_root, "version", "v8", "scripts", "run_whisper_v8.py", NULL);
+    gchar *cke_python = g_build_filename(cke_root, ".venv", "bin", "python", NULL);
+    gchar *argv[] = {"terminator", "-T", "LinuxUtilities Voice Agent", "-x", "python3",
+                     script, "--repo", (gchar *)repo_root, "--cke", (gchar *)cke_root,
+                     NULL, NULL, NULL};
+    GError *error = NULL;
+
+    if (voice && button_number[0]) {
+        gchar *end = NULL;
+        gint64 parsed = g_ascii_strtoll(button_number, &end, 10);
+        if (!end || *end || parsed < 0 || parsed > 31) {
+            gtk4_set_global_status(state, "Gamepad talk button must be a number from 0 to 31.");
+            g_free(runner);
+            g_free(cke_python);
+            g_free(script);
+            return;
+        }
+        argv[10] = "--gamepad-ptt-button";
+        argv[11] = (gchar *)button_number;
+    } else if (!voice) {
+        argv[10] = "--typed";
+    }
+
+    gtk4_accessibility_refresh(state);
+    if (!g_file_test(script, G_FILE_TEST_IS_REGULAR) ||
+        !g_file_test(repo_root, G_FILE_TEST_IS_DIR) ||
+        !gtk4_accessibility_has_program("codex") ||
+        !gtk4_accessibility_has_program("terminator") ||
+        !gtk4_accessibility_has_program("python3") ||
+        (voice && (!g_file_test(runner, G_FILE_TEST_IS_REGULAR) ||
+                   !g_file_test(cke_python, G_FILE_TEST_IS_REGULAR) ||
+                   !gtk4_accessibility_has_program("pw-record") ||
+                   !gtk4_accessibility_has_program("spd-say")))) {
+        gtk4_set_global_status(state, "Missing requirement. Check Accessibility status before launching.");
+        g_free(runner);
+        g_free(cke_python);
+        g_free(script);
+        return;
+    }
+    if (!g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &error)) {
+        gchar *message = g_strdup_printf("Voice Agent launch failed: %s", error->message);
+        gtk4_set_global_status(state, message);
+        g_free(message);
+        g_clear_error(&error);
+    } else {
+        gtk4_set_global_status(state, voice ? "CKE voice loop opened in Terminator."
+                                             : "Typed fallback opened in Terminator.");
+    }
+    g_free(runner);
+    g_free(cke_python);
+    g_free(script);
+}
+
+static guint32 gtk4_voice_deck_u32(const guint8 *bytes) {
+    return (guint32)bytes[0] | ((guint32)bytes[1] << 8) |
+           ((guint32)bytes[2] << 16) | ((guint32)bytes[3] << 24);
+}
+
+static gboolean gtk4_voice_deck_read_wave(Gtk4State *state) {
+    gchar *contents = NULL;
+    gsize length = 0;
+    if (!state->voice_deck_path ||
+        !g_file_get_contents(state->voice_deck_path, &contents, &length, NULL) ||
+        length < 44 || memcmp(contents, "RIFF", 4) || memcmp(contents + 8, "WAVE", 4)) {
+        g_free(contents);
+        return FALSE;
+    }
+
+    const guint8 *bytes = (const guint8 *)contents;
+    gsize data_start = 0;
+    for (gsize offset = 12; offset + 8 <= MIN(length, (gsize)4096); ) {
+        guint32 chunk_size = gtk4_voice_deck_u32(bytes + offset + 4);
+        if (!memcmp(bytes + offset, "data", 4)) {
+            data_start = offset + 8;
+            break;
+        }
+        gsize next = offset + 8 + (gsize)chunk_size + (chunk_size & 1);
+        if (next <= offset || next > length) break;
+        offset = next;
+    }
+    if (!data_start || data_start >= length) {
+        g_free(contents);
+        return FALSE;
+    }
+
+    gsize samples = (length - data_start) / 2;
+    state->voice_deck_duration = (gdouble)samples / 16000.0;
+    for (guint bar = 0; bar < VOICE_DECK_BARS; bar++) {
+        gsize first = (samples * bar) / VOICE_DECK_BARS;
+        gsize last = (samples * (bar + 1)) / VOICE_DECK_BARS;
+        gint peak = 0;
+        for (gsize sample = first; sample < last; sample++) {
+            gsize offset = data_start + sample * 2;
+            gint value = (gint16)((guint16)bytes[offset] | ((guint16)bytes[offset + 1] << 8));
+            peak = MAX(peak, ABS(value));
+        }
+        state->voice_deck_levels[bar] = sqrt(MIN(1.0, (gdouble)peak / 22000.0));
+    }
+    gtk_widget_queue_draw(state->voice_deck_wave);
+    g_free(contents);
+    return TRUE;
+}
+
+static void gtk4_voice_deck_draw(GtkDrawingArea *area, cairo_t *cr,
+                                 gint width, gint height, gpointer user_data) {
+    Gtk4State *state = user_data;
+    (void)area;
+    cairo_set_source_rgb(cr, 0.035, 0.11, 0.15);
+    cairo_paint(cr);
+    cairo_set_source_rgba(cr, 0.55, 0.84, 0.81, 0.22);
+    cairo_set_line_width(cr, 1);
+    cairo_move_to(cr, 0, height / 2.0);
+    cairo_line_to(cr, width, height / 2.0);
+    cairo_stroke(cr);
+
+    gdouble bar_space = (gdouble)width / VOICE_DECK_BARS;
+    for (guint i = 0; i < VOICE_DECK_BARS; i++) {
+        gdouble level = state->voice_deck_levels[i];
+        if (level < 0.01) continue;
+        gdouble bar_height = MIN(height - 10.0, 5.0 + level * (height - 14.0));
+        gboolean played = state->voice_deck_player &&
+                          (gdouble)i / VOICE_DECK_BARS < state->voice_deck_progress;
+        if (played) cairo_set_source_rgb(cr, 0.98, 0.72, 0.42);
+        else cairo_set_source_rgb(cr, 0.48, 0.85, 0.81);
+        cairo_rectangle(cr, i * bar_space + 2.0, (height - bar_height) / 2.0,
+                        MAX(2.0, bar_space - 4.0), bar_height);
+        cairo_fill(cr);
+    }
+}
+
+static void gtk4_voice_deck_stop_process(GSubprocess **process, gboolean graceful) {
+    if (!*process) return;
+    if (graceful) g_subprocess_send_signal(*process, SIGINT);
+    else g_subprocess_force_exit(*process);
+    g_subprocess_wait(*process, NULL, NULL);
+    g_clear_object(process);
+}
+
+static gboolean gtk4_voice_deck_tick(gpointer user_data) {
+    Gtk4State *state = user_data;
+    gdouble elapsed = (g_get_monotonic_time() - state->voice_deck_started_us) / 1000000.0;
+    if (state->voice_deck_recorder) {
+        gtk4_voice_deck_read_wave(state);
+        if (!g_subprocess_get_identifier(state->voice_deck_recorder)) {
+            gtk4_voice_deck_stop_process(&state->voice_deck_recorder, FALSE);
+            gtk_label_set_text(GTK_LABEL(state->voice_deck_status),
+                               "Recorder stopped unexpectedly. Check the microphone and try again.");
+            gtk_widget_set_sensitive(state->voice_deck_record, TRUE);
+            gtk_widget_set_sensitive(state->voice_deck_stop, FALSE);
+            gtk_widget_set_sensitive(state->voice_deck_play, state->voice_deck_duration >= 0.1);
+            state->voice_deck_tick_id = 0;
+            return G_SOURCE_REMOVE;
+        }
+        gchar *status = g_strdup_printf("Recording  %02d:%02d  |  local preview only",
+                                        (gint)elapsed / 60, (gint)elapsed % 60);
+        gtk_label_set_text(GTK_LABEL(state->voice_deck_status), status);
+        g_free(status);
+        if (elapsed >= 60.0) {
+            gtk4_voice_deck_stop_process(&state->voice_deck_recorder, TRUE);
+            gtk4_voice_deck_read_wave(state);
+            gtk_label_set_text(GTK_LABEL(state->voice_deck_status), "Recording stopped at the 60-second limit. Nothing was sent.");
+            gtk_widget_set_sensitive(state->voice_deck_record, TRUE);
+            gtk_widget_set_sensitive(state->voice_deck_stop, FALSE);
+            gtk_widget_set_sensitive(state->voice_deck_play, state->voice_deck_duration >= 0.1);
+            state->voice_deck_tick_id = 0;
+            return G_SOURCE_REMOVE;
+        }
+    } else if (state->voice_deck_player) {
+        state->voice_deck_progress = MIN(1.0, elapsed / MAX(0.1, state->voice_deck_duration));
+        gtk_widget_queue_draw(state->voice_deck_wave);
+        gboolean exited = !g_subprocess_get_identifier(state->voice_deck_player);
+        if (exited || elapsed >= state->voice_deck_duration + 1.0) {
+            gboolean successful = FALSE;
+            if (exited) {
+                g_subprocess_wait(state->voice_deck_player, NULL, NULL);
+                successful = g_subprocess_get_successful(state->voice_deck_player);
+                g_clear_object(&state->voice_deck_player);
+            } else {
+                gtk4_voice_deck_stop_process(&state->voice_deck_player, FALSE);
+            }
+            gtk_label_set_text(GTK_LABEL(state->voice_deck_status),
+                               successful ? "Replay finished. Recording stayed on this device."
+                                          : "Playback stopped early. Check the speaker and try again.");
+            gtk_widget_set_sensitive(state->voice_deck_record, TRUE);
+            gtk_widget_set_sensitive(state->voice_deck_stop, FALSE);
+            gtk_widget_set_sensitive(state->voice_deck_play, TRUE);
+            state->voice_deck_tick_id = 0;
+            return G_SOURCE_REMOVE;
+        }
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static void gtk4_voice_deck_stop(GtkButton *button, gpointer user_data) {
+    Gtk4State *state = user_data;
+    (void)button;
+    if (state->voice_deck_recorder) {
+        gtk4_voice_deck_stop_process(&state->voice_deck_recorder, TRUE);
+        gtk4_voice_deck_read_wave(state);
+        gchar *status = state->voice_deck_duration >= 0.1
+            ? g_strdup_printf("Captured %.1f seconds. Replay locally or start the separate Voice Agent.",
+                              state->voice_deck_duration)
+            : g_strdup("No usable audio was captured. Check the microphone and try again.");
+        gtk_label_set_text(GTK_LABEL(state->voice_deck_status), status);
+        g_free(status);
+    } else if (state->voice_deck_player) {
+        gtk4_voice_deck_stop_process(&state->voice_deck_player, FALSE);
+        gtk_label_set_text(GTK_LABEL(state->voice_deck_status), "Replay stopped. Nothing was sent.");
+    }
+    if (state->voice_deck_tick_id) {
+        g_source_remove(state->voice_deck_tick_id);
+        state->voice_deck_tick_id = 0;
+    }
+    gtk_widget_set_sensitive(state->voice_deck_record, TRUE);
+    gtk_widget_set_sensitive(state->voice_deck_stop, FALSE);
+    gtk_widget_set_sensitive(state->voice_deck_play, state->voice_deck_duration >= 0.1);
+    state->voice_deck_progress = 0;
+    gtk_widget_queue_draw(state->voice_deck_wave);
+}
+
+static void gtk4_voice_deck_record(GtkButton *button, gpointer user_data) {
+    Gtk4State *state = user_data;
+    (void)button;
+    if (state->voice_deck_recorder || state->voice_deck_player) return;
+    if (!gtk4_accessibility_has_program("pw-record")) {
+        gtk_label_set_text(GTK_LABEL(state->voice_deck_status), "Recorder unavailable: install PipeWire pw-record.");
+        return;
+    }
+    if (!state->voice_deck_dir) {
+        gchar *dir_template = g_build_filename(g_get_user_runtime_dir(),
+                                                "linuxutilities-voice-XXXXXX", NULL);
+        if (g_mkdtemp(dir_template)) {
+            state->voice_deck_dir = dir_template;
+            state->voice_deck_path = g_build_filename(state->voice_deck_dir, "preview.wav", NULL);
+        } else {
+            g_free(dir_template);
+        }
+    }
+    if (!state->voice_deck_path) {
+        gtk_label_set_text(GTK_LABEL(state->voice_deck_status), "Could not create private recording storage.");
+        return;
+    }
+    g_unlink(state->voice_deck_path);
+    gchar *argv[] = {"pw-record", "--rate", "16000", "--channels", "1",
+                     "--format", "s16", state->voice_deck_path, NULL};
+    GError *error = NULL;
+    state->voice_deck_recorder = g_subprocess_newv((const gchar * const *)argv,
+                                                   G_SUBPROCESS_FLAGS_STDERR_SILENCE, &error);
+    if (!state->voice_deck_recorder) {
+        gtk_label_set_text(GTK_LABEL(state->voice_deck_status), "Microphone recording could not start.");
+        g_clear_error(&error);
+        return;
+    }
+    memset(state->voice_deck_levels, 0, sizeof(state->voice_deck_levels));
+    state->voice_deck_duration = 0;
+    state->voice_deck_progress = 0;
+    state->voice_deck_started_us = g_get_monotonic_time();
+    state->voice_deck_tick_id = g_timeout_add(100, gtk4_voice_deck_tick, state);
+    gtk_label_set_text(GTK_LABEL(state->voice_deck_status), "Recording  00:00  |  local preview only");
+    gtk_widget_set_sensitive(state->voice_deck_record, FALSE);
+    gtk_widget_set_sensitive(state->voice_deck_stop, TRUE);
+    gtk_widget_set_sensitive(state->voice_deck_play, FALSE);
+    gtk_widget_queue_draw(state->voice_deck_wave);
+}
+
+static void gtk4_voice_deck_play(GtkButton *button, gpointer user_data) {
+    Gtk4State *state = user_data;
+    (void)button;
+    if (state->voice_deck_recorder || state->voice_deck_player ||
+        state->voice_deck_duration < 0.1) return;
+    if (!gtk4_accessibility_has_program("pw-play")) {
+        gtk_label_set_text(GTK_LABEL(state->voice_deck_status), "Playback unavailable: install PipeWire pw-play.");
+        return;
+    }
+    const gchar *argv[] = {"pw-play", state->voice_deck_path, NULL};
+    GError *error = NULL;
+    state->voice_deck_player = g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDERR_SILENCE, &error);
+    if (!state->voice_deck_player) {
+        gtk_label_set_text(GTK_LABEL(state->voice_deck_status), "Could not play the recording.");
+        g_clear_error(&error);
+        return;
+    }
+    state->voice_deck_started_us = g_get_monotonic_time();
+    state->voice_deck_progress = 0;
+    state->voice_deck_tick_id = g_timeout_add(100, gtk4_voice_deck_tick, state);
+    gtk_label_set_text(GTK_LABEL(state->voice_deck_status), "Replaying local recording. Stop is available.");
+    gtk_widget_set_sensitive(state->voice_deck_record, FALSE);
+    gtk_widget_set_sensitive(state->voice_deck_stop, TRUE);
+    gtk_widget_set_sensitive(state->voice_deck_play, FALSE);
+}
+
+static GtkWidget *gtk4_build_accessibility_tab(Gtk4State *state) {
+    GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    GtkWidget *deck = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    GtkWidget *deck_header = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
+    GtkWidget *deck_controls = gtk_flow_box_new();
+    GtkWidget *deck_title = gtk_label_new("VOICE DECK  /  LOCAL PREVIEW");
+    GtkWidget *deck_status = gtk_label_new("Ready. Record a short microphone check; nothing is sent to an agent.");
+    GtkWidget *deck_note = gtk_label_new("Real microphone waveform. Your Voice Agent still opens separately in Terminator.");
+    GtkWidget *deck_wave = gtk_drawing_area_new();
+    GtkWidget *deck_record = gtk_button_new_with_label("Record");
+    GtkWidget *deck_stop = gtk_button_new_with_label("Stop");
+    GtkWidget *deck_play = gtk_button_new_with_label("Replay");
+    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    GtkWidget *panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    GtkWidget *target_panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    GtkWidget *send_panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    GtkWidget *diagnostics = gtk_expander_new("Advanced: pane delivery test");
+    GtkWidget *page_scroller = gtk_scrolled_window_new();
+    GtkWidget *runtime_expander = gtk_expander_new("Audio and agent settings");
+    GtkWidget *flow = gtk_grid_new();
+    GtkWidget *flow_scan = gtk_label_new("1  Preview microphone");
+    GtkWidget *flow_select = gtk_label_new("2  Open Voice Agent");
+    GtkWidget *flow_text = gtk_label_new("3  Review transcript there");
+    GtkWidget *flow_voice = gtk_label_new("4  Hear the answer");
+    GtkWidget *title = gtk_label_new("Accessibility / Voice Agent");
+    GtkWidget *runtime_heading = gtk_label_new("VOICE RUNTIME");
+    GtkWidget *target_heading = gtk_label_new("01  CHOOSE A TERMINATOR PANE");
+    GtkWidget *send_heading = gtk_label_new("02  TEST TEXT DELIVERY");
+    GtkWidget *intro = gtk_label_new("Super + V starts dictation. Press F3 to toggle spoken replies or Super + Shift + V for an update.");
+    GtkWidget *cke_label = gtk_label_new("CKE checkout");
+    GtkWidget *repo_label = gtk_label_new("Voice agent project (new Codex session)");
+    GtkWidget *gamepad_label = gtk_label_new("Gamepad push-to-talk button number (optional)");
+    GtkWidget *gamepad_entry = gtk_entry_new();
+    GtkWidget *shells = gtk_label_new("Refresh to discover Terminator windows and panes. The voice agent currently opens a separate read-only Codex session.");
+    GtkWidget *shell_list = gtk_list_box_new();
+    GtkWidget *selected_shell = gtk_label_new("No pane selected.");
+    GtkWidget *pane_message = gtk_entry_new();
+    GtkWidget *pane_send = gtk_button_new_with_label("Send text to selected pane receiver");
+    GtkWidget *pane_status = gtk_label_new("To test delivery, run the pane receiver inside a Terminator shell first. This does not message Codex.");
+    GtkWidget *pane_help = gtk_label_new("");
+    GtkWidget *shell_scroller = gtk_scrolled_window_new();
+    GtkWidget *cke_entry = gtk_entry_new();
+    GtkWidget *repo_entry = gtk_entry_new();
+    GtkWidget *status = gtk_label_new("");
+    GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *tools = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *refresh = gtk_button_new_with_label("Check runtimes");
+    GtkWidget *voice = gtk_button_new_with_label("Open Voice Agent");
+    GtkWidget *basic = gtk_button_new_with_label("Start basic typed");
+    GtkWidget *audio = gtk_button_new_with_label("Open Audio setup");
+    GtkWidget *mic_check = gtk_button_new_with_label("Test microphone");
+    GtkWidget *probe = gtk_button_new_with_label("Find gamepad button");
+    GtkWidget *read_shells = gtk_button_new_with_label("Scan Terminator windows and panes");
+    gchar *default_cke = g_build_filename(g_get_home_dir(), "Workspace", "C-Kernel-Engine", NULL);
+
+    gtk_widget_set_margin_top(page, 10);
+    gtk_widget_set_margin_start(page, 12);
+    gtk_widget_set_margin_end(page, 12);
+    gtk_widget_add_css_class(deck, "lcu-voice-deck");
+    gtk_widget_add_css_class(deck_title, "lcu-voice-deck-title");
+    gtk_widget_add_css_class(deck_status, "lcu-voice-deck-status");
+    gtk_widget_add_css_class(deck_note, "lcu-voice-deck-note");
+    gtk_widget_add_css_class(deck_record, "lcu-record");
+    gtk_label_set_xalign(GTK_LABEL(deck_title), 0.0f);
+    gtk_label_set_xalign(GTK_LABEL(deck_status), 0.0f);
+    gtk_label_set_xalign(GTK_LABEL(deck_note), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(deck_status), TRUE);
+    gtk_label_set_wrap(GTK_LABEL(deck_note), TRUE);
+    gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(deck_controls), GTK_SELECTION_NONE);
+    gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(deck_controls), 8);
+    gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(deck_controls), 8);
+    gtk_widget_set_size_request(deck_wave, -1, 54);
+    gtk_widget_set_tooltip_text(deck_wave, "Waveform from the current local microphone recording");
+    gtk_accessible_update_property(GTK_ACCESSIBLE(deck_wave),
+                                   GTK_ACCESSIBLE_PROPERTY_LABEL, "Microphone waveform",
+                                   GTK_ACCESSIBLE_PROPERTY_DESCRIPTION,
+                                   "Visual audio levels; the recording status is written above.", -1);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(deck_wave), gtk4_voice_deck_draw, state, NULL);
+    gtk_widget_set_sensitive(deck_stop, FALSE);
+    gtk_widget_set_sensitive(deck_play, FALSE);
+    gtk_box_append(GTK_BOX(deck_header), deck_title);
+    gtk_box_append(GTK_BOX(deck_header), deck_status);
+    gtk_flow_box_append(GTK_FLOW_BOX(deck_controls), deck_record);
+    gtk_flow_box_append(GTK_FLOW_BOX(deck_controls), deck_stop);
+    gtk_flow_box_append(GTK_FLOW_BOX(deck_controls), deck_play);
+    gtk_flow_box_append(GTK_FLOW_BOX(deck_controls), voice);
+    gtk_box_append(GTK_BOX(deck), deck_header);
+    gtk_box_append(GTK_BOX(deck), deck_wave);
+    gtk_box_append(GTK_BOX(deck), deck_controls);
+    gtk_box_append(GTK_BOX(deck), deck_note);
+    gtk_widget_add_css_class(title,"settings-hero");
+    gtk_widget_add_css_class(title,"ocean");
+    gtk_label_set_xalign(GTK_LABEL(title),0.04f);
+    gtk_box_append(GTK_BOX(page), title);
+    gtk_box_append(GTK_BOX(page), deck);
+    gtk_box_append(GTK_BOX(page), page_scroller);
+    state->voice_deck_wave = deck_wave;
+    state->voice_deck_status = deck_status;
+    state->voice_deck_record = deck_record;
+    state->voice_deck_stop = deck_stop;
+    state->voice_deck_play = deck_play;
+    g_signal_connect(deck_record, "clicked", G_CALLBACK(gtk4_voice_deck_record), state);
+    g_signal_connect(deck_stop, "clicked", G_CALLBACK(gtk4_voice_deck_stop), state);
+    g_signal_connect(deck_play, "clicked", G_CALLBACK(gtk4_voice_deck_play), state);
+    gtk_widget_set_margin_top(root, 12);
+    gtk_widget_set_margin_bottom(root, 12);
+    gtk_widget_set_margin_start(root, 12);
+    gtk_widget_set_margin_end(root, 12);
+    gtk_widget_add_css_class(panel, "lcu-panel");
+    gtk_widget_add_css_class(target_panel, "lcu-access-card");
+    gtk_widget_add_css_class(send_panel, "lcu-access-card");
+    gtk_widget_add_css_class(send_panel, "lcu-access-send");
+    gtk_widget_add_css_class(shell_list, "lcu-access-list");
+    gtk_widget_add_css_class(selected_shell, "lcu-access-selected");
+    gtk_widget_add_css_class(runtime_heading, "lcu-section-label");
+    gtk_widget_add_css_class(target_heading, "lcu-section-label");
+    gtk_widget_add_css_class(send_heading, "lcu-section-label");
+    gtk_widget_add_css_class(title, "title-2");
+    gtk_widget_add_css_class(voice, "lcu-primary-action");
+    gtk_widget_add_css_class(pane_send, "lcu-primary-action");
+    gtk_widget_add_css_class(flow_scan, "lcu-access-step");
+    gtk_widget_add_css_class(flow_select, "lcu-access-step");
+    gtk_widget_add_css_class(flow_text, "lcu-access-step");
+    gtk_widget_add_css_class(flow_voice, "lcu-access-step");
+    gtk_grid_set_row_spacing(GTK_GRID(flow), 8);
+    gtk_grid_set_column_spacing(GTK_GRID(flow), 8);
+    gtk_grid_attach(GTK_GRID(flow), flow_scan, 0, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(flow), flow_select, 1, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(flow), flow_text, 0, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(flow), flow_voice, 1, 1, 1, 1);
+    gtk_label_set_xalign(GTK_LABEL(runtime_heading), 0.0f);
+    gtk_label_set_xalign(GTK_LABEL(target_heading), 0.0f);
+    gtk_label_set_xalign(GTK_LABEL(send_heading), 0.0f);
+    gtk_label_set_xalign(GTK_LABEL(intro), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(intro), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(status), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(status), TRUE);
+    gtk_label_set_selectable(GTK_LABEL(status), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(cke_label), 0.0f);
+    gtk_label_set_xalign(GTK_LABEL(repo_label), 0.0f);
+    gtk_label_set_xalign(GTK_LABEL(gamepad_label), 0.0f);
+    gtk_label_set_xalign(GTK_LABEL(shells), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(shells), TRUE);
+    gtk_label_set_selectable(GTK_LABEL(shells), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(selected_shell), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(selected_shell), TRUE);
+    gtk_label_set_selectable(GTK_LABEL(selected_shell), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(pane_status), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(pane_status), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(pane_help), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(pane_help), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(pane_help), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_selectable(GTK_LABEL(pane_help), TRUE);
+    gchar *receiver_path = g_build_filename(state->launch_dir, "scripts", "voice_pane_bridge.py", NULL);
+    gchar *receiver_help = g_strdup_printf("In a free Terminator shell, run: python3 %s listen. Then scan, select that shell, and send a test message.", receiver_path);
+    gtk_label_set_text(GTK_LABEL(pane_help), receiver_help);
+    g_free(receiver_help);
+    g_free(receiver_path);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(pane_message), "Type a short test message; it will not execute");
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(shell_list), GTK_SELECTION_SINGLE);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(shell_scroller), 180);
+    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(shell_scroller), 260);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(shell_scroller), shell_list);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(gamepad_entry), "Leave blank for Enter-to-record");
+    gtk_editable_set_text(GTK_EDITABLE(cke_entry), default_cke);
+    gtk_editable_set_text(GTK_EDITABLE(repo_entry), default_cke);
+    gtk_box_append(GTK_BOX(buttons), refresh);
+    gtk_box_append(GTK_BOX(buttons), basic);
+    gtk_box_append(GTK_BOX(buttons), audio);
+    gtk_box_append(GTK_BOX(tools), mic_check);
+    gtk_box_append(GTK_BOX(tools), probe);
+    gtk_box_append(GTK_BOX(panel), runtime_heading);
+    gtk_box_append(GTK_BOX(panel), intro);
+    gtk_box_append(GTK_BOX(panel), cke_label);
+    gtk_box_append(GTK_BOX(panel), cke_entry);
+    gtk_box_append(GTK_BOX(panel), repo_label);
+    gtk_box_append(GTK_BOX(panel), repo_entry);
+    gtk_box_append(GTK_BOX(panel), gamepad_label);
+    gtk_box_append(GTK_BOX(panel), gamepad_entry);
+    gtk_box_append(GTK_BOX(panel), status);
+    gtk_box_append(GTK_BOX(panel), buttons);
+    gtk_box_append(GTK_BOX(panel), tools);
+    gtk_box_append(GTK_BOX(target_panel), target_heading);
+    gtk_box_append(GTK_BOX(target_panel), read_shells);
+    gtk_box_append(GTK_BOX(target_panel), shells);
+    gtk_box_append(GTK_BOX(target_panel), shell_scroller);
+    gtk_box_append(GTK_BOX(target_panel), selected_shell);
+    gtk_box_append(GTK_BOX(send_panel), send_heading);
+    gtk_box_append(GTK_BOX(send_panel), pane_help);
+    gtk_box_append(GTK_BOX(send_panel), pane_message);
+    gtk_box_append(GTK_BOX(send_panel), pane_send);
+    gtk_box_append(GTK_BOX(send_panel), pane_status);
+    gtk_box_append(GTK_BOX(root), flow);
+    gtk_box_append(GTK_BOX(root), target_panel);
+    gtk_expander_set_child(GTK_EXPANDER(diagnostics), send_panel);
+    gtk_box_append(GTK_BOX(root), diagnostics);
+    gtk_expander_set_child(GTK_EXPANDER(runtime_expander), panel);
+    gtk_box_append(GTK_BOX(root), runtime_expander);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(page_scroller), root);
+    gtk_widget_set_vexpand(page_scroller, TRUE);
+
+    state->accessibility_cke_entry = cke_entry;
+    state->accessibility_repo_entry = repo_entry;
+    state->accessibility_status = status;
+    state->accessibility_shells = shells;
+    state->accessibility_shell_list = shell_list;
+    state->accessibility_selected_shell = selected_shell;
+    state->accessibility_pane_message = pane_message;
+    state->accessibility_pane_status = pane_status;
+    state->accessibility_gamepad_entry = gamepad_entry;
+    g_object_set_data(G_OBJECT(voice), "voice-mode", "voice");
+    g_object_set_data(G_OBJECT(basic), "voice-mode", "typed");
+    g_signal_connect(refresh, "clicked", G_CALLBACK(gtk4_on_accessibility_refresh), state);
+    g_signal_connect(voice, "clicked", G_CALLBACK(gtk4_on_accessibility_launch), state);
+    g_signal_connect(basic, "clicked", G_CALLBACK(gtk4_on_accessibility_launch), state);
+    g_signal_connect(audio, "clicked", G_CALLBACK(gtk4_on_accessibility_audio), state);
+    g_signal_connect(mic_check, "clicked", G_CALLBACK(gtk4_on_accessibility_mic_check), state);
+    g_signal_connect(probe, "clicked", G_CALLBACK(gtk4_on_accessibility_gamepad_probe), state);
+    g_signal_connect(read_shells, "clicked", G_CALLBACK(gtk4_on_accessibility_shells), state);
+    g_signal_connect(shell_list, "row-selected", G_CALLBACK(gtk4_on_accessibility_shell_selected), state);
+    g_signal_connect(pane_send, "clicked", G_CALLBACK(gtk4_on_accessibility_send_pane_text), state);
+    gtk4_accessibility_refresh(state);
+    gtk4_on_accessibility_shells(NULL, state);
+    g_free(default_cke);
+    return page;
+}
+
+static GtkWidget *gtk4_panel_tab(const char *label, const char *icon_name) {
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    GtkWidget *icon = gtk_image_new_from_icon_name(icon_name);
+    gtk_image_set_pixel_size(GTK_IMAGE(icon), 19);
+    gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
+    g_object_set_data_full(G_OBJECT(box), "panel-name", g_strdup(label), g_free);
+    gtk_widget_set_halign(icon, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(box), icon);
+    gtk_box_append(GTK_BOX(box), gtk_label_new(label));
+    return box;
+}
+
 static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     static const char *themes[] = { "Dark", "Light", NULL };
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-    GtkWidget *title = gtk_label_new("Linux Utilities Control Center");
+    GtkWidget *title = gtk_label_new("LinuxUtilities   /   Control Center");
     GtkWidget *spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     GtkWidget *theme_label = gtk_label_new("Theme");
     GtkWidget *theme_dd = gtk_drop_down_new_from_strings(themes);
@@ -6396,6 +7683,7 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     GtkWidget *global_status = gtk_label_new("Ready.");
     GtkWidget *tab_night = gtk4_build_night_tab(state);
     GtkWidget *tab_audio = gtk4_build_audio_tab(state);
+    GtkWidget *tab_accessibility = gtk4_build_accessibility_tab(state);
     GtkWidget *tab_connectivity = gtk4_build_connectivity_tab(state);
     GtkWidget *tab_storage = gtk4_build_storage_tab(state);
     GtkWidget *tab_deps = gtk4_build_deps_tab(state);
@@ -6405,6 +7693,7 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     GtkWidget *tab_screens = gtk4_build_screenshots_tab(state);
 
     gtk_widget_add_css_class(root, "lcu-root");
+    gtk_widget_add_css_class(notebook, "lcu-navigation");
     gtk_widget_add_css_class(header, "lcu-header");
     gtk_widget_add_css_class(title, "lcu-title");
     gtk_label_set_xalign(GTK_LABEL(title), 0.0f);
@@ -6418,29 +7707,46 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     gtk_widget_set_hexpand(spacer, TRUE);
     gtk_widget_set_halign(theme_dd, GTK_ALIGN_END);
 
+    GtkWidget *app_icon = gtk_image_new_from_icon_name("preferences-system-symbolic");
+    gtk_image_set_pixel_size(GTK_IMAGE(app_icon), 26);
+    gtk_box_append(GTK_BOX(header), app_icon);
     gtk_box_append(GTK_BOX(header), title);
     gtk_box_append(GTK_BOX(header), spacer);
     gtk_box_append(GTK_BOX(header), theme_label);
     gtk_box_append(GTK_BOX(header), theme_dd);
 
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_night, gtk_label_new("Night Light"));
-    state->audio_page = gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_audio, gtk_label_new("Audio"));
-    state->connectivity_page = gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_connectivity, gtk_label_new("Connectivity"));
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_storage, gtk_label_new("Drives"));
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_deps, gtk_label_new("Dependencies"));
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_utils, gtk_label_new("Utilities"));
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_commands, gtk_label_new("Commands"));
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_shortcuts, gtk_label_new("Shortcuts"));
-    state->screenshots_page = gtk_notebook_append_page(GTK_NOTEBOOK(notebook), tab_screens, gtk_label_new("Screenshots"));
-    if (g_strcmp0(state->initial_panel, "audio") == 0 ||
-        g_strcmp0(state->initial_panel, "bluetooth") == 0) {
-        gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook), state->audio_page);
-    } else if (g_strcmp0(state->initial_panel, "network") == 0 ||
-               g_strcmp0(state->initial_panel, "connectivity") == 0) {
-        gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook), state->connectivity_page);
-    } else {
-        gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook), state->screenshots_page);
+    gtk_notebook_set_tab_pos(GTK_NOTEBOOK(notebook), GTK_POS_LEFT);
+    /* Keep launch routes and sidebar order together. The first page is the default. */
+    struct {
+        const char *id, *label, *icon;
+        GtkWidget *page;
+        gint *index;
+    } panels[] = {
+        {"night-light","Night Light","weather-clear-night-symbolic",tab_night,NULL},
+        {"audio","Audio","audio-volume-high-symbolic",settings_wrap(tab_audio,"ocean",TRUE),&state->audio_page},
+        {"connectivity","Connectivity","network-wireless-symbolic",settings_wrap(tab_connectivity,"sky",TRUE),&state->connectivity_page},
+        {"system","System","power-profile-performance-symbolic",settings_wrap(system_page(state),"sky",TRUE),NULL},
+        {"calendar","Calendar","x-office-calendar-symbolic",settings_wrap(calendar_page(state),"sky",TRUE),NULL},
+        {"folders","Folders","folder-symbolic",settings_wrap(folders_page(state),"forest",TRUE),NULL},
+        {"drives","Drives","drive-harddisk-symbolic",settings_wrap(tab_storage,"forest",TRUE),NULL},
+        {"accessibility","Accessibility","preferences-desktop-accessibility-symbolic",tab_accessibility,&state->accessibility_page},
+        {"utilities","Utilities","applications-utilities-symbolic",settings_wrap(tab_utils,"sky",FALSE),NULL},
+        {"commands","Commands","utilities-terminal-symbolic",settings_wrap(tab_commands,"sky",FALSE),NULL},
+        {"shortcuts","Shortcuts","input-keyboard-symbolic",settings_wrap(tab_shortcuts,"sun",FALSE),NULL},
+        {"screenshots","Screenshots","camera-photo-symbolic",tab_screens,&state->screenshots_page},
+        {"dependencies","Dependencies","system-software-install-symbolic",settings_wrap(tab_deps,"sky",TRUE),NULL}
+    };
+    const char *route = state->initial_panel;
+    if (!g_strcmp0(route,"voice")) route = "accessibility";
+    if (!g_strcmp0(route,"lan") || !g_strcmp0(route,"network") || !g_strcmp0(route,"bluetooth") || !g_strcmp0(route,"wifi")) route = "connectivity";
+    gint selected = 0;
+    for (guint i=0; i<G_N_ELEMENTS(panels); ++i) {
+        int index = gtk_notebook_append_page(GTK_NOTEBOOK(notebook),panels[i].page,
+                                            gtk4_panel_tab(panels[i].label,panels[i].icon));
+        if (panels[i].index) *panels[i].index = index;
+        if (!g_strcmp0(route,panels[i].id)) selected = index;
     }
+    gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook),selected);
     gtk_notebook_set_scrollable(GTK_NOTEBOOK(notebook), TRUE);
     gtk_widget_set_hexpand(notebook, TRUE);
     gtk_widget_set_vexpand(notebook, TRUE);
@@ -6467,12 +7773,10 @@ static gboolean gtk4_post_activate_idle(gpointer data) {
         gtk4_reload(state);
     }
     gtk4_night_refresh(state);
-    gtk4_audio_refresh(state);
+    if (gtk_widget_get_mapped(state->audio_scale)) audio_volume_read(state);
     gtk4_storage_refresh(state);
     gtk4_deps_refresh(state);
-    if (g_strcmp0(state->initial_panel, "bluetooth") == 0) {
-        gtk4_open_bluetooth_center(state);
-    }
+
     return G_SOURCE_REMOVE;
 }
 
@@ -6481,6 +7785,12 @@ static gboolean gtk4_on_window_close_request(GtkWindow *window, gpointer user_da
     (void)window;
     if (!state) {
         return FALSE;
+    }
+    if (state->studio_busy) return TRUE;
+    if (!daily_flush(g_object_get_data(G_OBJECT(window),"daily-planner"))) return TRUE;
+    if (state->volume_pending) {
+        g_source_remove(state->volume_pending);
+        state->volume_pending=0;
     }
     gtk4_thumb_cancel_animation(state);
     if (state->night_apply_source_id != 0) {
@@ -6500,9 +7810,19 @@ static gboolean gtk4_on_window_close_request(GtkWindow *window, gpointer user_da
 }
 
 static void gtk4_state_free(Gtk4State *state) {
+    if(state && state->volume_pending) g_source_remove(state->volume_pending);
     if (!state) {
         return;
     }
+    if (state->voice_deck_tick_id) {
+        g_source_remove(state->voice_deck_tick_id);
+    }
+    gtk4_voice_deck_stop_process(&state->voice_deck_recorder, TRUE);
+    gtk4_voice_deck_stop_process(&state->voice_deck_player, FALSE);
+    if (state->voice_deck_path) g_unlink(state->voice_deck_path);
+    if (state->voice_deck_dir) g_rmdir(state->voice_deck_dir);
+    g_free(state->voice_deck_path);
+    g_free(state->voice_deck_dir);
     gtk4_thumb_cancel_animation(state);
     gtk4_thumb_load_cancel(state);
     if (state->night_apply_source_id != 0) {
@@ -6518,6 +7838,8 @@ static void gtk4_state_free(Gtk4State *state) {
     }
     if (state->marks) {
         g_ptr_array_free(state->marks, TRUE);
+        g_ptr_array_free(state->undo_marks,TRUE);
+        g_ptr_array_free(state->redo_marks, TRUE);
     }
     if (state->css_provider) {
         g_object_unref(state->css_provider);
@@ -6536,8 +7858,10 @@ static void gtk4_on_activate(GtkApplication *app, gpointer user_data) {
 
     state->window = gtk_application_window_new(app);
     gtk_window_set_title(GTK_WINDOW(state->window), "LinuxUtilities Control Center");
-    gtk_window_set_default_size(GTK_WINDOW(state->window), 1260, 820);
+    gtk_window_set_default_size(GTK_WINDOW(state->window), 1320, 960);
     state->marks = g_ptr_array_new_with_free_func(gtk4_free_mark);
+    state->undo_marks = g_ptr_array_new_with_free_func((GDestroyNotify)g_ptr_array_unref);
+    state->redo_marks = g_ptr_array_new_with_free_func((GDestroyNotify)g_ptr_array_unref);
     gtk4_apply_theme(TRUE);
     gtk4_apply_css(state);
 
@@ -6579,7 +7903,7 @@ int main(int argc, char **argv) {
     state->thumb_preview_width = 170;
     state->thumb_preview_height = CLAMP((gint)lrint((gdouble)state->thumb_preview_width * 0.62), 110, 300);
     state->thumb_columns = 8;
-    state->split_pos_saved = 430;
+    state->split_pos_saved = 545;
     state->studio_split_pos_saved = 840;
     state->studio_dock_width_saved = 280;
     state->editor_styles_visible = TRUE;

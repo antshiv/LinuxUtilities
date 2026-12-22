@@ -227,10 +227,12 @@ local binding_tables = bindings.build({
     flameshot_mouse_button = 8,
     utility_mouse_button = 9,
     actions = {
+        sync_hdmi_workspaces = function() launcher_calls.sync = true end,
         open_flameshot = function()
             launcher_calls.flameshot = launcher_calls.flameshot + 1
         end,
-        open_linux_control_center = function()
+        open_linux_control_center = function(_, panel)
+            if panel == "shortcuts" then launcher_calls.guide = true; return end
             launcher_calls.utility = launcher_calls.utility + 1
             launcher_calls.utility_generic = launcher_calls.utility_generic + 1
         end,
@@ -331,6 +333,15 @@ local function find_key(keys, key_name, description)
     return nil
 end
 
+local function has_modifier(key, modifier)
+    for _, candidate in ipairs(key.modifiers or {}) do
+        if candidate == modifier then
+            return true
+        end
+    end
+    return false
+end
+
 assert(find_button(binding_tables.root_buttons, 8) ~= nil)
 assert(find_button(binding_tables.root_buttons, 9) ~= nil)
 assert(find_button(binding_tables.clientbuttons, 8) ~= nil)
@@ -339,7 +350,24 @@ assert(find_button(binding_tables.clientbuttons, 9) ~= nil)
 assert(find_key(binding_tables.globalkeys, "XF86MonBrightnessUp", "increase brightness") ~= nil)
 assert(find_key(binding_tables.globalkeys, "XF86AudioRaiseVolume", "increase volume") ~= nil)
 assert(find_key(binding_tables.globalkeys, "h", "open system monitor (btop/htop/top)") ~= nil)
-assert(find_key(binding_tables.globalkeys, "space", "universal LinuxUtilities launcher") ~= nil)
+local guide = find_key(binding_tables.globalkeys, "s", "search and zoom shortcuts")
+assert(#guide.modifiers == 1 and has_modifier(guide, "Mod4"))
+guide.callback()
+assert(launcher_calls.guide)
+local classic = find_key(binding_tables.globalkeys, "s", "show help")
+assert(#classic.modifiers == 2 and has_modifier(classic,"Mod4") and has_modifier(classic,"Shift"))
+local sync = find_key(binding_tables.globalkeys, "w", "sync HDMI workspaces")
+assert(sync.group == "LinuxUtilities / desktop" and #sync.modifiers == 2)
+assert(has_modifier(sync, "Mod4") and has_modifier(sync, "Shift"))
+sync.callback()
+assert(launcher_calls.sync)
+assert(#find_key(binding_tables.globalkeys, "w", "show main menu").modifiers == 1)
+local layout_space = find_key(binding_tables.globalkeys, "space", "select next layout")
+local launcher_space = find_key(binding_tables.globalkeys, "space", "universal LinuxUtilities launcher")
+assert(layout_space ~= nil)
+assert(not has_modifier(layout_space, "Mod1"))
+assert(launcher_space ~= nil)
+assert(has_modifier(launcher_space, "Mod1"))
 assert(find_key(binding_tables.globalkeys, "slash", "fuzzy folder navigator") ~= nil)
 assert(find_key(binding_tables.globalkeys, "t", "show world clock (local, Mumbai, Vancouver)") ~= nil)
 assert(find_key(binding_tables.globalkeys, "i", "set timezone to Mumbai (Asia/Kolkata)") ~= nil)
@@ -354,7 +382,7 @@ find_button(binding_tables.clientbuttons, 9).callback(focused_client)
 find_key(binding_tables.globalkeys, "XF86MonBrightnessUp", "increase brightness").callback()
 find_key(binding_tables.globalkeys, "XF86AudioRaiseVolume", "increase volume").callback()
 find_key(binding_tables.globalkeys, "h", "open system monitor (btop/htop/top)").callback()
-find_key(binding_tables.globalkeys, "space", "universal LinuxUtilities launcher").callback()
+launcher_space.callback()
 find_key(binding_tables.globalkeys, "slash", "fuzzy folder navigator").callback()
 find_key(binding_tables.globalkeys, "t", "show world clock (local, Mumbai, Vancouver)").callback()
 find_key(binding_tables.globalkeys, "i", "set timezone to Mumbai (Asia/Kolkata)").callback()

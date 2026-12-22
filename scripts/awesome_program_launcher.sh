@@ -118,13 +118,10 @@ list_appimages() {
 
 appimage_label() {
   local path="$1"
-  local root rel base dir
-  root="$(appimage_root)"
-  rel="${path#${root}/}"
-  base="$(basename "${path}")"
+  local rel="${path#"$APPIMAGE_DIR"/}" base="${path##*/}" dir=.
   base="${base%.AppImage}"
   base="${base%.appimage}"
-  dir="$(dirname "${rel}")"
+  if [[ "$rel" == */* ]]; then dir="${rel%/*}"; fi
   if [[ "${dir}" == "." ]]; then
     printf '%s\n' "${base}"
   else
@@ -134,6 +131,22 @@ appimage_label() {
 
 action_label() {
   case "$1" in
+    workday) echo "Workday · Open missing workspaces" ;;
+    day_notes) echo "Day Notes · Notepad and dictation" ;;
+    panel_night-light) echo "Night Light · Brightness and contrast" ;;
+    panel_calendar) echo "Calendar · Dates and world clocks" ;;
+    panel_screenshots) echo "Screenshot Studio · Capture and annotate" ;;
+    panel_system) echo "System · CPU, memory and processes" ;;
+    panel_connectivity) echo "Connectivity · Wi-Fi, Bluetooth, Ethernet and Samba" ;;
+    panel_audio) echo "Audio · Volume and microphones" ;;
+    panel_folders) echo "Folders · Quick access" ;;
+    panel_utilities) echo "Utilities · Desktop tools" ;;
+    panel_accessibility) echo "Accessibility · Voice deck" ;;
+    panel_drives) echo "Drives · USB and network shares" ;;
+    panel_commands) echo "Commands · Command palette" ;;
+    panel_shortcuts) echo "Shortcuts · Keyboard reference" ;;
+    panel_dependencies) echo "Dependencies · Check installation" ;;
+    monitor_sync) echo "Move windows · Sync HDMI monitor and laptop workspaces" ;;
     linux_control_center) echo "LinuxUtilities Control Center" ;;
     presenter_canvas) echo "Presenter Canvas" ;;
     storyboard_dsl) echo "Storyboard DSL" ;;
@@ -142,10 +155,13 @@ action_label() {
     present_live) echo "Presentation Live (launch workflow)" ;;
     present_live_code) echo "Presentation Live + Code Window" ;;
     bluetooth_center) echo "Bluetooth Manager" ;;
+    xclip_cleanup) echo "XClip Cleanup" ;;
+    x11_clipboard_recover) echo "X11 Clipboard Fix" ;;
     network_connections) echo "Network Connections" ;;
     audio_mixer) echo "Audio Mixer" ;;
     system_monitor) echo "System Monitor" ;;
     appimage_library) echo "AppImage Library" ;;
+    mindmap) echo "Mind Map" ;;
     screenshots_folder) echo "Screenshots Folder" ;;
     workspace_folder) echo "LinuxUtilities Folder" ;;
     shortcuts_cheatsheet) echo "Shortcut Cheat Sheet" ;;
@@ -163,14 +179,26 @@ action_label() {
 
 action_icon() {
   case "$1" in
-    linux_control_center) echo "applications-system" ;;
+    workday) echo "preferences-desktop-workspaces" ;;
+    day_notes) echo "accessories-text-editor" ;;
+    panel_calendar) echo "x-office-calendar" ;;
+    panel_night-light|monitor_sync) echo "video-display" ;;
+    panel_screenshots) echo "camera-photo" ;;
+    panel_system) echo "utilities-system-monitor" ;;
+    panel_folders) echo "folder" ;;
+    panel_audio) echo "audio-card" ;;
+    panel_connectivity) echo "network-wireless" ;;
+    panel_*|linux_control_center) echo "applications-system" ;;
     presenter_canvas|storyboard_dsl|teleprompter) echo "applications-graphics" ;;
     present_prep|present_live|present_live_code) echo "video-display" ;;
     bluetooth_center) echo "bluetooth" ;;
+    xclip_cleanup) echo "edit-clear" ;;
+    x11_clipboard_recover) echo "edit-paste" ;;
     network_connections) echo "network-wireless" ;;
     audio_mixer) echo "audio-card" ;;
     system_monitor) echo "utilities-system-monitor" ;;
     appimage_library) echo "folder" ;;
+    mindmap) echo "applications-office" ;;
     screenshots_folder|workspace_folder|files) echo "folder" ;;
     shortcuts_cheatsheet) echo "text-x-markdown" ;;
     manim_workspace|manim_version|manim_smoke) echo "applications-science" ;;
@@ -185,12 +213,16 @@ known_action() {
   action_label "$1" >/dev/null 2>&1
 }
 
+panels=(panel_night-light panel_calendar panel_screenshots panel_system panel_connectivity
+        panel_audio panel_folders panel_utilities panel_accessibility panel_drives
+        panel_commands panel_shortcuts panel_dependencies monitor_sync workday)
+
 label_to_action() {
   local label="$1"
   local id
   for id in \
-    linux_control_center presenter_canvas storyboard_dsl teleprompter present_prep present_live present_live_code \
-    bluetooth_center network_connections audio_mixer system_monitor appimage_library screenshots_folder workspace_folder shortcuts_cheatsheet \
+    linux_control_center day_notes "${panels[@]}" presenter_canvas storyboard_dsl teleprompter present_prep present_live present_live_code \
+    bluetooth_center xclip_cleanup x11_clipboard_recover network_connections audio_mixer system_monitor appimage_library mindmap screenshots_folder workspace_folder shortcuts_cheatsheet \
     manim_workspace manim_version manim_smoke build_control_center build_cursor_spotlight terminal files browser; do
     if [[ "$(action_label "${id}")" == "${label}" ]]; then
       printf '%s\n' "${id}"
@@ -226,12 +258,12 @@ emit_action_row() {
     local app_path="${action_id#appimage::}"
     [[ -f "${app_path}" ]] || return 0
     label="$(appimage_label "${app_path}")"
-    printf '%s\0icon\x1f%s\0info\x1f%s\n' "${label}" "application-x-executable" "${action_id}"
+    printf '%s\0icon\x1f%s\x1finfo\x1f%s\n' "${label}" "application-x-executable" "${action_id}"
     return 0
   fi
   label="$(action_label "${action_id}")" || return 0
   icon="$(action_icon "${action_id}")"
-  printf '%s\0icon\x1f%s\0info\x1f%s\n' "${label}" "${icon}" "${action_id}"
+  printf '%s\0icon\x1f%s\x1finfo\x1f%s\n' "${label}" "${icon}" "${action_id}"
 }
 
 emit_recent_rows() {
@@ -250,6 +282,7 @@ emit_recent_rows() {
     fi
     [[ "${count}" -ge 8 ]] && break
   done < "${RECENTS_FILE}"
+  return 0
 }
 
 emit_appimage_rows() {
@@ -257,7 +290,7 @@ emit_appimage_rows() {
   while read -r path; do
     [[ -n "${path}" ]] || continue
     label="$(appimage_label "${path}")"
-    printf '%s\0icon\x1f%s\0info\x1f%s\n' "${label}" "application-x-executable" "appimage::${path}"
+    printf '%s\0icon\x1f%s\x1finfo\x1f%s\n' "${label}" "application-x-executable" "appimage::${path}"
   done < <(list_appimages)
 }
 
@@ -269,19 +302,23 @@ print_entries() {
     return 0
   fi
   emit_section "Favorites"
-  for id in linux_control_center present_prep present_live presenter_canvas teleprompter; do
+  for id in linux_control_center day_notes present_prep present_live presenter_canvas teleprompter; do
     emit_action_row "${id}"
   done
   emit_section "Recent"
   emit_recent_rows
   emit_section "AppImages"
   emit_appimage_rows
+  emit_section "Settings"
+  for id in "${panels[@]}"; do
+    emit_action_row "$id"
+  done
   emit_section "LinuxUtilities"
   for id in storyboard_dsl shortcuts_cheatsheet manim_workspace manim_version manim_smoke build_control_center build_cursor_spotlight; do
     emit_action_row "${id}"
   done
   emit_section "System"
-  for id in bluetooth_center network_connections audio_mixer system_monitor appimage_library terminal files browser workspace_folder screenshots_folder; do
+  for id in bluetooth_center xclip_cleanup x11_clipboard_recover network_connections audio_mixer system_monitor appimage_library mindmap terminal files browser workspace_folder screenshots_folder; do
     emit_action_row "${id}"
   done
 }
@@ -299,9 +336,17 @@ run_action() {
     return 1
   fi
   case "${action_id}" in
+    workday) run_repo_bg "exec /usr/bin/python3 scripts/workday.py" ;;
+    day_notes) run_repo_bg "exec /usr/bin/python3 scripts/day_notes.py" ;;
+    monitor_sync) run_repo_bg "./scripts/monitor-sync" ;;
+    panel_*)
+      known_action "$action_id" || return 1
+      cc_bin="$(control_center_cmd)" || return 1
+      "$cc_bin" "$BASE_DIR" --panel "${action_id#panel_}" >/dev/null 2>&1 &
+      ;;
     linux_control_center)
       if cc_bin="$(control_center_cmd)"; then
-        run_cmd_bg "${cc_bin}"
+        run_cmd_bg "\"${cc_bin}\" \"${BASE_DIR}\""
       fi
       ;;
     presenter_canvas) run_repo_bg "./launch_presenter_canvas.sh" ;;
@@ -311,6 +356,8 @@ run_action() {
     present_live) run_repo_bg "./scripts/presentation_mode.sh live" ;;
     present_live_code) run_repo_bg "CODE_URL=https://github.com/ ./scripts/presentation_mode.sh live" ;;
     bluetooth_center) run_cmd_bg "command -v blueman-manager >/dev/null 2>&1 && blueman-manager || true" ;;
+    xclip_cleanup) run_repo_bg "./scripts/xclip_cleanup.sh" ;;
+    x11_clipboard_recover) run_repo_bg "./scripts/x11_clipboard_recover.sh" ;;
     network_connections) run_cmd_bg "if command -v nm-connection-editor >/dev/null 2>&1; then nm-connection-editor; elif command -v nmtui-connect >/dev/null 2>&1 && command -v x-terminal-emulator >/dev/null 2>&1; then x-terminal-emulator -e nmtui-connect; elif command -v nmtui >/dev/null 2>&1 && command -v x-terminal-emulator >/dev/null 2>&1; then x-terminal-emulator -e nmtui; fi" ;;
     audio_mixer) run_cmd_bg "command -v pavucontrol >/dev/null 2>&1 && pavucontrol || true" ;;
     system_monitor)
@@ -324,6 +371,7 @@ run_action() {
         run_cmd_bg "top"
       fi
       ;;
+    mindmap) run_repo_bg "./scripts/open_mindmap.sh" ;;
     appimage_library) run_folder_bg "$(appimage_root)" ;;
     screenshots_folder) run_folder_bg "${BASE_DIR}/Screenshots" ;;
     workspace_folder) run_folder_bg "${BASE_DIR}" ;;

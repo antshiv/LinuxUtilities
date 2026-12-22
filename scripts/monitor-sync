@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Run after changing the HDMI cable, before any other display manager.
+set -euo pipefail
+exec 9>"${XDG_RUNTIME_DIR:-$HOME/.cache}/monitor-sync.lock"
+flock 9
+state=$(xrandr --query)
+grep -q '^eDP-1 connected' <<<"$state" || { echo 'Laptop panel unavailable' >&2; exit 1; }
+if grep -q '^HDMI-1 connected' <<<"$state"; then
+    mode=restore
+    xrandr --output eDP-1 --primary --auto --pos 0x0 --output HDMI-1 --auto --right-of eDP-1
+elif grep -Eq '^HDMI-1 disconnected (primary )?[0-9]+x[0-9]+' <<<"$state"; then
+    mode=merge
+    if ! grep -Eq '^eDP-1 connected (primary )?[0-9]+x[0-9]+' <<<"$state"; then
+        xrandr --output eDP-1 --auto --primary --pos 0x0
+    fi
+elif grep -q '^HDMI-1 disconnected' <<<"$state"; then
+    xrandr --output eDP-1 --primary --auto --pos 0x0
+    echo 'Laptop only. HDMI already off.'
+    exit 0
+else
+    echo 'HDMI-1 unavailable' >&2
+    exit 1
+fi
+for attempt in {1..30}; do
+    result=$(awesome-client "local mode='$mode'
+$(cat <<'LUA'
+local panel, hdmi
+for s in screen do
+    if s.outputs["eDP-1"] then panel=s end
+    if s.outputs["HDMI-1"] then hdmi=s end
+end
+if not panel or not hdmi or panel==hdmi or #panel.tags==0 or #hdmi.tags==0 then return "WAIT" end
+local merge=mode=="merge"
+local src,dst=panel,hdmi
+if merge then src,dst=hdmi,panel end
+local key="MONITOR_SYNC_HDMI"
+if not _G.monitor_sync_registered then
+    awesome.register_xproperty(key,"string")
+    _G.monitor_sync_registered=true
+end
+local moves={}
+local selected=src.selected_tag and src.selected_tag.index or 1
+for _,c in ipairs(src.all_clients) do
+    local mark=c:get_xproperty(key)
+    if merge or tonumber(mark) then
+        if not merge then selected=tonumber(mark) end
+        local tags={}
+        for _,t in ipairs(c:tags()) do
+            tags[#tags+1]=assert(dst.tags[t.index],"Missing destination workspace")
+        end
+        if #tags==0 then tags={dst.selected_tag} end
+        table.insert(moves,{c=c,tags=tags})
+    end
+end
+for _,m in ipairs(moves) do
+    local c=m.c
+    if merge then c:set_xproperty(key,tostring(selected)) end
+    c.screen=dst
+    c:tags(m.tags)
+    assert(c.screen==dst and #c:tags()==#m.tags,"Move failed")
+    if not merge then c:set_xproperty(key,"") end
+end
+if merge then
+    assert(#src.all_clients==0,"Windows remain on HDMI")
+    require("awful").screen.focus(panel)
+elseif #moves>0 and hdmi.tags[selected] then
+    hdmi.tags[selected]:view_only()
+end
+return "OK "..mode.." "..#moves
+LUA
+)")
+    [[ $result == *'"WAIT"'* ]] || break
+    sleep 0.1
+done
+[[ $result == *'"OK '* ]] || { echo "Workspace sync failed: $result" >&2; exit 1; }
+echo "$result" | sed -E 's/.*"OK merge ([0-9]+)".*/Moved \1 window(s) to the laptop./; s/.*"OK restore ([0-9]+)".*/Restored \1 window(s) to HDMI./'
+if [[ $mode == merge ]]; then
+    xrandr --output HDMI-1 --off --output eDP-1 --primary --auto --pos 0x0
+fi

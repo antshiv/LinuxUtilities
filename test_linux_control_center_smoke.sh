@@ -33,10 +33,11 @@ run_launch_case() {
     local context_dir="$2"
     local case_log="${LOG_FILE%.log}_${name}.log"
     local rc=1
+    shift 2
 
     for attempt in 1 2; do
         set +e
-        GDK_BACKEND=x11 timeout 5s xvfb-run -a "$APP_BIN" "$context_dir" >"$case_log" 2>&1
+        XDG_CONFIG_HOME="$EMPTY_CONTEXT" GDK_BACKEND=x11 timeout 5s xvfb-run -a "$APP_BIN" "$context_dir" "$@" >"$case_log" 2>&1
         rc=$?
         set -e
 
@@ -69,6 +70,11 @@ run_launch_case() {
 
 run_launch_case "populated" "$ROOT_DIR"
 run_launch_case "empty" "$EMPTY_CONTEXT"
+if [[ -d "$EMPTY_CONTEXT/Screenshots" ]]; then
+    echo "Default launch unexpectedly initialized Screenshot Studio."
+    exit 1
+fi
+run_launch_case "studio" "$EMPTY_CONTEXT" --panel screenshots
 
 if [[ ! -d "$EMPTY_CONTEXT/Screenshots" ]]; then
     echo "Smoke test failed: empty context did not initialize its Screenshots directory."

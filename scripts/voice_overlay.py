@@ -1,0 +1,725 @@
+#!/usr/bin/python3
+"""Antshiv Voice. A transient X11 overlay with an isolated local CKE recorder."""
+
+import argparse
+import contextlib
+import fcntl
+import json
+import math
+import os
+import shutil
+import signal
+import subprocess as sp
+import sys
+import time
+import uuid
+from collections import deque
+from pathlib import Path
+
+import cairo
+import gi
+
+for library, version in [
+    ("Gtk", "3.0"),
+    ("Gdk", "3.0"),
+    ("GdkX11", "3.0"),
+    ("Atspi", "2.0"),
+    ("PangoCairo", "1.0"),
+]:
+    gi.require_version(library, version)
+from gi.repository import Atspi, Gdk, GdkX11, GLib, Gtk, Pango, PangoCairo
+from voice_agent import recording_level
+from voice_picker import choices, whisper_available
+from voice_ryzen import MODELS
+from voice_split import OtherApplication, active_origin
+from voice_terminator_targets import (
+    discover_terminals,
+    foreground_prompt,
+    local_agent_panes,
+    local_agent_workspace,
+    terminal_rows,
+    workday_label,
+)
+
+HERE = Path(__file__).resolve().parent
+KIT = Path(os.getenv("VOICE_HOME", "~/.local/share/linuxutilities/voice")).expanduser()
+DEMO = "Run the receipt test again and compare the results with the last build."
+
+
+def xdo(*args):
+    return int(sp.check_output(["xdotool", *map(str, args)], timeout=2))
+
+
+def focused_field(pid):
+    """Only return a unique focused editable accessibility object. Never read its text."""
+    Atspi.set_timeout(180, 600)
+    desktop = Atspi.get_desktop(0)
+    nodes = [desktop.get_child_at_index(i) for i in range(desktop.get_child_count())]
+    nodes = [n for n in nodes if n and n.get_process_id() == pid]
+    deadline = time.monotonic() + 0.6
+    for _ in range(450):
+        if not nodes or time.monotonic() > deadline:
+            break
+        node = nodes.pop()
+        if not node:
+            continue
+        flags = node.get_state_set()
+        if flags.contains(Atspi.StateType.FOCUSED):
+            if node.get_role() == Atspi.Role.PASSWORD_TEXT:
+                raise PermissionError("Dictation disabled for password fields")
+            if flags.contains(Atspi.StateType.EDITABLE) and node.get_editable_text_iface():
+                return node
+        if node.get_role() != Atspi.Role.APPLICATION and not flags.contains(Atspi.StateType.SHOWING):
+            continue
+        nodes.extend(node.get_child_at_index(i) for i in range(min(node.get_child_count(), 100)))
+    return None
+
+
+class Destination:
+    def __init__(self, xid):
+        self.xid = xid
+        self.pid = xdo("getwindowpid", xid)
+        self.window = GdkX11.X11Window.foreign_new_for_display(Gdk.Display.get_default(), xid)
+        if not self.window or not self.current():
+            raise RuntimeError("Focus the destination and try again")
+        self.monitor = Gdk.Display.get_default().get_monitor_at_window(self.window)
+        self.title = sp.check_output(
+            ["xdotool", "getwindowname", str(xid)], text=True, timeout=2
+        ).strip()
+        self.label = self.title[:52] or "Desktop"
+        self.pane = self.field = self.prompt = None
+        try:
+            pane = active_origin(xid)
+        except OtherApplication:
+            pane = None
+        self.terminal = bool(pane)
+        if pane:
+            role = workday_label(pane)
+            self.label = "Terminator   /   " + (role or self.label[:32])
+            workspace = local_agent_workspace(pane, foreground=True, identity=True)
+            self.workspace = workspace
+            self.prompt = None if workspace else foreground_prompt(pane)
+            if workspace or self.prompt:
+                self.pane = pane
+                row = next(r for r in terminal_rows(discover_terminals()) if r[1] == pane)
+                kind = self.prompt[0] if self.prompt else local_agent_panes().get(pane, "Agent")
+                self.label = f"Terminator   /   {role or row[3].split(':')[0]}   ·   {kind}"
+        else:
+            self.field = focused_field(self.pid)
+            if self.field:
+                self.caret = self.field.get_caret_offset()
+                self.field_path = self.field.path
+        self.action = (
+            "Paste only"
+            if self.prompt
+            else "Send to agent"
+            if self.pane
+            else "Insert text"
+            if self.field
+            else "Copy only"
+        )
+
+    def current(self):
+        return xdo("getactivewindow") == self.xid and xdo("getwindowpid", self.xid) == self.pid
+
+    def deliver(self, path, *, tts=False):
+        if not self.current():
+            raise RuntimeError("Focus changed")
+        text = path.read_text().strip()
+        if not text:
+            raise RuntimeError("Empty transcript")
+        if self.pane:
+            from voice_note import send_to_shell
+
+            def check():
+                if (
+                    not self.current()
+                    or active_origin(self.xid) != self.pane
+                    or (self.prompt and foreground_prompt(self.pane) != self.prompt)
+                    or local_agent_workspace(self.pane, foreground=True, identity=True) != self.workspace
+                ):
+                    raise RuntimeError("Agent changed")
+
+            check()
+            if self.prompt and any(
+                ord(c) < 32 or 127 <= ord(c) <= 159 or c in "\u2028\u2029" for c in text
+            ):
+                raise RuntimeError("Shell paste requires one line")
+            submit = self.workspace is not None
+            os.environ["LINUXUTILS_OVERLAY_XID"] = str(self.xid)
+            # Never echo the transcript or its return instructions into WM logs.
+            with open(os.devnull, "w") as sink, contextlib.redirect_stdout(sink):
+                send_to_shell(
+                    text,
+                    None,
+                    None,
+                    submit,
+                    pane_id=self.pane,
+                    read_reply=submit and tts,
+                    review=lambda *_: submit,
+                    verify_agent=check,
+                    transcript_path=path,
+                )
+        elif self.field:
+
+            def verify_field():
+                node = focused_field(self.pid)
+                if (
+                    node != self.field
+                    or node.path != self.field_path
+                    or not self.current()
+                    or node.get_n_selections()
+                    or self.caret < 0
+                    or node.get_caret_offset() != self.caret
+                ):
+                    raise RuntimeError("Field changed or selection active")
+
+            verify_field()
+            if "firefox" in Path(os.readlink(f"/proc/{self.pid}/exe")).name:
+                from voice_paste import transfer
+
+                def check_browser():
+                    # Firefox can block synchronous accessibility RPCs during a paste.
+                    if (
+                        not self.current()
+                        or sp.check_output(
+                            ["xdotool", "getwindowname", str(self.xid)], text=True, timeout=1
+                        ).strip()
+                        != self.title
+                    ):
+                        raise RuntimeError("Browser focus changed")
+
+                transfer(
+                    self.xid,
+                    text,
+                    check_browser,
+                    lambda: sp.run(["xdotool", "key", "--clearmodifiers", "ctrl+v"], check=True),
+                    clipboard=True,
+                )
+            elif not self.field.insert_text(self.caret, text, len(text.encode())):
+                raise RuntimeError("Field declined insertion")
+        else:
+            sp.run(
+                ["xclip", "-selection", "clipboard", "-in"],
+                input=text,
+                text=True,
+                stdout=sp.DEVNULL,
+                stderr=sp.DEVNULL,
+                check=True,
+            )
+            notify("Copied. Paste into the destination manually.")
+
+
+def notify(message):
+    sp.run(["notify-send", "Antshiv Voice", message], check=False)
+
+
+def box(c, x, y, w, h, r):
+    c.new_sub_path()
+    for i, (a, b) in enumerate(
+        ((x + w - r, y + r), (x + w - r, y + h - r), (x + r, y + h - r), (x + r, y + r))
+    ):
+        c.arc(a, b, r, (i - 1) * math.pi / 2, i * math.pi / 2)
+    c.close_path()
+
+
+def asr_choices():
+    return [(key, name, mode) for key, name, mode in choices(True) if key != "n"]
+
+
+def model_label(row):
+    key, name, mode = row
+    location = "Ryzen SSH" if key in MODELS else "Local"
+    return f"{name}  ·  {location}" + (" batch" if key == "b" else "")
+
+
+def paint(c, label, status, phrase, action, bars, panel):
+    def text(x, y, s, size=16, width=680, bold=False, muted=False, lines=1, brand=False):
+        layout = PangoCairo.create_layout(c)
+        font = Pango.FontDescription(
+            "Oswald SemiBold" if brand else "DejaVu Sans Bold" if bold else "DejaVu Sans"
+        )
+        font.set_absolute_size(size * Pango.SCALE)
+        layout.set_font_description(font)
+        layout.set_width(width * Pango.SCALE)
+        layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+        layout.set_ellipsize(Pango.EllipsizeMode.END)
+        layout.set_height(-lines)
+        layout.set_text(s, -1)
+        c.set_source_rgb(*((0.64, 0.76, 0.88) if muted else (0.95, 0.98, 1)))
+        c.move_to(x, y)
+        PangoCairo.show_layout(c, layout)
+
+    def spectrum(a):
+        g = cairo.LinearGradient(0, 0, 760, 0)
+        for offset, rgb in [(0, (0.16, 1, 0.94)), (0.5, (0.28, 0.63, 1)), (1, (0.86, 0.48, 1))]:
+            g.add_color_stop_rgba(offset, *rgb, a)
+        return g
+
+    for i in range(24, 0, -2):
+        box(c, -i, -i, 760 + 2 * i, 400 + 2 * i, 30 + i)
+        c.set_source(spectrum(0.006))
+        c.fill()
+    box(c, 0, 0, 760, 400, 28)
+    bg = cairo.LinearGradient(0, 0, 760, 400)
+    bg.add_color_stop_rgba(0, 0.035, 0.12, 0.19, 0.97)
+    bg.add_color_stop_rgba(0.52, 0.052, 0.083, 0.16, 0.96)
+    bg.add_color_stop_rgba(1, 0.14, 0.086, 0.225, 0.97)
+    c.set_source(bg)
+    c.fill_preserve()
+    c.set_source(spectrum(0.84))
+    c.set_line_width(1.5)
+    c.stroke()
+    for y in (68, 328):
+        c.set_source_rgba(0.74, 0.85, 1, 0.19)
+        c.rectangle(30, y, 700, 1)
+        c.fill()
+    c.set_source_rgb(0.94, 0.99, 1)
+    for point in [(31, 49), (50, 16), (70, 49), (50, 36), (43, 42), (50, 29), (39, 49)]:
+        c.line_to(*point)
+    c.close_path()
+    c.fill()
+    text(82, 13, "ANTSHIV VOICE", 24, 191, brand=True)
+    text(293, 24, "CKE   /   " + model_label(panel.models[panel.model]), 14, 275, muted=True)
+    c.set_source_rgb(*((0.1, 0.94, 0.7) if status == "Listening" else (1, 0.74, 0.3)))
+    c.arc(587, 35, 5, 0, math.tau)
+    c.fill()
+    text(603, 24, status, 17, 135)
+    show_tts = panel.tts_available and status != "Models"
+    if show_tts:
+        box(c, 550, 78, 176, 34, 10)
+        c.set_source_rgba(*((0.08, 0.82, 0.58, 0.38) if panel.tts else (0.42, 0.55, 0.76, 0.25)))
+        c.fill()
+        text(569, 85, "F3   TTS   " + ("ON" if panel.tts else "OFF"), 16, 151, bold=True)
+    if status == "Models":
+        text(34, 80, "Select speech recognition    ·    ↑ ↓ to browse", 17, 680, True)
+        first = max(0, panel.choice - 4)
+        for j, (key, name, mode) in enumerate(panel.models[first : first + 5]):
+            y = 114 + j * 35
+            selected = first + j == panel.choice
+            if selected:
+                box(c, 28, y - 4, 704, 32, 9)
+                c.set_source_rgba(0.22, 0.78, 0.96, 0.19)
+                c.fill()
+            text(43, y, key.upper() or "W", 16, 34, True)
+            text(90, y, name, 17, 380, selected)
+            text(464, y, "Ryzen  /  SSH" if key in MODELS else "Local CPU", 16, 155, muted=True)
+            text(627, y, "Batch" if key == "b" else "Live", 16, 92)
+        remote = panel.models[panel.choice][0] in MODELS
+        text(
+            35,
+            298,
+            "New audio goes to Ryzen over SSH." if remote else "New audio stays on this computer.",
+            16,
+            690,
+        )
+        action = "Start fresh" if panel.target else "Preview"
+    elif status == "Review":
+        text(34, 83, label, 16, 322 if show_tts else 490, muted=True)
+        text(368 if show_tts else 534, 83, f"{len(phrase.split())} words  ·  Final", 15, 185, muted=True)
+        layout = PangoCairo.create_layout(c)
+        layout.set_font_description(Pango.FontDescription("DejaVu Sans 15"))
+        layout.set_width(680 * Pango.SCALE)
+        layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+        layout.set_spacing(5 * Pango.SCALE)
+        layout.set_text(phrase, -1)
+        panel.max_scroll = max(0, layout.get_pixel_size()[1] - 194)
+        panel.scroll = min(panel.max_scroll, max(0, panel.scroll))
+        c.save()
+        c.rectangle(32, 119, 696, 194)
+        c.clip()
+        c.set_source_rgb(0.94, 0.98, 1)
+        c.move_to(33, 119 - panel.scroll)
+        PangoCairo.show_layout(c, layout)
+        c.restore()
+        if panel.max_scroll:
+            box(c, 728, 119 + 144 * panel.scroll / panel.max_scroll, 4, 50, 2)
+            c.set_source(spectrum(0.85))
+            c.fill()
+    else:
+        text(34, 86, label, 20, 500 if show_tts else 690)
+        c.set_line_cap(cairo.LINE_CAP_ROUND)
+        for width, alpha in ((17, 0.055), (10, 0.13), (4.5, 1)):
+            c.set_source(spectrum(alpha))
+            c.set_line_width(width)
+            for i, b in enumerate(bars):
+                x = 38 + i * 7.2
+                h = 1 + 42 * b
+                c.move_to(x, 175 - h)
+                c.line_to(x, 175 + h)
+            c.stroke()
+        text(33, 237, phrase, 22, 693, lines=3)
+    for x, key, title in [(33, "Enter", action), (305, "Esc", "Cancel")]:
+        box(c, x, 349, 64, 31, 7)
+        c.set_line_width(1)
+        c.set_source_rgba(0.7, 0.85, 1, 0.52)
+        c.stroke()
+        text(x + (10 if key == "Enter" else 17), 355, key, 15, bold=True)
+        text(x + 76, 354, title, 17)
+    if status == "Review":
+        text(
+            458,
+            355,
+            "↑ ↓  Scroll   ·   Home / End" if panel.max_scroll else "Final transcript",
+            16,
+            272,
+            muted=True,
+        )
+    elif status == "Models":
+        text(458, 355, "Enter starts a new take", 16, 270, muted=True)
+    elif status != "Finishing":
+        text(
+            458,
+            355,
+            "Tab  Review    F1  ASR" + ("   F2  CLI" if panel.target and panel.target.terminal else ""),
+            15,
+            290,
+            muted=True,
+        )
+    else:
+        text(458, 355, "Completing transcript…", 15, 285, muted=True)
+
+
+class Overlay:
+    def __init__(self, target):
+        self.target = target
+        self.tts_available = target is None or bool(target.pane and target.workspace is not None)
+        self.tts = False
+        self.models = asr_choices()
+        self.model = self.choice = self.scroll = self.max_scroll = 0
+        self.review = False
+        self.review_confirm = False
+        self.selecting = False
+        self.display = Gdk.Display.get_default()
+        self.seat = self.display.get_default_seat()
+        self.windows = []
+        self.bars = deque([0.0] * 96, maxlen=96)
+        self.status = "Preparing" if target else "Preview"
+        self.phrase = "Starting the local microphone…" if target else DEMO
+        self.worker = None
+        self.result = None
+        self.cancelled = False
+        self.held = False
+        self.started = time.monotonic()
+        monitor = (
+            target.monitor
+            if target
+            else self.display.get_primary_monitor() or self.display.get_monitor(0)
+        )
+        screen = Gdk.Screen.get_default()
+        alpha = screen.is_composited() and screen.get_rgba_visual()
+        for i in range(self.display.get_n_monitors()):
+            m = self.display.get_monitor(i)
+            g = m.get_geometry()
+            main = m == monitor
+            if not main and not alpha:
+                continue
+            w = Gtk.Window(type=Gtk.WindowType.POPUP)
+            w.set_accept_focus(False)
+            w.set_app_paintable(True)
+            w.set_keep_above(True)
+            if alpha:
+                w.set_visual(alpha)
+            width, height = (g.width, g.height) if alpha else (min(g.width, 820), min(g.height, 460))
+            w.move(g.x + (g.width - width) // 2, g.y + (g.height - height) // 2)
+            w.set_default_size(width, height)
+            w.connect("draw", self.draw, main)
+            w.connect("key-press-event", self.key)
+            w.connect("key-release-event", self.key)
+            w.connect("grab-broken-event", lambda *_: self.cancel())
+            if main:
+                self.card = w
+            self.windows.append(w)
+            w.show_all()
+        self.display.sync()
+        result = self.seat.grab(
+            self.card.get_window(), Gdk.SeatCapabilities.KEYBOARD, False, None, None, None, None
+        )
+        if result != Gdk.GrabStatus.SUCCESS:
+            raise RuntimeError("Keyboard busy. Try again after releasing Super.")
+        GLib.timeout_add(33, self.tick)
+
+    def draw(self, window, c, main):
+        c.set_operator(cairo.OPERATOR_SOURCE)
+        c.set_source_rgba(0.014, 0.026, 0.066, 0.62)
+        c.paint()
+        if main:
+            c.set_operator(cairo.OPERATOR_OVER)
+            a = window.get_allocation()
+            c.translate(a.width / 2, a.height / 2)
+            scale = min(1.12, a.width / 820, a.height / 460)
+            c.scale(scale, scale)
+            c.translate(-380, -200)
+            label = (
+                self.target.label
+                if self.target
+                else "Terminator   /   Shell 4   ·   Demo microphone off"
+            )
+            action = self.target.action if self.target else "Close preview"
+            paint(
+                c,
+                label,
+                self.status,
+                self.phrase,
+                action if self.status != "Finishing" else "Please wait",
+                self.bars,
+                self,
+            )
+        return True
+
+    def start(self):
+        if not self.target.current():
+            raise RuntimeError("Destination changed")
+        stem = "overlay_" + uuid.uuid4().hex[:12]
+        command = [
+            sys.executable,
+            str(HERE / "voice_note.py"),
+            "--overlay-record",
+            "--overlay-model",
+            self.models[self.model][0],
+            "--allow-default-mic",
+            "--name",
+            stem,
+            "--max-seconds",
+            "900",
+        ]
+        from voice_route import preferred_mic
+        mic = preferred_mic()
+        if mic:
+            command.extend(["--mic-target", mic])
+        if (KIT / "ready").is_file():
+            command.extend(["--cke", str(KIT / "cke"), "--run-dir", str(KIT / "run")])
+        self.worker = sp.Popen(command, stdin=sp.PIPE, stdout=sp.DEVNULL, start_new_session=True)
+        self.folder = Path.home() / "VoiceNotes" / f"{stem}_{self.worker.pid}"
+
+    def key(self, window, event):
+        pressed = event.type == Gdk.EventType.KEY_PRESS
+        key = event.keyval
+        enter = key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter)
+        if key == Gdk.KEY_F3 and self.tts_available and self.status in (
+            "Preparing", "Listening", "Review", "Preview"
+        ):
+            if not pressed:
+                self.tts = not self.tts
+                self.card.queue_draw()
+            return True
+        if key == Gdk.KEY_Escape:
+            return self.cancel()
+        if key == Gdk.KEY_F1 and pressed and self.status in ("Preparing", "Listening", "Preview"):
+            self.status = "Models"
+            self.choice = self.model
+            self.started = time.monotonic()
+            self.stop_worker()
+            self.worker = None
+            self.card.queue_draw()
+            return True
+        if self.status == "Models":
+            if enter:
+                if pressed:
+                    self.selecting = True
+                elif self.selecting:
+                    self.model = self.choice
+                    self.status = "Preparing" if self.target else "Preview"
+                    self.started = time.monotonic()
+                    self.phrase = "Starting the microphone…" if self.target else DEMO
+                    self.bars = deque([0.0] * 96, maxlen=96)
+                    self.held = self.selecting = False
+            elif pressed and key in (Gdk.KEY_Up, Gdk.KEY_Down):
+                self.choice = (self.choice + (-1 if key == Gdk.KEY_Up else 1)) % len(self.models)
+            elif pressed:
+                for i, row in enumerate(self.models):
+                    if chr(Gdk.keyval_to_unicode(key)).lower() == (row[0] or "w"):
+                        self.choice = i
+            self.card.queue_draw()
+            return True
+        if self.status == "Review":
+            if pressed:
+                self.scroll = {
+                    Gdk.KEY_Up: self.scroll - 32,
+                    Gdk.KEY_Down: self.scroll + 32,
+                    Gdk.KEY_Page_Up: self.scroll - 160,
+                    Gdk.KEY_Page_Down: self.scroll + 160,
+                    Gdk.KEY_Home: 0,
+                    Gdk.KEY_End: self.max_scroll,
+                }.get(key, self.scroll)
+                self.card.queue_draw()
+                if enter:
+                    self.review_confirm = True
+            elif enter and self.review_confirm:
+                self.result = self.folder / "transcript.txt" if self.target else None
+                Gtk.main_quit()
+            return True
+        if key == Gdk.KEY_Tab and self.status == "Preview" and pressed:
+            self.status = "Review"
+            self.card.queue_draw()
+            return True
+        if event.keyval == Gdk.KEY_F2 and self.target and self.target.terminal:
+            self.classic = True
+            return self.cancel()
+        if enter or key == Gdk.KEY_Tab:
+            self.held = pressed
+            if self.held and self.status == "Listening":
+                self.review = key == Gdk.KEY_Tab
+                self.status = "Finishing"
+                self.deadline = time.monotonic() + 180
+                try:
+                    self.worker.stdin.write(b"\n")
+                    self.worker.stdin.close()
+                except OSError:
+                    self.cancel()
+            elif not self.held and self.status == "Preview":
+                self.cancel()
+        return True
+
+    def cancel(self):
+        self.cancelled = True
+        self.result = None
+        if Gtk.main_level():
+            Gtk.main_quit()
+        return False
+
+    def tick(self):
+        if self.cancelled:
+            return False
+        try:
+            now = time.monotonic()
+            if self.status in ("Models", "Review"):
+                if now - self.started > 600:
+                    return self.cancel()
+                return True
+            if not self.target:
+                x = (now - self.started) * 6
+                self.bars.extend(
+                    0.07 + abs(math.sin(i * 0.46 + x) * math.sin(i * 0.114 + x * 0.2)) * 0.88
+                    for i in range(96)
+                )
+            else:
+                if self.worker is None:
+                    self.start()
+                exit_code = self.worker.poll()
+                if exit_code is not None:
+                    if exit_code or self.status != "Finishing":
+                        raise RuntimeError(
+                            "Recording stopped. Nothing sent. Check the microphone and CKE model."
+                        )
+                    if not self.held:
+                        if self.review:
+                            self.phrase = (self.folder / "transcript.txt").read_text().strip()
+                            if not self.phrase:
+                                raise RuntimeError("Empty transcript")
+                            self.status = "Review"
+                            self.started = now
+                            self.card.queue_draw()
+                            return True
+                        self.result = self.folder / "transcript.txt"
+                        Gtk.main_quit()
+                        return False
+                if now > getattr(
+                    self, "deadline", self.started + (30 if self.status == "Preparing" else 910)
+                ):
+                    raise RuntimeError("Timed out. Nothing sent.")
+                audio = self.folder / "recording.wav"
+                level = recording_level(audio)
+                if level and self.status == "Preparing":
+                    self.status = "Listening"
+                    self.phrase = "Speak now…"
+                self.bars.append(
+                    min(1, math.sqrt(level[0] * 5)) if level and self.status == "Listening" else 0
+                )
+                if now >= getattr(self, "next_preview", 0):
+                    self.next_preview = now + 0.18
+                    for file in self.folder.glob("voice-live-*/preview.json"):
+                        try:
+                            words = " ".join(json.loads(file.read_text())["text"].split())
+                            if words:
+                                self.phrase = ("…" if len(words) > 142 else "") + words[-142:]
+                        except (OSError, ValueError, KeyError):
+                            pass
+            self.card.queue_draw()
+            return True
+        except Exception as exc:
+            self.error = str(exc)
+            return self.cancel()
+
+    def close(self):
+        self.seat.ungrab()
+        for w in self.windows:
+            w.destroy()
+        self.display.sync()
+        self.stop_worker()
+
+    def stop_worker(self):
+        if self.worker and self.worker.poll() is None:
+            self.worker.send_signal(signal.SIGINT)
+            with contextlib.suppress(BrokenPipeError):
+                self.worker.stdin.close()
+            try:
+                self.worker.wait(timeout=5)
+            except sp.TimeoutExpired:
+                self.worker.kill()
+                self.worker.wait()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=["doctor", "preview", "overlay"])
+    parser.add_argument("--active-window", type=int)
+    args = parser.parse_args()
+    if args.mode == "doctor":
+        checks = {tool: bool(shutil.which(tool)) for tool in ("xdotool", "pw-record", "notify-send")}
+        checks.update(
+            X11=isinstance(Gdk.Display.get_default(), GdkX11.X11Display), Whisper=whisper_available()
+        )
+        for name, ready in checks.items():
+            print(name, "ready" if ready else "missing")
+        return int(not all(checks.values()))
+    if not isinstance(Gdk.Display.get_default(), GdkX11.X11Display):
+        raise RuntimeError("Requires an X11 desktop")
+    root = Path(GLib.get_user_runtime_dir())
+    with (root / "cke-voice-overlay.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        target = None
+        if args.mode == "overlay":
+            if not whisper_available() and not any(key not in MODELS for key, _, _ in asr_choices()):
+                raise RuntimeError("Run cke-voice setup to prepare local Whisper")
+            target = Destination(args.active_window or xdo("getactivewindow"))
+        overlay = Overlay(target)
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, overlay.cancel)
+        try:
+            Gtk.main()
+        finally:
+            overlay.close()
+        path = overlay.result
+        if getattr(overlay, "error", None):
+            raise RuntimeError(overlay.error)
+    if getattr(overlay, "classic", False) and target.current():
+        os.execv(
+            sys.executable,
+            [
+                sys.executable,
+                str(HERE / "voice_split.py"),
+                "--classic",
+                "--active-window",
+                str(target.xid),
+            ],
+        )
+    if path:
+        try:
+            target.deliver(path, tts=overlay.tts)
+        except Exception:
+            notify(f"Check the destination before retrying. Saved transcript in {path}")
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as error:
+        print(error, file=sys.stderr)
+        notify(str(error))
+        sys.exit(1)

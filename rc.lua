@@ -271,6 +271,14 @@ enable_audio_auto_switch()
 device_events_controller.start()
 autostart_compositor()
 autostart_desktop_applets()
+-- Only configured desktops opt in. The boot marker survives Awesome reloads.
+gears.timer.start_new(3, function()
+    local repo = os.getenv("LINUXUTILITIES_DIR") or os.getenv("HOME") .. "/Workspace/LinuxUtilities"
+    if gears.filesystem.file_readable(repo .. "/scripts/workday.py") then
+        awful.spawn({ "/usr/bin/python3", repo .. "/scripts/workday.py", "--login" }, false)
+    end
+    return false
+end)
 gears.timer({
     -- D-Bus events normally refresh immediately; this is a conservative fallback.
     timeout = 60,
@@ -357,8 +365,16 @@ local menu_storage = {
    { "Samba setup guide", launchers_controller.open_samba_530_guide },
 }
 
+local function sync_hdmi_workspaces()
+    local repo = os.getenv("LINUXUTILITIES_DIR") or os.getenv("HOME") .. "/Workspace/LinuxUtilities"
+    awful.spawn.easy_async({ repo .. "/scripts/monitor-sync" }, function(out, err, _, code)
+        naughty.notify({ title = "HDMI workspaces", text = code == 0 and out or err })
+    end)
+end
+
 local menu_linuxutilities = {
    { "program palette", launch_program_palette },
+   { "sync HDMI workspaces", sync_hdmi_workspaces },
    { "system monitor", open_system_monitor },
    { "network", menu_network },
    { "storage", menu_storage },
@@ -614,6 +630,7 @@ local binding_tables = bindings.build({
         open_linux_control_center = open_linux_control_center,
         open_linux_control_center_for_client = open_linux_control_center_for_client,
         open_audio_controls = open_audio_controls,
+        sync_hdmi_workspaces = sync_hdmi_workspaces,
         open_network_controls = open_network_controls,
         open_bluetooth_controls = open_bluetooth_controls,
         volume_up = volume_up,

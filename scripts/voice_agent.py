@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import argparse
+from array import array
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -15,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import wave
 
 
 DEFAULT_CKE = Path.home() / "Workspace/C-Kernel-Engine"
@@ -74,6 +77,41 @@ def prepare_sony_microphone() -> str | None:
             return source
         time.sleep(0.1)
     raise VoiceError("Sony switched to microphone mode, but PipeWire did not expose its input")
+
+
+def microphone_label(target: str | None) -> str:
+    source = target
+    if source is None:
+        try:
+            result = subprocess.run(["pactl", "get-default-source"], capture_output=True,
+                                    text=True, timeout=3, check=True)
+            source = (result.stdout.strip() or None) if isinstance(result.stdout, str) else None
+        except (OSError, subprocess.SubprocessError):
+            return "system default (name unavailable)"
+    if source is None:
+        return "system default (name unavailable)"
+    try:
+        if source.isdecimal():
+            result = subprocess.run(["wpctl", "inspect", source], capture_output=True,
+                                    text=True, timeout=3, check=True)
+            output = result.stdout if isinstance(result.stdout, str) else ""
+            match = re.search(r'^\s*(?:\*\s*)?node\.description = "([^"]+)"', output, re.MULTILINE)
+            description = match.group(1) if match else None
+        else:
+            result = subprocess.run(["pactl", "list", "sources"], capture_output=True,
+                                    text=True, timeout=3, check=True)
+            description = None
+            output = result.stdout if isinstance(result.stdout, str) else ""
+            for block in output.split("Source #"):
+                name = re.search(r"^\s*Name:\s*(.+)$", block, re.MULTILINE)
+                if name and name.group(1).strip() == source:
+                    match = re.search(r"^\s*Description:\s*(.+)$", block, re.MULTILINE)
+                    description = match.group(1).strip() if match else None
+                    break
+    except (OSError, subprocess.SubprocessError):
+        description = None
+    prefix = "system default: " if target is None else ""
+    return f"{prefix}{description} [{source}]" if description else f"{prefix}{source}"
 
 
 def log_voice_error(phase: str, error: BaseException) -> None:
@@ -166,9 +204,9 @@ def probe_gamepad(path: Path) -> None:
                     print(f"Button {event[0]}", flush=True)
 
 
-def record_audio(path: Path, target: str | None, *, max_seconds: int = 90,
+def record_audio(path: Path, target: str | None, *, max_seconds: int | None = 90,
                  gamepad_fd: int | None = None, ptt_button: int | None = None,
-                 gamepad_toggle: bool = False, require_sony: bool = False) -> None:
+                 gamepad_toggle: bool = False, require_sony: bool = False, preview=None) -> None:
     held = False
     if target is None:
         connected, source = sony_audio_status()
@@ -179,22 +217,89 @@ def record_audio(path: Path, target: str | None, *, max_seconds: int = 90,
             target = prepare_sony_microphone() if connected else source
             if require_sony and not target:
                 raise VoiceError("Sony headset is not connected. Connect it, use --mic-target ID, or pass --allow-default-mic.")
-            print(f"Microphone: {target or 'system default'}", flush=True)
+            print(f"Microphone: {microphone_label(target)}", flush=True)
             _capture_audio(path, target, max_seconds=max_seconds, gamepad_fd=gamepad_fd,
-                           ptt_button=ptt_button, gamepad_toggle=gamepad_toggle)
+                           ptt_button=ptt_button, gamepad_toggle=gamepad_toggle, preview=preview)
         finally:
             if held:
                 subprocess.run(["bash", str(BT_PROFILE_SCRIPT), "mic-release"],
                                capture_output=True, text=True, check=False)
     else:
-        print(f"Microphone: {target}", flush=True)
+        print(f"Microphone: {microphone_label(target)}", flush=True)
         _capture_audio(path, target, max_seconds=max_seconds, gamepad_fd=gamepad_fd,
-                       ptt_button=ptt_button, gamepad_toggle=gamepad_toggle)
+                       ptt_button=ptt_button, gamepad_toggle=gamepad_toggle, preview=preview)
 
 
-def _capture_audio(path: Path, target: str | None, *, max_seconds: int,
+def recording_level(path: Path) -> tuple[float, bool] | None:
+    """Read a recent PCM window from pw-record's growing 16-bit mono WAV."""
+    try:
+        with path.open("rb") as stream:
+            header = stream.read(256)
+            if len(header) < 44 or header[:4] != b"RIFF" or header[8:12] != b"WAVE":
+                return None
+            offset = 12
+            data_start = None
+            while offset + 8 <= len(header):
+                chunk_size = int.from_bytes(header[offset + 4:offset + 8], "little")
+                if header[offset:offset + 4] == b"data":
+                    data_start = offset + 8
+                    break
+                offset += 8 + chunk_size + (chunk_size & 1)
+            if data_start is None:
+                return None
+            end = path.stat().st_size
+            available = (end - data_start) // 2
+            if available < 160:
+                return None
+            samples = min(available, 1600)
+            stream.seek(data_start + (available - samples) * 2)
+            values = array("h")
+            values.frombytes(stream.read(samples * 2))
+            if sys.byteorder != "little":
+                values.byteswap()
+            if not values:
+                return None
+            rms = math.sqrt(sum(value * value for value in values) / len(values)) / 32768
+            return rms, max(abs(value) for value in values) >= 32000
+    except (OSError, ValueError, EOFError):
+        return None
+
+
+def tone(text, code="1;36"):
+    if not sys.stdout.isatty() or "NO_COLOR" in os.environ or os.getenv("TERM") == "dumb":
+        return text
+    return f"\033[{code}m{text}\033[0m"
+
+
+def microphone_meter(level: tuple[float, bool] | None, elapsed: int, remaining: int | None = None) -> str:
+    if level is None:
+        bars, status = 0, "waiting for mic"
+    else:
+        rms, clipped = level
+        db = 20 * math.log10(max(rms, 1e-8))
+        bars = max(0, min(20, round((db + 55) / 52 * 20)))
+        status = "CLIPPING" if clipped else "sound" if db > -45 else "silence"
+    timer = "open-ended" if remaining is None else f"{remaining // 60}:{remaining % 60:02d} remaining"
+    if sys.stdout.isatty():
+        import shutil
+        width = shutil.get_terminal_size().columns
+        color = "1;31" if status == "CLIPPING" else "1;32" if status == "sound" else "33"
+        clock = f"{elapsed//60:02}:{elapsed%60:02}"
+        if width < 45:
+            return tone(f"REC {clock} {status}"[:max(1,width-1)], color)
+        n = min(20, width-44)
+        fill = round(n*bars/20)
+        gauge = tone("━"*fill, color) + tone("─"*(n-fill), "2")
+        end = "  Enter stops" if width >= 60 else ""
+        if remaining is not None and width >= 75:
+            end = f"  {timer}" + end
+        return f"{tone('● REC','1;31')}  {clock}  {gauge}  {tone(status,color)}{end}"
+    return f"Mic [{'#' * bars}{'-' * (20 - bars)}] {status:<15} {elapsed:>3}s | {timer} | Enter: stop"
+
+
+def _capture_audio(path: Path, target: str | None, *, max_seconds: int | None,
                    gamepad_fd: int | None, ptt_button: int | None,
-                   gamepad_toggle: bool) -> None:
+                   gamepad_toggle: bool, preview=None) -> None:
     path.unlink(missing_ok=True)
     command = ["pw-record", "--rate", "16000", "--channels", "1", "--format", "s16"]
     if target:
@@ -202,6 +307,7 @@ def _capture_audio(path: Path, target: str | None, *, max_seconds: int,
     command.append(str(path))
     proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.PIPE, text=True, start_new_session=True)
+    showing_meter = False
     try:
         if gamepad_fd is not None and ptt_button is not None:
             if gamepad_toggle:
@@ -211,17 +317,53 @@ def _capture_audio(path: Path, target: str | None, *, max_seconds: int,
                 print("Recording while gamepad button is held. Release to stop.", flush=True)
                 wait_for_gamepad_button(gamepad_fd, ptt_button, 0, max_seconds)
         else:
-            print("Recording. Press Enter to stop, or Ctrl+C to cancel.", flush=True)
-            ready, _, _ = select.select([sys.stdin], [], [], max_seconds)
-            if ready:
-                input()
-            else:
-                print(f"Recording limit reached ({max_seconds} seconds).", flush=True)
+            timer = "No time limit." if max_seconds is None else f"Limit: {max_seconds} seconds."
+            print(f"Recording. {timer} Press Enter to stop, or Ctrl+C to cancel.", flush=True)
+            started = time.monotonic()
+            showing_meter = sys.stdout.isatty()
+            signal_observed = False
+            previous_preview = None
+            while True:
+                elapsed = time.monotonic() - started
+                remaining = None if max_seconds is None else max_seconds - elapsed
+                if remaining is not None and remaining <= 0:
+                    if showing_meter:
+                        print()
+                    print(f"Recording limit reached ({max_seconds} seconds).", flush=True)
+                    break
+                ready, _, _ = select.select([sys.stdin], [], [], 0.15 if remaining is None else min(0.15, remaining))
+                if ready:
+                    if showing_meter:
+                        print()
+                    input()
+                    break
+                if proc.poll() is not None:
+                    print(f"Microphone recorder stopped unexpectedly (exit {proc.returncode}). Checking the saved audio.", flush=True)
+                    if showing_meter:
+                        print()
+                    break
+                if showing_meter:
+                    if preview is not None:
+                        line = preview()
+                        if line != previous_preview:
+                            print("\r\033[2K" + tone(line, "1;32" if line.startswith("Segment") else "36"), flush=True)
+                            previous_preview = line
+                    level = recording_level(path)
+                    signal_observed |= level is not None and level[0] > 10 ** (-45 / 20)
+                    print("\r\033[2K" + microphone_meter(level, int(elapsed), None if remaining is None else math.ceil(remaining)),
+                          end="", flush=True)
+            if showing_meter:
+                status = "detected" if signal_observed else "not detected by sampled meter"
+                print(f"Mic signal during recording: {status} (not a speech-quality check).", flush=True)
     except (KeyboardInterrupt, EOFError):
+        if showing_meter:
+            print()
         os.killpg(proc.pid, signal.SIGINT)
         proc.communicate(timeout=3)
         raise VoiceError("Recording cancelled")
     except VoiceError:
+        if showing_meter:
+            print()
         os.killpg(proc.pid, signal.SIGINT)
         proc.communicate(timeout=3)
         raise
@@ -237,7 +379,103 @@ def _capture_audio(path: Path, target: str | None, *, max_seconds: int,
         raise VoiceError(f"No usable microphone recording: {stderr.strip()[-200:]}")
 
 
-def transcribe(audio: Path, report: Path, cke: Path, model: str, run_dir: Path) -> str:
+# Restrict homophones to phrases that identify a pull request. This pass sees
+# text only. It cannot disambiguate "pairs" from acoustics.
+PR_OBJECT = re.compile(
+    r"\b(?P<lead>(?:review(?:ed|ing)?|merg(?:e|ed|ing)|open(?:ed|ing)?|approv(?:e|ed|ing)|clos(?:e|ed|ing))"
+    r"\s+(?:(?:the|these|those|both|my|our|open|two|three)\s+)*)"
+    r"(?:pairs|pears|PR['’]s)\b(?=\s+(?:(?:on|in)\s+GitHub\b|into\s+(?:main|master|the release branch)\b))",
+    re.IGNORECASE,
+)
+PR_SUBJECT = re.compile(
+    r"\b(?P<lead>(?:these|those|both|the|my|our)\s+)(?:pairs|pears|PR['’]s)\b"
+    r"(?=\s+(?:have|had)\s+(?:a\s+)?merge conflicts?\b)", re.IGNORECASE,
+)
+
+
+def technical_dictation(text: str) -> str:
+    # Leave code spans literal when a transcript already contains markup.
+    parts = re.split(r"(`[^`]*`)", text)
+    for i in range(0, len(parts), 2):
+        words = re.sub(r"\bp[ .]+r(?:[ .]+)?s\b", "PRs", parts[i], flags=re.I)
+        words = re.sub(r"\bp[ .]+r\b", "PR", words, flags=re.I)
+        words = re.sub(r"\bgit[ -]+hub\b", "GitHub", words, flags=re.I)
+        words = PR_OBJECT.sub(r"\g<lead>PRs", words)
+        parts[i] = PR_SUBJECT.sub(r"\g<lead>PRs", words)
+    return "".join(parts)
+
+
+def decoder_loop(text):
+    # A short phrase repeated many times can exhaust Whisper's token budget.
+    words = re.findall(r"[\w-]+", text.casefold())
+    for size in range(1, 7):
+        for i in range(len(words) - 8 * size + 1):
+            if words[i:i+size] * 8 == words[i:i+8*size]:
+                return True
+    return False
+
+
+def retry_windows(audio, report, data, decode):
+    """Re-decode suspect audio once. Preserve the original CKE report."""
+    segments = data.get("segments") or []
+    def suspect(d):
+        return d.get("stop") == "max_tokens" or decoder_loop(d.get("transcript_text", ""))
+    if not segments and suspect(data["decoder"]):
+        with wave.open(str(audio), "rb") as wav:
+            segments = [dict(source_frame_start=0, source_frame_consumed_end=wav.getnframes(),
+                             decoder=data["decoder"])]
+    if not any(suspect(s["decoder"]) for s in segments):
+        if decoder_loop(data["decoder"]["transcript_text"]):
+            raise VoiceError("Unresolved Whisper repetition. Review the recording before sending.")
+        return data["decoder"]["transcript_text"]
+    pieces, retries = [], []
+    with wave.open(str(audio), "rb") as src, tempfile.TemporaryDirectory() as temp:
+        rate, cursor = src.getframerate(), 0
+        if (src.getnchannels(), src.getsampwidth(), rate) != (1, 2, 16000):
+            raise VoiceError("Cannot safely retry this audio format.")
+        for seg in segments:
+            start, end = seg["source_frame_start"], seg["source_frame_consumed_end"]
+            if start != cursor or not start < end <= src.getnframes():
+                raise VoiceError("Incomplete Whisper coverage. Review the recording.")
+            cursor = end
+            dec = seg["decoder"]
+            if not suspect(dec):
+                pieces.append(dec["transcript_text"].strip())
+                continue
+            print(f"Whisper stalled at {start/rate:.1f}–{end/rate:.1f}s. Retrying shorter windows.", flush=True)
+            src.setpos(start)
+            pcm = src.readframes(end-start)
+            if len(pcm) != 2*(end-start) or end-start < rate:
+                raise VoiceError("Insufficient audio to retry Whisper.")
+            # Choose a low-energy 100 ms interval near the middle of the window.
+            samples = array("h", pcm)
+            half = rate//20
+            cuts = range(len(samples)*2//5, len(samples)*3//5, rate//100)
+            split = min(cuts, key=lambda i: sum(x*x for x in samples[i-half:i+half]))
+            for lo, hi in ((0, split), (split, end-start)):
+                sample = Path(temp)/"part.wav"
+                output = Path(temp)/f"part-{start+lo}.json"
+                with wave.open(str(sample), "wb") as part:
+                    part.setparams(src.getparams())
+                    part.writeframes(pcm[2*lo:2*hi])
+                d = decode(sample, output)["decoder"]
+                text = d["transcript_text"].strip()
+                if not text or d.get("stop") != "eos" or suspect(d):
+                    raise VoiceError(f"Whisper retry failed at {(start+lo)/rate:.1f}s. Review {audio}.")
+                pieces.append(text)
+                retries.append(dict(start=start+lo, end=start+hi, text=text))
+        if cursor != src.getnframes() or not all(pieces) or decoder_loop(" ".join(pieces)):
+            raise VoiceError("Uncertain Whisper recovery. Review the recording before sending.")
+    result = " ".join(pieces)
+    sidecar = report.with_suffix(".retry.json")
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=report.parent, delete=False) as f:
+        json.dump(dict(retries=retries, transcript_text=result), f, ensure_ascii=False)
+    Path(f.name).replace(sidecar)
+    print(f"Recovered from audio. Review the transcript before sending. Details in {sidecar}", flush=True)
+    return result
+
+
+def transcribe(audio: Path, report: Path, cke: Path, model: str, run_dir: Path, *, verbatim: bool = False) -> str:
     if model != DEFAULT_MODEL:
         raise VoiceError("Prepared voice loop currently supports Whisper Base only")
     runner = cke / "version/v8/scripts/run_whisper_v8.py"
@@ -250,18 +488,31 @@ def transcribe(audio: Path, report: Path, cke: Path, model: str, run_dir: Path) 
     python = cke / ".venv/bin/python"
     if not python.is_file():
         raise VoiceError("CKE Python environment is missing; prepare its .venv with tokenizers")
-    run_checked([str(python), str(runner), "run",
-                 "--encoder-run-dir", str(encoder), "--decoder-run-dir", str(decoder),
-                 "--wav", str(audio), "--language", "en", "--task", "transcribe",
-                 "--max-tokens", "224", "--output", str(report)], timeout=600)
     try:
-        data = json.loads(report.read_text(encoding="utf-8"))
-        transcript = data["decoder"]["transcript_text"]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+        with wave.open(str(audio), "rb") as wav:
+            duration = wav.getnframes() / wav.getframerate()
+    except (EOFError, OSError, wave.Error):
+        duration = 0  # Let the CKE frontend report unsupported input formats.
+    # For multi-window audio, advance from Whisper's decoded time boundaries.
+    # A decoder that ends early can otherwise skip the rest of a 30-second window.
+    seek_options = ["--timestamps"] if duration > 30 else []
+    def decode(sample, output):
+        run_checked([str(python), str(runner), "run",
+                     "--encoder-run-dir", str(encoder), "--decoder-run-dir", str(decoder),
+                     "--wav", str(sample), "--language", "en", "--task", "transcribe",
+                     *(seek_options if sample == audio else []), "--max-tokens", "224", "--output", str(output)],
+                    timeout=max(600, math.ceil(duration * 3) + 120))
+        return json.loads(output.read_text(encoding="utf-8"))
+
+    try:
+        data = decode(audio, report)
+        transcript = retry_windows(audio, report, data, decode)
+    except (OSError, ValueError, KeyError, TypeError, EOFError, wave.Error) as exc:
         raise VoiceError("CKE produced no readable transcript report") from exc
     if not isinstance(transcript, str) or not transcript.strip():
         raise VoiceError("CKE returned an empty transcript")
-    return transcript.strip()
+    raw = transcript.strip()
+    return raw if verbatim else technical_dictation(raw)
 
 
 def parse_thread_id(events: str) -> str | None:

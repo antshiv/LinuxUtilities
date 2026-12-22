@@ -152,8 +152,24 @@ local function build_global_keys(opts)
     local mymainmenu = opts.mymainmenu
     local actions = opts.actions
 
+    local function reader(stop)
+        local path = os.getenv("HOME") .. "/.local/share/linuxutilities/reader/scripts/voice_player.py"
+        local installed = io.open(path, "r")
+        if installed then
+            installed:close()
+        else
+            path = (os.getenv("LINUXUTILITIES_DIR") or os.getenv("HOME") .. "/Workspace/LinuxUtilities") .. "/scripts/voice_player.py"
+        end
+        local command = { "/usr/bin/python3", path }
+        if stop then table.insert(command, "--stop") end
+        awful.spawn(command, false)
+    end
+
     local globalkeys = join_with_table(gears,
-        awful.key({ modkey }, "s", hotkeys_popup.show_help,
+        awful.key({ modkey }, "s", function()
+            actions.open_linux_control_center(nil, "shortcuts")
+        end, { description = "search and zoom shortcuts", group = "LinuxUtilities / desktop" }),
+        awful.key({ modkey, "Shift" }, "s", hotkeys_popup.show_help,
             { description = "show help", group = "awesome" }),
         awful.key({ modkey }, "Left", awful.tag.viewprev,
             { description = "view previous", group = "tag" }),
@@ -168,6 +184,8 @@ local function build_global_keys(opts)
         awful.key({ modkey }, "k", function()
             awful.client.focus.byidx(-1)
         end, { description = "focus previous by index", group = "client" }),
+        awful.key({ modkey, "Shift" }, "w", actions.sync_hdmi_workspaces,
+            { description = "sync HDMI workspaces", group = "LinuxUtilities / desktop" }),
         awful.key({ modkey }, "w", function()
             mymainmenu:show()
         end, { description = "show main menu", group = "awesome" }),
@@ -197,83 +215,103 @@ local function build_global_keys(opts)
             awful.spawn(terminal)
         end, { description = "open a terminal", group = "launcher" }),
         awful.key({ modkey, "Shift" }, "h", actions.open_system_monitor,
-            { description = "open system monitor (btop/htop/top)", group = "launcher" }),
+            { description = "open system monitor (btop/htop/top)", group = "LinuxUtilities / desktop" }),
         awful.key({ modkey, "Control" }, "t", actions.show_world_clock_popup,
-            { description = "show world clock (local, Mumbai, Vancouver)", group = "launcher" }),
+            { description = "show world clock (local, Mumbai, Vancouver)", group = "LinuxUtilities / desktop" }),
         awful.key({ modkey, "Control" }, "i", actions.set_timezone_mumbai,
-            { description = "set timezone to Mumbai (Asia/Kolkata)", group = "launcher" }),
+            { description = "set timezone to Mumbai (Asia/Kolkata)", group = "LinuxUtilities / desktop" }),
+        awful.key({ modkey }, "a", function() reader(false) end,
+            { description = "read highlighted text aloud", group = "LinuxUtilities / voice" }),
+        awful.key({ modkey, "Mod1" }, "v", function() reader(false) end,
+            { description = "read selected text aloud", group = "LinuxUtilities / voice" }),
+        awful.key({ modkey, "Mod1" }, "x", function() reader(true) end,
+            { description = "stop voice reader", group = "LinuxUtilities / voice" }),
+        awful.key({ modkey }, "v", function()
+            local c = client_global.focus
+            if c then
+                awful.spawn({ "/usr/bin/python3", (os.getenv("LINUXUTILITIES_DIR") or os.getenv("HOME") .. "/Workspace/LinuxUtilities") .. "/scripts/voice_split.py",
+                              "--active-window", tostring(c.window) }, false)
+            end
+        end, { description = "dictate to agent (F3 toggles TTS)", group = "LinuxUtilities / voice" }),
+        awful.key({ modkey, "Shift" }, "v", function()
+            local c = client_global.focus
+            if c then
+                awful.spawn({ "/usr/bin/python3", (os.getenv("LINUXUTILITIES_DIR") or os.getenv("HOME") .. "/Workspace/LinuxUtilities") .. "/scripts/voice_split.py",
+                              "--summary", "--active-window", tostring(c.window) }, false)
+            end
+        end, { description = "hear a fresh agent summary", group = "LinuxUtilities / voice" }),
         awful.key({ modkey, "Control" }, "v", actions.set_timezone_vancouver,
-            { description = "set timezone to Vancouver (America/Vancouver)", group = "launcher" }),
+            { description = "set timezone to Vancouver (America/Vancouver)", group = "LinuxUtilities / desktop" }),
         awful.key({ }, "F6", actions.toggle_gromit_draw,
-            { description = "toggle presenter drawing (gromit)", group = "launcher" }),
+            { description = "toggle presenter drawing (gromit)", group = "LinuxUtilities / drawing" }),
         awful.key({ "Shift" }, "F6", actions.clear_gromit_draw,
-            { description = "clear presenter drawing (gromit)", group = "launcher" }),
+            { description = "clear presenter drawing (gromit)", group = "LinuxUtilities / drawing" }),
         awful.key({ "Control" }, "F6", actions.undo_gromit_draw,
-            { description = "undo presenter stroke (gromit)", group = "launcher" }),
+            { description = "undo presenter stroke (gromit)", group = "LinuxUtilities / drawing" }),
         awful.key({ "Control", "Shift" }, "F6", actions.redo_gromit_draw,
-            { description = "redo presenter stroke (gromit)", group = "launcher" }),
+            { description = "redo presenter stroke (gromit)", group = "LinuxUtilities / drawing" }),
         awful.key({ "Mod1" }, "F6", actions.toggle_gromit_visibility,
-            { description = "toggle presenter overlay visibility (gromit)", group = "launcher" }),
+            { description = "toggle presenter overlay visibility (gromit)", group = "LinuxUtilities / drawing" }),
         awful.key({ "Control", "Mod1" }, "F6", actions.quit_gromit,
-            { description = "quit presenter overlay (gromit)", group = "launcher" }),
+            { description = "quit presenter overlay (gromit)", group = "LinuxUtilities / drawing" }),
         awful.key({ "Mod1" }, "F11", actions.presenter_dash_anchor,
-            { description = "set presenter dash anchor", group = "launcher" }),
+            { description = "set presenter dash anchor", group = "LinuxUtilities / drawing" }),
         awful.key({ }, "F11", actions.presenter_dash_dash,
-            { description = "draw animated dashed segment", group = "launcher" }),
+            { description = "draw animated dashed segment", group = "LinuxUtilities / drawing" }),
         awful.key({ "Shift" }, "F11", actions.presenter_dash_dot,
-            { description = "draw animated dotted segment", group = "launcher" }),
+            { description = "draw animated dotted segment", group = "LinuxUtilities / drawing" }),
         awful.key({ "Control" }, "F11", actions.presenter_dash_solid,
-            { description = "draw animated solid segment", group = "launcher" }),
+            { description = "draw animated solid segment", group = "LinuxUtilities / drawing" }),
         awful.key({ modkey }, "F11", actions.presenter_dash_arrow,
-            { description = "draw animated arrow segment", group = "launcher" }),
+            { description = "draw animated arrow segment", group = "LinuxUtilities / drawing" }),
         awful.key({ "Control", "Mod1" }, "F11", actions.presenter_dash_reset,
-            { description = "reset presenter dash anchor", group = "launcher" }),
+            { description = "reset presenter dash anchor", group = "LinuxUtilities / drawing" }),
         awful.key({ }, "F7", actions.toggle_cursor_spotlight,
-            { description = "toggle cursor spotlight", group = "launcher" }),
+            { description = "toggle cursor spotlight", group = "LinuxUtilities / spotlight" }),
         awful.key({ }, "F9", function()
             actions.adjust_cursor_spotlight(0, -0.05)
-        end, { description = "spotlight less dim", group = "launcher" }),
+        end, { description = "spotlight less dim", group = "LinuxUtilities / spotlight" }),
         awful.key({ }, "F10", function()
             actions.adjust_cursor_spotlight(0, 0.05)
-        end, { description = "spotlight more dim", group = "launcher" }),
+        end, { description = "spotlight more dim", group = "LinuxUtilities / spotlight" }),
         awful.key({ "Shift" }, "F9", function()
             actions.adjust_cursor_spotlight(-20, 0)
-        end, { description = "spotlight smaller radius", group = "launcher" }),
+        end, { description = "spotlight smaller radius", group = "LinuxUtilities / spotlight" }),
         awful.key({ "Shift" }, "F10", function()
             actions.adjust_cursor_spotlight(20, 0)
-        end, { description = "spotlight larger radius", group = "launcher" }),
+        end, { description = "spotlight larger radius", group = "LinuxUtilities / spotlight" }),
         awful.key({ modkey }, "g", actions.toggle_cursor_spotlight,
-            { description = "toggle cursor spotlight (fallback)", group = "launcher" }),
+            { description = "toggle cursor spotlight (fallback)", group = "LinuxUtilities / spotlight" }),
         awful.key({ modkey }, "bracketleft", function()
             actions.adjust_cursor_spotlight(0, -0.05)
-        end, { description = "spotlight less dim (fallback)", group = "launcher" }),
+        end, { description = "spotlight less dim (fallback)", group = "LinuxUtilities / spotlight" }),
         awful.key({ modkey }, "bracketright", function()
             actions.adjust_cursor_spotlight(0, 0.05)
-        end, { description = "spotlight more dim (fallback)", group = "launcher" }),
+        end, { description = "spotlight more dim (fallback)", group = "LinuxUtilities / spotlight" }),
         awful.key({ modkey }, "minus", function()
             actions.adjust_cursor_spotlight(-20, 0)
-        end, { description = "spotlight smaller radius (fallback)", group = "launcher" }),
+        end, { description = "spotlight smaller radius (fallback)", group = "LinuxUtilities / spotlight" }),
         awful.key({ modkey }, "equal", function()
             actions.adjust_cursor_spotlight(20, 0)
-        end, { description = "spotlight larger radius (fallback)", group = "launcher" }),
+        end, { description = "spotlight larger radius (fallback)", group = "LinuxUtilities / spotlight" }),
         awful.key({ "Control", "Mod1" }, "g", actions.toggle_cursor_spotlight,
-            { description = "toggle cursor spotlight (Ctrl+Alt fallback)", group = "launcher" }),
+            { description = "toggle cursor spotlight (Ctrl+Alt fallback)", group = "LinuxUtilities / spotlight" }),
         awful.key({ "Control", "Mod1" }, "bracketleft", function()
             actions.adjust_cursor_spotlight(0, -0.05)
-        end, { description = "spotlight less dim (Ctrl+Alt fallback)", group = "launcher" }),
+        end, { description = "spotlight less dim (Ctrl+Alt fallback)", group = "LinuxUtilities / spotlight" }),
         awful.key({ "Control", "Mod1" }, "bracketright", function()
             actions.adjust_cursor_spotlight(0, 0.05)
-        end, { description = "spotlight more dim (Ctrl+Alt fallback)", group = "launcher" }),
+        end, { description = "spotlight more dim (Ctrl+Alt fallback)", group = "LinuxUtilities / spotlight" }),
         awful.key({ "Control", "Mod1" }, "minus", function()
             actions.adjust_cursor_spotlight(-20, 0)
-        end, { description = "spotlight smaller radius (Ctrl+Alt fallback)", group = "launcher" }),
+        end, { description = "spotlight smaller radius (Ctrl+Alt fallback)", group = "LinuxUtilities / spotlight" }),
         awful.key({ "Control", "Mod1" }, "equal", function()
             actions.adjust_cursor_spotlight(20, 0)
-        end, { description = "spotlight larger radius (Ctrl+Alt fallback)", group = "launcher" }),
+        end, { description = "spotlight larger radius (Ctrl+Alt fallback)", group = "LinuxUtilities / spotlight" }),
         awful.key({ }, "F8", actions.open_flameshot,
-            { description = "open flameshot", group = "launcher" }),
+            { description = "open flameshot", group = "LinuxUtilities / desktop" }),
         awful.key({ }, "Print", actions.open_flameshot,
-            { description = "open flameshot", group = "launcher" }),
+            { description = "open flameshot", group = "LinuxUtilities / desktop" }),
         awful.key({ }, "XF86AudioRaiseVolume", actions.volume_up,
             { description = "increase volume", group = "media" }),
         awful.key({ }, "XF86AudioLowerVolume", actions.volume_down,
@@ -319,13 +357,17 @@ local function build_global_keys(opts)
         awful.key({ modkey, "Control" }, "l", function()
             awful.tag.incncol(-1, nil, true)
         end, { description = "decrease the number of columns", group = "layout" }),
-        awful.key({ modkey, "Mod1" }, "space", function()
+        awful.key({ modkey }, "space", function()
             awful.layout.inc(1)
         end, { description = "select next layout", group = "layout" }),
-        awful.key({ modkey, "Mod1", "Shift" }, "space", function()
+        awful.key({ modkey, "Shift" }, "space", function()
             awful.layout.inc(-1)
         end, { description = "select previous layout", group = "layout" }),
 
+        awful.key({ modkey, "Shift" }, "n", function()
+            local repo = os.getenv("LINUXUTILITIES_DIR") or os.getenv("HOME") .. "/Workspace/LinuxUtilities"
+            awful.spawn({ "/usr/bin/python3", repo .. "/scripts/day_notes.py" }, false)
+        end, { description = "open floating calendar and drafts", group = "LinuxUtilities / voice" }),
         awful.key({ modkey, "Control" }, "n", function()
             local c = awful.client.restore()
             if c then
@@ -334,11 +376,11 @@ local function build_global_keys(opts)
         end, { description = "restore minimized", group = "client" }),
 
         awful.key({ modkey }, "r", actions.launch_program_palette,
-            { description = "universal LinuxUtilities launcher", group = "launcher" }),
-        awful.key({ modkey }, "space", actions.launch_program_palette,
-            { description = "universal LinuxUtilities launcher", group = "launcher" }),
+            { description = "universal LinuxUtilities launcher", group = "LinuxUtilities / desktop" }),
+        awful.key({ modkey, "Mod1" }, "space", actions.launch_program_palette,
+            { description = "universal LinuxUtilities launcher", group = "LinuxUtilities / desktop" }),
         awful.key({ modkey }, "slash", actions.open_folder_navigator,
-            { description = "fuzzy folder navigator", group = "launcher" }),
+            { description = "fuzzy folder navigator", group = "LinuxUtilities / desktop" }),
         awful.key({ modkey, "Shift" }, "r", function()
             awful.screen.focused().mypromptbox:run()
         end, { description = "run prompt (classic)", group = "launcher" }),
@@ -354,11 +396,11 @@ local function build_global_keys(opts)
             menubar.show()
         end, { description = "show the menubar", group = "launcher" }),
         awful.key({ modkey, "Control" }, "a", actions.open_audio_controls,
-            { description = "audio controls", group = "device controls" }),
+            { description = "audio controls", group = "LinuxUtilities / devices" }),
         awful.key({ modkey, "Control" }, "b", actions.open_bluetooth_controls,
-            { description = "bluetooth controls", group = "device controls" }),
+            { description = "bluetooth controls", group = "LinuxUtilities / devices" }),
         awful.key({ modkey, "Control" }, "w", actions.open_network_controls,
-            { description = "network controls", group = "device controls" })
+            { description = "network controls", group = "LinuxUtilities / devices" })
     )
 
     return add_tag_number_keys(globalkeys, opts)

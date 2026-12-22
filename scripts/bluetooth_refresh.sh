@@ -9,10 +9,12 @@ have() {
 
 restart_blueman_ui() {
   if have blueman-applet; then
-    pkill -x blueman-applet >/dev/null 2>&1 || true
+    pkill -u "$(id -u)" -x blueman-applet >/dev/null 2>&1 || true
     nohup blueman-applet >/dev/null 2>&1 &
   fi
   if have blueman-manager; then
+    pkill -u "$(id -u)" -x blueman-manager >/dev/null 2>&1 || true
+    sleep .35
     nohup blueman-manager >/dev/null 2>&1 &
   fi
 }
@@ -70,10 +72,7 @@ soft_refresh() {
   bluetoothctl power off >/dev/null 2>&1 || true
   sleep 1
   bluetoothctl power on >/dev/null 2>&1 || true
-  bluetoothctl scan on >/dev/null 2>&1 || true
-  sleep 2
-  bluetoothctl scan off >/dev/null 2>&1 || true
-  trust_paired_audio_devices
+  bluetoothctl --timeout 5 scan on >/dev/null 2>&1 || true
   reconnect_paired_audio_devices
   restart_blueman_ui
   echo "Bluetooth soft refresh complete."

@@ -63,32 +63,19 @@ normalize_path() {
   realpath -m -- "${selected}"
 }
 
-display_path() {
-  local target="$1"
-  if [[ "${target}" == "${HOME}" ]]; then
-    printf '~'
-  elif [[ "${target}" == "${HOME}/"* ]]; then
-    printf '~/%s' "${target#${HOME}/}"
-  else
-    printf '%s' "${target}"
+# Emit the Rofi protocol in this shell. Subshells and basename per result
+# made the entire combined launcher wait on large workspaces.
+emit_folder() {
+  local target="$1" name="${1##*/}" display="$1"
+  if [[ "$target" == "$HOME" ]]; then
+    name=Home
+    display="~"
+  elif [[ "$target" == "$HOME/"* ]]; then
+    display="~/${target#"$HOME"/}"
   fi
-}
-
-candidate_label() {
-  local target="$1"
-  local name
-  case "${target}" in
-    "${HOME}") name="Home" ;;
-    "${HOME}/Workspace") name="Workspace" ;;
-    "${HOME}/Downloads") name="Downloads" ;;
-    "${HOME}/Documents") name="Documents" ;;
-    "${HOME}/Pictures") name="Pictures" ;;
-    "${HOME}/Screenshots") name="Screenshots" ;;
-    "${HOME}/Programs") name="Programs" ;;
-    "${ROOT_DIR}") name="LinuxUtilities" ;;
-    *) name="$(basename "${target}")" ;;
-  esac
-  printf '%s  -  %s' "${name}" "$(display_path "${target}")"
+  if [[ "$target" == "$ROOT_DIR" ]]; then name=LinuxUtilities; fi
+  printf '%s  -  %s\0icon\x1ffolder\x1fmeta\x1f%s\x1finfo\x1f%s\n' \
+    "$name" "$display" "$target" "folder::$target"
 }
 
 open_graphical() {
@@ -136,8 +123,7 @@ run_rofi_provider() {
     printf '\0prompt\x1fOpen\n'
     printf '\0message\x1fApplications, folders, windows, commands and LinuxUtilities actions\n'
     while IFS= read -r target; do
-      printf '%s\0icon\x1ffolder\x1fmeta\x1f%s\x1finfo\x1f%s\n' \
-        "$(candidate_label "${target}")" "${target}" "folder::${target}"
+      emit_folder "$target"
     done < <(list_candidates)
     return 0
   fi

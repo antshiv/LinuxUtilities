@@ -10,7 +10,8 @@ import struct
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+import wave
+from unittest.mock import Mock, patch
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/voice_agent.py"
@@ -20,6 +21,80 @@ SPEC.loader.exec_module(voice_agent)
 
 
 class VoiceAgentTest(unittest.TestCase):
+    def test_microphone_label_resolves_named_and_numeric_sources(self):
+        name = "alsa_input.example.source"
+        sources = f"Source #11\n\tName: {name}\n\tDescription: Digital Microphone\n"
+        with patch.object(voice_agent.subprocess, "run", return_value=Mock(stdout=sources)) as run:
+            self.assertEqual(voice_agent.microphone_label(name), f"Digital Microphone [{name}]")
+            self.assertEqual(run.call_args.args[0], ["pactl", "list", "sources"])
+        inspect = 'id 62, type PipeWire:Interface:Node\n  * node.description = "Sony Headset Microphone"\n'
+        with patch.object(voice_agent.subprocess, "run", return_value=Mock(stdout=inspect)) as run:
+            self.assertEqual(voice_agent.microphone_label("62"), "Sony Headset Microphone [62]")
+            self.assertEqual(run.call_args.args[0], ["wpctl", "inspect", "62"])
+
+    def test_microphone_label_default_and_lookup_failure_are_explicit(self):
+        name = "alsa_input.example.source"
+        sources = f"Source #11\n\tName: {name}\n\tDescription: Internal Microphone\n"
+        with patch.object(voice_agent.subprocess, "run",
+                          side_effect=[Mock(stdout=name + "\n"), Mock(stdout=sources)]):
+            self.assertEqual(voice_agent.microphone_label(None),
+                             f"system default: Internal Microphone [{name}]")
+        with patch.object(voice_agent.subprocess, "run", side_effect=OSError("pactl missing")):
+            self.assertEqual(voice_agent.microphone_label(name), name)
+
+    def test_open_ended_keyboard_capture_passes_three_minutes_and_waits_for_enter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "recording.wav"
+            proc = Mock(pid=123)
+            proc.poll.return_value = None
+            proc.communicate.return_value = (None, "")
+
+            def start_recorder(*args, **kwargs):
+                with wave.open(str(path), "wb") as recording:
+                    recording.setparams((1, 2, 16000, 0, "NONE", ""))
+                    recording.writeframes(bytes(32))
+                return proc
+
+            with patch.object(voice_agent.subprocess, "Popen", side_effect=start_recorder), \
+                 patch.object(voice_agent.time, "monotonic", side_effect=[0, 179, 181, 1200]), \
+                 patch.object(voice_agent.select, "select", side_effect=[
+                     ([], [], []), ([], [], []), ([sys.stdin], [], [])
+                 ]) as poll_input, \
+                 patch("builtins.input", return_value="") as enter, \
+                 patch.object(voice_agent.os, "killpg") as stop:
+                voice_agent._capture_audio(path, None, max_seconds=None,
+                                           gamepad_fd=None, ptt_button=None, gamepad_toggle=False)
+            self.assertEqual(poll_input.call_count, 3)
+            enter.assert_called_once()
+            stop.assert_called_once_with(proc.pid, voice_agent.signal.SIGINT)
+
+    def test_recording_meter_uses_recent_wav_samples(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "recording.wav"
+            self.assertIsNone(voice_agent.recording_level(path))
+            with wave.open(str(path), "wb") as recording:
+                recording.setnchannels(1)
+                recording.setsampwidth(2)
+                recording.setframerate(16000)
+                recording.writeframes(struct.pack("<1600h", *([0] * 1600)))
+            silent = voice_agent.recording_level(path)
+            self.assertEqual(silent, (0.0, False))
+            self.assertIn("silence", voice_agent.microphone_meter(silent, 2))
+            self.assertIn("open-ended", voice_agent.microphone_meter(silent, 181))
+            self.assertIn("1:05 remaining", voice_agent.microphone_meter(silent, 15, 65))
+            with wave.open(str(path), "wb") as recording:
+                recording.setnchannels(1)
+                recording.setsampwidth(2)
+                recording.setframerate(16000)
+                recording.writeframes(struct.pack("<1600h", *([5000] * 1600)))
+            self.assertIn("sound", voice_agent.microphone_meter(voice_agent.recording_level(path), 3))
+            with wave.open(str(path), "wb") as recording:
+                recording.setnchannels(1)
+                recording.setsampwidth(2)
+                recording.setframerate(16000)
+                recording.writeframes(struct.pack("<1600h", *([32767] * 1600)))
+            self.assertIn("CLIPPING", voice_agent.microphone_meter(voice_agent.recording_level(path), 4))
+
     def test_errors_are_logged_privately(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(Path, "home", return_value=Path(tmp)):
             voice_agent.log_voice_error("transcription", voice_agent.VoiceError("worker failed"))
@@ -70,6 +145,23 @@ class VoiceAgentTest(unittest.TestCase):
         self.assertIn("Code example omitted", spoken)
         self.assertLessEqual(len(spoken), voice_agent.MAX_SPOKEN_CHARS + 40)
 
+    def test_git_dictation_preserves_literal_pairs_and_possessives(self):
+        cases = {
+            "Review the pairs on GitHub.": "Review the PRs on GitHub.",
+            "Merge both pears into main.": "Merge both PRs into main.",
+            "Those pairs have merge conflicts.": "Those PRs have merge conflicts.",
+            "Close the PR’s on git hub.": "Close the PRs on GitHub.",
+            "Review P R S.": "Review PRs.",
+            "This PR’s title is wrong.": "This PR’s title is wrong.",
+            "Review the pairs of coordinates on GitHub.": "Review the pairs of coordinates on GitHub.",
+            "The code merges key-value pairs.": "The code merges key-value pairs.",
+            "List the pairs.": "List the pairs.",
+            "Keep `review the pairs on GitHub` verbatim.": "Keep `review the pairs on GitHub` verbatim.",
+        }
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(voice_agent.technical_dictation(raw), expected)
+
     def test_transcript_requires_decoder_text(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -92,6 +184,16 @@ class VoiceAgentTest(unittest.TestCase):
             with patch.object(voice_agent, "run_checked", side_effect=fake_run):
                 self.assertEqual(voice_agent.transcribe(base / "input.wav", report, base,
                                                         "hf://openai/whisper-base", base / "run"), "hello")
+            audio = base / "dictation.wav"
+            for samples, expect_seek in ((16000 * 30, False), (16000 * 30 + 1, True)):
+                with self.subTest(samples=samples):
+                    with wave.open(str(audio), "wb") as wav:
+                        wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+                        wav.writeframes(bytes(samples * 2))
+                    with patch.object(voice_agent, "run_checked", side_effect=fake_run) as run:
+                        self.assertEqual(voice_agent.transcribe(audio, report, base,
+                                                                voice_agent.DEFAULT_MODEL, base / "run"), "hello")
+                    self.assertEqual("--timestamps" in run.call_args.args[0], expect_seek)
             report.write_text("{}")
             with patch.object(voice_agent, "run_checked"):
                 with self.assertRaises(voice_agent.VoiceError):

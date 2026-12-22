@@ -37,10 +37,6 @@ function M.new(opts)
     local system_status_widgets = {}
     local controller = {}
 
-    local function set_battery_widget_text(text)
-        set_widget_text(battery_status_widgets, text)
-    end
-
     local function set_network_widget_markup(markup)
         set_widget_markup(network_status_widgets, markup)
     end
@@ -53,37 +49,11 @@ function M.new(opts)
         set_widget_markup(system_status_widgets, markup)
     end
 
-    local function refresh_battery_state()
-        awful.spawn.easy_async_with_shell([[
-            line=$(acpi -b 2>/dev/null | head -n1)
-            if [ -z "$line" ]; then
-                printf 'STATUS=unknown\nPERCENT=?\nTIME=\n'
-                exit 0
-            fi
-            status=$(printf '%s' "$line" | awk -F', ' '{print $1}' | sed 's/.*: //')
-            percent=$(printf '%s' "$line" | awk -F', ' '{print $2}' | tr -d '%')
-            timeleft=$(printf '%s' "$line" | awk -F', ' '{print $3}')
-            [ -z "$status" ] && status="unknown"
-            [ -z "$percent" ] && percent="?"
-            printf 'STATUS=%s\nPERCENT=%s\nTIME=%s\n' "$status" "$percent" "$timeleft"
-        ]], function(stdout)
-            battery_state.status = stdout:match("STATUS=([^\n]+)") or "unknown"
-            battery_state.percent = stdout:match("PERCENT=([^\n]+)") or "?"
-            battery_state.time = stdout:match("TIME=([^\n]*)") or ""
-
-            local pct = tonumber(battery_state.percent)
-            local icon = "🔋"
-            if battery_state.status == "Charging" then
-                icon = "⚡"
-            elseif battery_state.status == "Full" then
-                icon = "🔌"
-            elseif pct and pct <= 20 then
-                icon = "🪫"
-            end
-
-            set_battery_widget_text(" " .. icon .. " " .. tostring(battery_state.percent) .. "% ")
-        end)
-    end
+    local refresh_battery_state, power_timer = require("linuxutils.power").monitor(gears, function(markup,sample)
+        battery_state = sample or {status="No battery detected",percent="?",time=""}
+        set_widget_markup(battery_status_widgets,markup)
+    end)
+    controller.power_timer = power_timer
 
     local function refresh_network_state()
         awful.spawn.easy_async_with_shell([[
@@ -337,12 +307,13 @@ function M.new(opts)
         widget:set_markup(icons.system_usage("?", "?", compact))
         widget:buttons(gears.table.join(
             awful.button({ }, 1, launchers.open_system_monitor),
+            awful.button({ }, 2, launchers.open_task_manager_tmog),
             awful.button({ }, 3, refresh_system_state)
         ))
         awful.tooltip({
             objects = { widget },
             timer_function = function()
-                return "System Monitor\nCPU: " .. tostring(system_state.cpu) .. "%\nRAM: " .. tostring(system_state.mem) .. "%\nLeft click: open btop/htop/top\nRight click: refresh"
+                return "System Monitor\nCPU: " .. tostring(system_state.cpu) .. "%\nRAM: " .. tostring(system_state.mem) .. "%\nLeft click: open btop/htop/top\nMiddle click: open TMOG\nRight click: refresh"
             end,
         })
         widget._system_compact = compact

@@ -2,12 +2,69 @@
 
 Reference for the current setup in this repo (`rc.lua`, `workspace_shortcuts.sh`, `workspace_browse.sh`, `presenter_dash.sh`).
 
+## Everyday controls
+
+| Shortcut | Action |
+| --- | --- |
+| `Start+S` | Search and zoom this shortcut guide |
+| `Start+Shift+S` | Original AwesomeWM shortcut popup |
+| `Ctrl+Wheel` | Zoom this guide. Ctrl + or − also works. Ctrl+0 resets |
+| `Start+R` then `Workday` | Open missing workspaces from the [desktop profile](docs/workday.md) |
+| `Start+R` | Universal launcher for applications, windows, settings and folders |
+| `Start+Shift+R` | Classic run prompt |
+| `Start+Shift+N` | Calendar and Day Notes. Ctrl+N adds a draft |
+| `Start+Shift+W` | Move windows between laptop and monitor after plugging or unplugging HDMI |
+| `Start+/` | Search folders |
+| `Button 9` | Open brightness and night light |
+
+## Voice input  ·  ASR and dictation
+
+| Shortcut | Action |
+| --- | --- |
+| `Start+V` | Start speech-to-text in the focused app or agent pane |
+| `F1` | In the dictation overlay, choose the recognition model |
+| `F2` | In Terminator only, switch to the classic command line |
+| `Tab / Enter / Esc` | Review, deliver or cancel dictation |
+
+## Voice output  ·  TTS and read aloud
+
+| Shortcut | Action |
+| --- | --- |
+| `Start+Shift+V` | In a local agent pane, request a spoken summary. The reader opens when audio is ready |
+| `Start+A / Start+Alt+V` | Open the speech reader for selected text |
+| `F3` | In Start+V with a local agent, toggle speech for this reply only |
+| `Start+Alt+X` | Stop the speech reader |
+| `Ctrl+Shift+Wheel` | Zoom reader text. Ctrl+Wheel also works |
+| `+ / −` | Change playback speed in the reader |
+| `Space / ← / →` | Pause or resume speech / seek ten seconds |
+| `F / Esc` | Follow the current phrase / close the reader |
+
+## Screenshot Studio
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+V / Ctrl+C` | Paste an image / copy the annotated image |
+| `1` | Select a mark. Drag it to move or drag a handle to resize |
+| `2 / 3 / 4 / 5 / 6 / 7` | Arrow, line, rectangle, callout, text or step |
+| `Shift+drag` | Snap a line or arrow to 45° increments, including horizontal and vertical |
+| `Alt+click` | Sample the original screenshot color for the selected mark or next drawing |
+| `Double-click` | Edit a selected caption, callout or step |
+| `Esc / Delete` | Deselect / remove the active annotation |
+| `Ctrl+Z / Ctrl+Shift+Z` | Undo / redo annotations and edits |
+| `Ctrl+S` | Save PNG |
+| `Ctrl+Wheel` | Zoom canvas |
+
 ## Key Legend
 
 - `Mod4` = Super/Windows key
 - `Mod1` = Alt key
 - `Ctrl` = Control key
 - `Shift` = Shift key
+
+## HDMI workspaces
+
+Press **Super+Shift+W** or run `monitor-sync` after unplugging or reconnecting HDMI, or right-click the desktop
+and choose **LinuxUtilities → sync HDMI workspaces**. Install with `make monitor-sync-install`.
 
 ## Presenter / Recording Shortcuts
 
@@ -269,6 +326,7 @@ Common DSL actions:
 | `Bluetooth left click` | Open bluetooth manager |
 | `Bluetooth right click` | Refresh bluetooth status |
 | `System left click` | Open `btop` / `htop` / `top` |
+| `System middle click` | Open Task Manager TMOG if installed (`tmog-task-manager`) |
 | `System right click` | Refresh CPU/RAM usage |
 | `Folders left click` | Open home folder |
 | `Folders middle click` | Open LinuxUtilities folder |
@@ -297,16 +355,18 @@ Common DSL actions:
 
 | Shortcut | Action |
 | --- | --- |
-| `Mod4+s` | Show hotkeys help |
+| `Mod4+s` | Open searchable shortcut guide |
+| `Mod4+Shift+w` | Sync HDMI workspaces |
 | `Mod4+Return` | Open terminal |
 | `Mod4+w` | Show main menu |
 | `Mod4+p` | Show menubar |
-| `Mod4+r` | Program launcher (rofi + custom LinuxUtilities commands) |
+| `Mod4+r` | Search apps, folders, windows, commands and Control Center pages |
+| `Mod4+Shift+r` | Classic Awesome run prompt |
+| `Mod4+Shift+n` | Pinned Day Notes calendar and drafts |
 | `Mod4+Shift+h` | Open system monitor (`btop` -> `htop` -> `top`) |
 | `Mod4+Ctrl+t` | Show world clock popup |
 | `Mod4+Ctrl+i` | Set timezone to Mumbai (`Asia/Kolkata`) |
 | `Mod4+Ctrl+v` | Set timezone to Vancouver (`America/Vancouver`) |
-| `Mod4+Shift+r` | Run prompt (classic) |
 | `Mod4+x` | Lua execute prompt |
 | `Mod4+Ctrl+r` | Reload awesome |
 | `Mod4+Shift+q` | Quit awesome |
@@ -453,3 +513,8 @@ Buttons available:
 - Manim Workspace
 - Manim Version
 - Manim Smoke
+
+### Terminator voice shortcuts (AwesomeWM)
+
+- **Super+V** — dictate to the selected agent. TTS starts off. Press **F3** while listening or reviewing to toggle a spoken summary for this request.
+- **Super+Shift+V** — ask that agent for a fresh status summary and hear it. Start with an empty agent input line.

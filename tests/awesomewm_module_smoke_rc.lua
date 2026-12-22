@@ -68,8 +68,8 @@ local awful = {
             end,
         },
     },
-    button = function()
-        return {}
+    button = function(_, button_id, callback)
+        return { button = button_id, callback = callback }
     end,
     tooltip = function()
     end,
@@ -280,6 +280,7 @@ assert(type(presenter_controller.presenter_dash_dash) == "function")
 
 assert(type(launchers_controller.open_flameshot) == "function")
 assert(type(launchers_controller.open_system_monitor) == "function")
+assert(type(launchers_controller.open_task_manager_tmog) == "function")
 assert(type(launchers_controller.open_home_folder) == "function")
 assert(type(launchers_controller.open_workspace_folder) == "function")
 assert(type(launchers_controller.open_screenshots_folder) == "function")
@@ -324,6 +325,12 @@ local applications_widget = widgets_controller.create_applications_widget()
 assert(type(network_widget) == "table")
 assert(type(bluetooth_widget) == "table")
 assert(type(system_widget) == "table")
+assert(system_widget._buttons[2].button == 2)
+assert(system_widget._buttons[2].callback == launchers_controller.open_task_manager_tmog)
+local notifications_before_tmog = #notifications
+system_widget._buttons[2].callback()
+assert(#notifications == notifications_before_tmog + 1)
+assert(notifications[#notifications].title == "TMOG Not Installed")
 assert(type(folder_widget) == "table")
 assert(type(applications_widget) == "table")
 assert(type(network_widget.markup) == "string")

@@ -68,12 +68,34 @@ AwesomeWM config tree notes:
 - A compact system widget now shows CPU/RAM usage and opens `btop`, then `htop`, then `top` on click. The keyboard shortcut is `Mod4+Shift+h`.
 - A folder utility widget now lives in the top bar. Left click opens home, middle click opens the LinuxUtilities repo folder, right click opens `~/Screenshots`, wheel-up opens the notes folder, and wheel-down opens the AppImage library. It prefers `yazi`, then `ranger`, then `lf`, and falls back to `xdg-open`/`gio`.
 - `Mod4+/` opens the translucent fuzzy folder navigator. Enter opens the selected directory graphically, `Ctrl+O` opens a terminal there, and `Alt+C` copies its path. Candidates combine pinned folders, recent selections, optional `zoxide` history, and shallow workspace/document scans; an absolute path can also be typed directly.
-- `Mod4+Space` opens the universal LinuxUtilities surface. One search covers LinuxUtilities actions, folders, desktop applications, open windows, and shell commands. `Mod4+r` remains an alias, while layout cycling moves to `Mod4+Alt+Space` and `Mod4+Alt+Shift+Space`.
+- `Mod4+Alt+Space` opens the universal LinuxUtilities surface. One search covers LinuxUtilities actions, folders, desktop applications, open windows, and shell commands. `Mod4+r` remains an alias, while the standard `Mod4+Space` and `Mod4+Shift+Space` layout controls remain unchanged.
 - An applications widget now lives in the top bar. Left click opens an AppImage launcher sourced from `~/Programs/AppImage` (or `LINUXUTILS_APPIMAGE_DIR`), middle click opens the full LinuxUtilities program palette, and right click opens the AppImage library folder.
 - The network widget now has a direct TUI path: middle click opens `nmtui-connect` inside your terminal emulator so you can browse nearby Wi-Fi networks, and wheel-up opens a quick `nmcli` Wi-Fi scan when available.
 - The clock widget now shows local time plus compact Vancouver (`YVR`) and Mumbai (`BOM`) world clocks. Middle click opens a world-clock popup, and `Mod4+Ctrl+i` / `Mod4+Ctrl+v` attempt to switch the system timezone to Mumbai or Vancouver.
 - The Awesome right-click menu is built from freedesktop `.desktop` entries when available, so installed applications appear there automatically. It now also includes a custom `LinuxUtilities` submenu for notes, files, AppImages, system monitor, network access, world clock, and timezone actions. Use `LinuxUtilities -> network -> Wi-Fi picker (nmtui)` if you want a browsable Wi-Fi list without remembering widget mouse buttons.
 - Each screen now gets its own launcher, host label, and keyboard widget instances, and the bar shortens only text-heavy labels on narrower screens instead of dropping whole widgets. The systray remains on the primary screen because AwesomeWM exposes it as a singleton widget.
+
+## AwesomeWM shortcut help
+
+Press **Super+S** for the [zoomable shortcut guide](docs/control-center/shortcuts.png).
+Use **Ctrl+F** to search and **Ctrl+wheel** to resize. **Super+Shift+S** opens the native Awesome popup. **Super+V** starts dictation
+with TTS off. Press **F3** in the voice overlay to request a spoken reply for
+this message. **Super+Shift+V** requests a fresh spoken status update.
+
+## AwesomeWM HDMI workspace sync
+
+Press **Super+Shift+W** after an HDMI cable change. **Super+W** opens the main menu.
+
+Run `make monitor-sync-install` once, then run `monitor-sync` after plugging or
+unplugging HDMI. You can also use `make monitor-sync` or right-click the desktop
+and choose **LinuxUtilities → sync HDMI workspaces** after loading this config.
+
+On unplug, run it before another display tool disables HDMI-1. The command moves
+windows to matching numbered tags on eDP-1, then disables HDMI. If HDMI is already
+off, the old assignments cannot be inferred. On reconnect, HDMI extends to the
+right and only marked windows return, using their current tag numbers. The last
+selected HDMI tag reopens. Closing a window discards its marker. Requires X11,
+AwesomeWM, awesome-client, xrandr and flock.
 
 ## Local Overrides
 
@@ -264,7 +286,7 @@ AwesomeWM launcher upgrades:
 make desktop-install
 ```
 
-- `Mod4+Space` (or its `Mod4+r` alias) now opens a richer launcher path:
+- `Mod4+Alt+Space` (or its `Mod4+r` alias) now opens a richer launcher path:
   - grouped LinuxUtilities actions with icons
   - pinned favorites + recent command history
   - folders from pinned locations, recents, optional `zoxide`, workspaces, data, and mounted storage
@@ -629,6 +651,39 @@ For the full list of shortcuts (AwesomeWM keys, gromit/presenter controls, mouse
 
 ## Desktop GUI Control Center
 
+For a new AwesomeWM desktop on Debian or Ubuntu, run `./install-desktop --check`
+to simulate package installation. The optional `./install-desktop --install`
+downloads several GB, installs CKE with Whisper and Kokoro, enables a user speech
+service and backs up and replaces the Awesome configuration. Read the
+[setup notes](docs/control-center/README.md#installation) first.
+
+See the [Control Center tour and calendar concept](docs/control-center/README.md).
+
+Mouse button 9 opens **Night Light** by default. You can also run
+`~/Programs/bin/linux_control_center --panel night-light`.
+
+![Night Light with Reading selected](docs/night-light-reading.png)
+
+Use the three sliders together. The brightness slider dims the image on top of
+the hardware backlight, so 100% leaves your brightness keys in control. Contrast
+changes midtones while keeping black and white fixed. Check the grayscale strip
+to see how much detail you can distinguish.
+
+| Preset | Temperature | Software brightness | Contrast |
+| --- | ---: | ---: | ---: |
+| [Daylight · Reset](docs/night-light-daylight.png) | 6500 K | 100% | 100% |
+| Evening | 4200 K | 80% | 100% |
+| Reading | 3200 K | 60% | 90% |
+| [Late night](docs/night-light-late-night.png) | 2200 K | 40% | 85% |
+
+Manual changes replace the XRandR color curves on all active displays. Reset
+restores a neutral curve. Automatic warmth hands control to Redshift and uses
+its own brightness and contrast. Moving any slider pauses automatic warmth.
+Screenshots show the controls before the display applies the color curve.
+Run `make night-display-test` to verify the curves under Xvfb.
+
+### Control Center features
+
 - `linux_control_center.c`: GTK4 desktop app with:
   - Screenshot browser (multi-select thumbnails, search, open folder, delete selected)
   - Event-controller annotation canvas (Select/Arrow/Line/Rect/Callout/Text/Step tools)
@@ -641,7 +696,7 @@ For the full list of shortcuts (AwesomeWM keys, gromit/presenter controls, mouse
 Build/run:
 
 ```bash
-sudo apt install libgtk-4-dev pkg-config
+sudo apt install libgtk-4-dev libxrandr-dev pkg-config
 ./build_linux_control_center.sh
 ./build/bin/linux_control_center
 # optional install target for AwesomeWM/global launchers
@@ -672,7 +727,7 @@ mv ~/.config/linuxutilities/control_center_gtk4.ini \
 Build/run:
 
 ```bash
-sudo apt install libgtk-4-dev pkg-config
+sudo apt install libgtk-4-dev libxrandr-dev pkg-config
 ./build_gtk_dsl_demo.sh
 ./build/bin/gtk_dsl_demo dsl/workbench.gdsl
 # optional install target
