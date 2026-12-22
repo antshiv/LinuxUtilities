@@ -2,6 +2,10 @@
 
 **Start** is the Super or Windows key. Open **Start+R**, type the name of a page and press Enter on its result. **Start+Shift+R** keeps the classic Awesome prompt. **Start+S** shows shortcuts.
 
+## Awesome Layout
+
+[Edit workspace assignments, Terminator panes and startup settings](../workday.md) from **Start+R → Awesome Layout**.
+
 ## Shortcut guide
 
 [Working guide](shortcuts.png) · [Speech search at 120%](shortcuts-search.png) · [Concept](shortcuts-concept.png)

@@ -11,6 +11,9 @@ import shutil
 import subprocess
 import time
 import uuid
+import sys
+
+import workday_profile as profiles
 
 HOME = Path.home()
 SCRIPT = Path(__file__).resolve()
@@ -59,9 +62,9 @@ def pane(label, spec):
     os.execl(shell, shell, "-i")
 
 
-def layout(panes):
+def layout(panes, shape="grid"):
     def leaf(name):
-        return {"command": "exec " + shlex.join(["/usr/bin/python3", str(SCRIPT), "--pane", name])}
+        return {"command": "exec " + shlex.join(["/usr/bin/python3", str(SCRIPT), "--pane=" + name])}
 
     def column(names):
         return leaf(names[0]) if len(names) == 1 else {"children": list(map(leaf, names))}
@@ -70,8 +73,12 @@ def layout(panes):
         raise ValueError("Specify a pane")
     if len(panes) == 1:
         return {"layout": {"Desk": [leaf(panes[0])]}}
-    split = len(panes) // 2
-    return {"layout": {"vertical": False, "Desk": [column(panes[:split]), column(panes[split:])]}}
+    if shape in ("columns", "stack"):
+        children = list(map(leaf, panes))
+    else:
+        split = len(panes) // 2
+        children = [column(panes[:split]), column(panes[split:])]
+    return {"layout": {"vertical": shape in ("rows", "stack"), "Desk": children}}
 
 
 def awesome(code):
@@ -102,7 +109,7 @@ def windows(tag):
     return [row.split(":") for row in data.split(",") if row]
 
 
-def launch(tag, item, plan):
+def launch(tag, item, plan, shape="grid"):
     before = windows(tag)
     if isinstance(item, dict):
         classes = TERMS
@@ -127,7 +134,7 @@ def launch(tag, item, plan):
     if plan or exists:
         return
     if classes == TERMS:
-        path.write_text(json.dumps(layout(names)))
+        path.write_text(json.dumps(layout(names, shape)))
     proc = subprocess.Popen(cmd, start_new_session=True, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
     known = {row[0] for row in before}
@@ -161,12 +168,26 @@ def main():
     modes.add_argument("--plan", action="store_true")
     modes.add_argument("--login", action="store_true")
     modes.add_argument("--pane", help=argparse.SUPPRESS)
+    modes.add_argument("--editor", choices=("load","previous","save"), help=argparse.SUPPRESS)
+    parser.add_argument("--expected-version", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.editor:
+        try:
+            if args.editor == "save":
+                print(profiles.editor_save(CONFIG, sys.stdin.read()))
+            else:
+                print("\n".join(profiles.editor_read(CONFIG, args.editor == "previous")))
+        except (ValueError, OSError, KeyError, IndexError, StopIteration, TypeError) as error:
+            sys.exit(str(error) or "Invalid layout.")
+        return
     if not CONFIG.exists():
         if args.login:
             return
         parser.error(f"Create {CONFIG} first")
-    profile = json.loads(CONFIG.read_text())
+    data = CONFIG.read_bytes()
+    if args.expected_version and profiles.version(data) != args.expected_version:
+        sys.exit("Settings changed elsewhere. Reload before opening windows.")
+    profile = profiles.parse(data)
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     if args.pane:
         for item in profile["tags"].values():
@@ -184,7 +205,7 @@ def main():
         failed = False
         for tag, item in profile["tags"].items():
             try:
-                launch(int(tag), item, args.plan)
+                launch(int(tag), item, args.plan, profile.get("layouts", {}).get(tag, "grid"))
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 print(error)
                 failed = True

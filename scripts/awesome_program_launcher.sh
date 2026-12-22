@@ -134,6 +134,7 @@ action_label() {
     workday) echo "Workday · Open missing workspaces" ;;
     day_notes) echo "Day Notes · Notepad and dictation" ;;
     panel_night-light) echo "Night Light · Brightness and contrast" ;;
+    panel_layout) echo "Awesome Layout · Workspaces, Terminator panes and startup" ;;
     panel_calendar) echo "Calendar · Dates and world clocks" ;;
     panel_screenshots) echo "Screenshot Studio · Capture and annotate" ;;
     panel_system) echo "System · CPU, memory and processes" ;;
@@ -215,7 +216,7 @@ known_action() {
 
 panels=(panel_night-light panel_calendar panel_screenshots panel_system panel_connectivity
         panel_audio panel_folders panel_utilities panel_accessibility panel_drives
-        panel_commands panel_shortcuts panel_dependencies monitor_sync workday)
+        panel_commands panel_shortcuts panel_dependencies panel_layout monitor_sync workday)
 
 label_to_action() {
   local label="$1"

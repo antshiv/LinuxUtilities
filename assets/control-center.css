@@ -184,3 +184,13 @@
 .lcu-root .studio .studio-inspector expander > title { color:#b3ccdf; font-size:14px; font-weight:700; padding:3px 0; }
 .lcu-root .studio .studio-inspector button.color { padding:2px; }
 .lcu-root .studio .studio-inspector colorswatch { border-radius:14px; }
+
+/* Awesome startup profile */
+.lcu-root .desk-editor .desk-tab { background:#17263b; border:1px solid #30465f; border-radius:11px; padding:7px 12px; }
+.lcu-root .desk-editor .desk-number { font-size:16px; font-weight:700; padding:6px 11px; background:#243b54; color:#b7def1; border-radius:7px; }
+.lcu-root .desk-editor .desk-preview { background:#0d1829; border:1px solid #384b65; padding:9px; border-radius:12px; }
+.lcu-root .desk-editor .lcu-panel button.desk-pane:not(.suggested-action) { background:#1a3049; padding:10px 13px; border:1px solid #3b5974; border-radius:9px; }
+.lcu-root .desk-editor .desk-tab:hover, .lcu-root .desk-editor .lcu-panel button.desk-pane:hover { border-color:#5bbfce; }
+.lcu-root .desk-editor button.desk-active, .lcu-root .desk-editor .lcu-panel button.desk-pane.desk-active:not(.suggested-action) { background:linear-gradient(120deg,#144655,#1b384e); border:1px solid #56e1ee; }
+.lcu-root .desk-editor .desk-active .desk-number { background:#74e6dd; color:#092e39; }
+.lcu-root .desk-editor .desk-empty { color:#aac6de; font-size:18px; }
