@@ -169,6 +169,76 @@ def stream(audio, work, decode, finished, fast=False, *, recover=False):
                     p["decoder"]["transcript_text"].strip() for p in parts),window_count=len(parts)))
 
 
+def draft_tail(previous, current):
+    """Join overlapping display windows only. Never feed this to delivery."""
+    import re
+    left, right = previous.split(), current.split()
+    if not right:
+        return previous
+    def tokens(words):
+        return [re.sub(r"[^\w]", "", word.casefold()) for word in words]
+    a, b = tokens(left), tokens(right)
+    # Anchor on the longest shared phrase, allowing revised punctuation.
+    from difflib import SequenceMatcher
+    match = SequenceMatcher(None, a, b, autojunk=False).find_longest_match()
+    if match.size >= 2 and match.a >= match.b:
+        joined = left[:match.a] + right[match.b:]
+    else:
+        joined = right
+    return " ".join(joined[-80:])
+
+
+def full_recording(audio, work, decode, finished):
+    """Keep drafting independently of pauses. Decide the final path only at EOF."""
+    import numpy as np
+    from voice_agent import decoder_loop
+    through = 0
+    tail = ""
+    while not finished():
+        try:
+            # Allow space for the WAV header. read_pcm parses the real offset.
+            approx = max(0, (audio.stat().st_size - 4096) // 2)
+        except FileNotFoundError:
+            approx = 0
+        interval = 3 * RATE if through else RATE * 6 // 5
+        if approx < through + interval:
+            time.sleep(.06)
+            continue
+        start = max(0, approx - 12 * RATE)
+        pcm = read_pcm(audio, start, False)
+        end = start + len(pcm) // 2
+        if not pcm or end < through + interval:
+            time.sleep(.06)
+            continue
+        new = np.frombuffer(pcm, "<i2")[max(0, through-start):].astype(float)
+        through = end
+        if np.max(np.abs(new)) < 55:
+            continue
+        if finished():
+            break
+        sample = work/"window.wav"
+        with wave.open(str(sample), "wb") as wav:
+            wav.setparams((1, 2, RATE, 0, "NONE", ""))
+            wav.writeframes(pcm)
+        _, dec = decode(sample)
+        words = dec["transcript_text"].strip()
+        # A premature EOS can collapse a long draft into one word. Keep
+        # the existing display until the next usable hypothesis arrives.
+        if not words or dec.get("stop") != "eos" or decoder_loop(words):
+            continue
+        if tail and len(pcm) >= 16 * RATE and len(words.split()) < 4:
+            continue
+        tail = draft_tail(tail, words)
+        atomic(work/"preview.json", dict(text=tail, through=end/RATE, stable=False))
+
+    with wave.open(str(audio)) as wav:
+        if wav.getnframes() >= LIMIT:
+            # The caller runs the canonical full-file decoder, including
+            # timestamp seeking for long notes and stalled-window retries.
+            return None
+    return stream(audio, work, decode, lambda: True, recover=True)
+
+
 def worker(cke, run, audio, work, model="", revision=""):
     stopped = False
     def finished():
@@ -202,7 +272,13 @@ def worker(cke, run, audio, work, model="", revision=""):
         return
     from voice_warm import decoder
     with decoder(cke, run, work) as decode:
-        result = stream(audio, work, decode, finished, recover=True)
+        if os.environ.get("VOICE_FULL_FINAL", "1") == "0":
+            result = stream(audio, work, decode, finished, recover=True)
+        else:
+            result = full_recording(audio, work, decode, finished)
+            if result is None:
+                (work/"full-final").touch()
+                return
         atomic(work/"complete.json", result)
 
 
@@ -269,6 +345,10 @@ class LiveNote:
                         self.failure_reason = reason
                 except (OSError, UnicodeError):
                     pass
+                return None
+            if (self.work/"full-final").is_file():
+                self.failure_reason = None
+                self.full_final = True
                 return None
             result = json.loads((self.work/"complete.json").read_text())
             text = result["decoder"]["transcript_text"].strip()

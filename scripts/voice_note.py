@@ -481,7 +481,9 @@ def main() -> int:
         recovered = not live_text and retry.is_file()
         atomic(note_dir/"asr.json", dict(engine_revision="server" if args.server_port and live_text else revision or "custom or legacy",
                requested=requested, model=actual,
-               live=bool(live_text), fallback=bool(live and not live_text), finish_seconds=elapsed,
+               live=bool(live_text), full_final=bool(getattr(live, "full_final", False)),
+               fallback=bool(live and not live_text and not getattr(live, "full_final", False)),
+               finish_seconds=elapsed,
                fallback_reason=getattr(live, "failure_reason", None), retried_windows=recovered))
         print(tone(f"✓ {actual}  ·  {elapsed:.2f}s to finish", "1;32"))
         transcript_path.write_text(transcript + "\n", encoding="utf-8")

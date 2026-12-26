@@ -34,6 +34,43 @@ class WarmTests(unittest.TestCase):
         self.audio = self.work/"clip.wav"
         self.pcm = b"\x00\x08"*live.RATE
 
+    def test_overlapping_drafts_revise_only_the_tail(self):
+        self.assertEqual(live.draft_tail("first two words then a draft", "Words, then a correction"),
+                         "first two Words, then a correction")
+
+    def test_drafts_continue_after_limit_and_ignore_sparse_hypotheses(self):
+        write(self.audio, self.pcm*10)
+        preview = self.work/"preview.json"
+        calls = []
+        def decode(path):
+            calls.append(path)
+            if len(calls) == 1:
+                write(self.audio, self.pcm*28)
+                return result("these words should stay")
+            if len(calls) == 2:
+                write(self.audio, self.pcm*34)
+                return result("oops")
+            self.assertEqual(json.loads(preview.read_text())["text"], "these words should stay")
+            return result("should stay through the end")
+        self.assertIsNone(live.full_recording(self.audio, self.work, decode, lambda: len(calls) == 3))
+        draft = json.loads(preview.read_text())
+        self.assertEqual(draft["through"], 34)
+        self.assertEqual(draft["text"], "these words should stay through the end")
+        self.assertFalse(draft["stable"])
+        self.assertFalse((self.work/"complete.json").exists())
+
+    def test_short_final_redecodes_all_samples_independently(self):
+        write(self.audio, self.pcm*18)
+        sizes = []
+        def decode(path):
+            with wave.open(str(path)) as sample:
+                sizes.append(sample.getnframes())
+            return result("partial" if len(sizes) == 1 else "final " * 18)
+        report = live.full_recording(self.audio, self.work, decode, lambda: bool(sizes))
+        self.assertLess(sizes[0], sizes[1])
+        self.assertEqual(sizes[1], 18*live.RATE)
+        self.assertEqual(report["decoder"]["transcript_text"].split(), ["final"]*18)
+
     def test_first_draft_is_early_and_local_only(self):
         samples = self.pcm + self.pcm[:live.RATE//2]
         self.assertEqual(live.boundary(samples, False, 0), (0, False))

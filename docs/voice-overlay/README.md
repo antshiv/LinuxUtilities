@@ -4,13 +4,15 @@ The overlay runs on the desktop user’s Linux session. AwesomeWM supplies the s
 
 ## Local Whisper latency
 
-Super+V requests the first draft after about 1.2 seconds of captured audio. It takes additional time to recognize the words. Later previews use at most five seconds of recent speech. Earlier text may scroll out of the preview. The final transcript still uses the full recording and must pass the normal segment checks. Only a byte-identical full window can reuse its draft decode.
+Super+V starts drafting after about 1.3 seconds of captured audio. Subsequent drafts use overlapping windows of about 12 seconds, refreshed after at least three more seconds of audio. The card shows recent words and holds the last usable draft when a long window collapses to a few words.
+
+Press **Tab** to stop and review the full text, then **Enter** to send. Press **Enter** while listening to finish and send directly. Local Whisper Base decodes the entire recording independently of drafts. Short notes use the warm decoder. From 28 seconds onward, the full-file decoder runs after stop, using timestamp seeking above 30 seconds. This can take longer. The recording's `asr.json` marks a planned full-file pass with `full_final: true`. Choose **F1** and the batch option for recording without previews.
 
 The local encoder and decoder stay in memory for three idle minutes after dictation. They process recorded audio and do not open the microphone themselves. A private per-user Unix socket carries audio windows from the recorder. No network port is opened. If that connection fails, the current window can still run in isolated workers. To disable worker reuse, set `VOICE_KEEP_WARM=0` in the launcher environment before starting dictation. The desktop session must inherit the setting for Super+V.
 
 Remote models, the HTTP service and batch transcription keep their existing behavior. Check the recording’s `asr.json` under `~/VoiceNotes` for `finish_seconds` and `fallback_reason`. This measures work after recording ends, before delivery to the target.
 
-For local Whisper Base, an unsafe split at the 28-second limit sends the recording through the full decoder on stop. Recordings longer than 30 seconds use timestamp seeking. This can take longer. The experimental relative-volume split requires `VOICE_RELATIVE_PAUSES=1`.
+For comparison, `VOICE_FULL_FINAL=0` enables the earlier segmented mode. In that mode, an unsafe split triggers a full pass unless experimental relative pauses are enabled with `VOICE_RELATIVE_PAUSES=1` and a relative pause is found.
 
 ## Personal vocabulary
 
