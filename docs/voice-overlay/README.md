@@ -77,15 +77,6 @@ The GitHub workflow uses only the public fixtures in `tests/asr`. It runs on voi
 
 Keep personal recordings outside the repository. The local manifest is `~/.local/share/linuxutilities/asr-benchmark/cases.json`. Use the public schema with absolute audio paths. Each case needs an ID, WAV SHA-256, and baseline transcript. If a human has checked the spoken words, add a `reference`. Otherwise specify `required` phrases and/or a `min_words` floor. For those cases the report measures changes and checks the anchors without claiming a word error rate. The private report is `latest.json` in the same folder. Reports omit transcripts. Never commit the personal manifest or audio.
 
-For a checkout in `~/Workspace/LinuxUtilities`, install the optional laptop timer after creating the private manifest.
-
-```sh
-mkdir -p ~/.config/systemd/user
-install -m644 packaging/voice/linuxutilities-asr.* ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now linuxutilities-asr.timer
-```
-
-The timer runs at 02:15 local time on AC power and can catch up after login. It uses the user service manager and does not wake the laptop. Check `systemctl --user status linuxutilities-asr.service` or run it immediately with `systemctl --user start linuxutilities-asr.service`. Full private runs save timestamped metrics under `history/`. A case with a known successful fallback can explicitly allow its original reason, for example `"allowed_fallback": "sparse_transcript"`. Every output check still applies.
+Only GitHub-hosted Ubuntu runners run the scheduled benchmark. Personal recordings stay on the laptop and are tested manually. Full private runs save timestamped metrics under `history/`. A case with a known successful fallback can explicitly allow its original reason, for example `"allowed_fallback": "sparse_transcript"`. Every output check still applies.
 
 Read the local results with `python3 scripts/asr_review.py`. To make a clip count towards word error rate, listen to it and write a checked reference in a separate plain text file. Preserve the spoken wording, including repeated words. Register an existing case with `python3 scripts/asr_review.py --case sample --reference ~/checked.txt`. To add a new case, include `--note ~/VoiceNotes/NAME_OF_FOLDER` and choose a new ID. The command freezes the original transcript as the baseline, checks for duplicate audio and backs up the previous manifest. Use short case IDs without personal details because they appear in the local journal.
