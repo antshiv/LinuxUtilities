@@ -76,3 +76,14 @@ The benchmark feeds a growing WAV to the live worker at recording speed, then ru
 The GitHub workflow uses only the public fixtures in `tests/asr`. It runs on voice changes, manual dispatch and daily at 10:17 UTC on the default branch. Download `asr-public-metrics` or inspect `build/asr-public.json`. The workflow pins CKE and Whisper weights. To update the baseline, inspect changed words against the reference before editing the baseline. Never replace a reference with decoder output.
 
 Keep personal recordings outside the repository. The local manifest is `~/.local/share/linuxutilities/asr-benchmark/cases.json`. Use the public schema with absolute audio paths. Each case needs an ID, WAV SHA-256, and baseline transcript. If a human has checked the spoken words, add a `reference`. Otherwise specify `required` phrases and/or a `min_words` floor. For those cases the report measures changes and checks the anchors without claiming a word error rate. The private report is `latest.json` in the same folder. Reports omit transcripts. Never commit the personal manifest or audio.
+
+For a checkout in `~/Workspace/LinuxUtilities`, install the optional laptop timer after creating the private manifest.
+
+```sh
+mkdir -p ~/.config/systemd/user
+install -m644 packaging/voice/linuxutilities-asr.* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now linuxutilities-asr.timer
+```
+
+The timer runs at 02:15 local time on AC power and can catch up after login. It uses the user service manager and does not wake the laptop. Check `systemctl --user status linuxutilities-asr.service` or run it immediately with `systemctl --user start linuxutilities-asr.service`. Full private runs save timestamped metrics under `history/`. A case with a known successful fallback can explicitly allow its original reason, for example `"allowed_fallback": "sparse_transcript"`. Every output check still applies.

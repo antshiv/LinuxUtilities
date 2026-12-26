@@ -103,7 +103,7 @@ def check(case, folder, mode, engine, run, root):
     result.update(timing)
     result["duration_s"] = round(seconds, 3)
     if mode == "live":
-        if "fallback" in timing:
+        if "fallback" in timing and timing["fallback"] != case.get("allowed_fallback"):
             result["failures"].append("unexpected-fallback")
         if seconds >= 4 and "preview_s" not in timing:
             result["failures"].append("missing-preview")
@@ -148,7 +148,15 @@ def main():
                 print(json.dumps(row), flush=True)
                 results.append(row)
     passed = all(not r["failures"] for r in results)
-    atomic(output, dict(passed=passed, timestamp=int(time.time()), cases=results))
+    summary = dict(passed=passed, timestamp=int(time.time()), cases=results,
+                   suite_sha256=hashlib.sha256(manifest.read_bytes()).hexdigest(),
+                   code_sha256=hashlib.sha256(b"".join(Path(__file__).with_name(name).read_bytes()
+                       for name in ("asr_benchmark.py", "voice_live.py", "voice_agent.py", "voice_warm.py"))).hexdigest())
+    atomic(output, summary)
+    if args.private and args.mode == "both":
+        history = PRIVATE/"history"
+        history.mkdir(exist_ok=True)
+        atomic(history/f"{time.time_ns()}.json", summary)
     return 0 if passed else 1
 
 
