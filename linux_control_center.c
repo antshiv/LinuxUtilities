@@ -159,6 +159,8 @@ typedef struct {
     GtkApplication *app;
     GtkWidget *window;
     GtkCssProvider *css_provider;
+    char *base_css;
+    guint text_index;
     GtkWidget *notebook;
     GtkWidget *global_status;
     gint screenshots_page;
@@ -1065,6 +1067,53 @@ static void gtk4_apply_theme(gboolean dark) {
     }
 }
 
+static const guint text_sizes[] = {90, 100, 110, 125, 140, 150};
+
+static char *text_size_path(void) {
+    return g_build_filename(g_get_user_config_dir(), "linuxutilities", "text-percent", NULL);
+}
+
+static guint text_size_index(void) {
+    g_autofree char *path = text_size_path();
+    g_autofree char *raw = NULL;
+    if (g_file_get_contents(path, &raw, NULL, NULL)) {
+        guint64 n = g_ascii_strtoull(raw, NULL, 10);
+        for (guint i = 0; i < G_N_ELEMENTS(text_sizes); i++)
+            if (n == text_sizes[i]) return i;
+    }
+    return 3;
+}
+
+static gboolean scale_font_rule(const GMatchInfo *match, GString *out, gpointer data) {
+    g_autofree char *value = g_match_info_fetch(match, 1);
+    guint px = (guint)g_ascii_strtoull(value, NULL, 10);
+    g_string_append_printf(out, "font-size:%upx", (px * GPOINTER_TO_UINT(data) + 50)/100);
+    return FALSE;
+}
+
+static void apply_text_size(Gtk4State *state) {
+    guint percent = text_sizes[state->text_index];
+    g_autoptr(GRegex) rules = g_regex_new("font-size: *([0-9]+)px", 0, 0, NULL);
+    g_autofree char *scaled = g_regex_replace_eval(rules, state->base_css, -1, 0, 0,
+                                                    scale_font_rule, GUINT_TO_POINTER(percent), NULL);
+    g_autofree char *sheet = g_strdup_printf(".lcu-root { font-size: %u%%; }\n%s", percent, scaled);
+    gtk_css_provider_load_from_string(state->css_provider, sheet);
+}
+
+static void change_text_size(GObject *obj, GParamSpec *spec, gpointer data) {
+    (void)spec;
+    Gtk4State *state = data;
+    guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
+    if (i >= G_N_ELEMENTS(text_sizes) || i == state->text_index) return;
+    state->text_index = i;
+    apply_text_size(state);
+    g_autofree char *path = text_size_path();
+    g_autofree char *dir = g_path_get_dirname(path);
+    g_autofree char *raw = g_strdup_printf("%u", text_sizes[i]);
+    if (g_mkdir_with_parents(dir, 0700) || !g_file_set_contents(path, raw, -1, NULL))
+        g_warning("Cannot save the Linux Utilities text size");
+}
+
 static void gtk4_apply_css(Gtk4State *state) {
     static const gchar *css =
         "window { background: rgba(4,10,20,0.88); }\n"
@@ -1176,7 +1225,9 @@ static void gtk4_apply_css(Gtk4State *state) {
             ".night-controls scale slider { min-width: 19px; min-height: 19px; border: 2px solid #162638; background: white; }\n"
             ".night-controls scale:focus-visible slider { outline: 2px solid #6fe5e0; outline-offset: 2px; }\n"
             , art, extra ? extra : "", scenes, NULL);
-        gtk_css_provider_load_from_string(state->css_provider, combined);
+        state->base_css = g_steal_pointer(&combined);
+        state->text_index = text_size_index();
+        apply_text_size(state);
     }
     GdkDisplay *display = gdk_display_get_default();
     if (display) {
@@ -7433,6 +7484,71 @@ static void gtk4_voice_deck_play(GtkButton *button, gpointer user_data) {
     gtk_widget_set_sensitive(state->voice_deck_play, FALSE);
 }
 
+static void launch_break_tool(Gtk4State *state, const char *option) {
+    const char *module = !strcmp(option, "--speak") ? "workspace_center.py" : "workspace_breaks.py";
+    g_autofree char *script = g_build_filename(state->launch_dir, "scripts", module, NULL);
+    g_autoptr(GError) error = NULL;
+    g_autoptr(GSubprocess) child = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error,
+                                                    "/usr/bin/python3", script, option, NULL);
+    if (!child) gtk4_set_global_status(state, error->message);
+}
+
+static void open_break_tools(GtkButton *button, Gtk4State *state) {
+    launch_break_tool(state, g_object_get_data(G_OBJECT(button), "break-option"));
+}
+
+typedef struct {
+    GtkButton *button;
+    GDBusConnection *bus;
+    guint sub, watch;
+    gint64 last;
+} BreakIndicator;
+
+static void break_heartbeat(GDBusConnection *bus, const char *sender, const char *path,
+                            const char *iface, const char *signal, GVariant *parameters, gpointer data) {
+    (void)bus; (void)sender; (void)path; (void)iface; (void)signal;
+    BreakIndicator *view = data;
+    if (!g_variant_is_of_type(parameters, G_VARIANT_TYPE("(s)"))) return;
+    const char *text;
+    g_variant_get(parameters, "(&s)", &text);
+    view->last = g_get_monotonic_time();
+    gtk_button_set_label(view->button, text);
+}
+
+static gboolean break_watch(gpointer data) {
+    BreakIndicator *view = data;
+    if (g_get_monotonic_time() - view->last > 4 * G_USEC_PER_SEC)
+        gtk_button_set_label(view->button, "Breaks offline · Retry");
+    return G_SOURCE_CONTINUE;
+}
+
+static void break_free(gpointer data) {
+    BreakIndicator *view = data;
+    if (view->sub) g_dbus_connection_signal_unsubscribe(view->bus, view->sub);
+    if (view->watch) g_source_remove(view->watch);
+    g_clear_object(&view->bus);
+    g_free(view);
+}
+
+static GtkWidget *break_indicator(Gtk4State *state) {
+    BreakIndicator *view = g_new0(BreakIndicator, 1);
+    GtkWidget *button = gtk_button_new_with_label("Breaks starting…");
+    view->button = GTK_BUTTON(button);
+    view->last = g_get_monotonic_time();
+    view->bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    if (view->bus)
+        view->sub = g_dbus_connection_signal_subscribe(view->bus, "org.linuxutilities.Breaks",
+            "org.linuxutilities.Breaks", "Tick", "/org/linuxutilities/Breaks", NULL,
+            G_DBUS_SIGNAL_FLAGS_NONE, break_heartbeat, view, NULL);
+    view->watch = g_timeout_add_seconds(2, break_watch, view);
+    g_object_set_data_full(G_OBJECT(button), "break-indicator", view, break_free);
+    g_object_set_data(G_OBJECT(button), "break-option", "settings");
+    gtk_widget_set_tooltip_text(button, "Break timer · Settings, restart or test a reminder");
+    g_signal_connect(button, "clicked", G_CALLBACK(open_break_tools), state);
+    launch_break_tool(state, "start");
+    return button;
+}
+
 static GtkWidget *gtk4_build_accessibility_tab(Gtk4State *state) {
     GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     GtkWidget *deck = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -7527,6 +7643,16 @@ static GtkWidget *gtk4_build_accessibility_tab(Gtk4State *state) {
     gtk_widget_add_css_class(title,"ocean");
     gtk_label_set_xalign(GTK_LABEL(title),0.04f);
     gtk_box_append(GTK_BOX(page), title);
+    GtkWidget *comfort = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    const char *actions[] = {"Break settings", "Rest eyes now", "Read agent status"};
+    const char *options[] = {"settings", "rest", "--speak"};
+    for (guint i = 0; i < G_N_ELEMENTS(actions); i++) {
+        GtkWidget *action = gtk_button_new_with_label(actions[i]);
+        g_object_set_data_full(G_OBJECT(action), "break-option", g_strdup(options[i]), g_free);
+        g_signal_connect(action, "clicked", G_CALLBACK(open_break_tools), state);
+        gtk_box_append(GTK_BOX(comfort), action);
+    }
+    gtk_box_append(GTK_BOX(page), comfort);
     gtk_box_append(GTK_BOX(page), deck);
     gtk_box_append(GTK_BOX(page), page_scroller);
     state->voice_deck_wave = deck_wave;
@@ -7716,6 +7842,14 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     gtk_box_append(GTK_BOX(header), app_icon);
     gtk_box_append(GTK_BOX(header), title);
     gtk_box_append(GTK_BOX(header), spacer);
+    gtk_box_append(GTK_BOX(header), break_indicator(state));
+    const char *sizes[] = {"90%", "100%", "110%", "125%", "140%", "150%", NULL};
+    GtkWidget *font_size = gtk_drop_down_new_from_strings(sizes);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(font_size), state->text_index);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(font_size), GTK_ACCESSIBLE_PROPERTY_LABEL, "Text size", -1);
+    g_signal_connect(font_size, "notify::selected", G_CALLBACK(change_text_size), state);
+    gtk_box_append(GTK_BOX(header), gtk_label_new("Text"));
+    gtk_box_append(GTK_BOX(header), font_size);
     gtk_box_append(GTK_BOX(header), theme_label);
     gtk_box_append(GTK_BOX(header), theme_dd);
 
@@ -7849,6 +7983,7 @@ static void gtk4_state_free(Gtk4State *state) {
         g_ptr_array_free(state->redo_marks, TRUE);
     }
     if (state->css_provider) {
+        g_free(state->base_css);
         g_object_unref(state->css_provider);
     }
     g_free(state->launch_dir);

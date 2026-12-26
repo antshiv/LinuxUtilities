@@ -184,3 +184,32 @@ class OverlayTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 d.deliver(self.path)
             send.assert_called_once()
+
+
+class CenterVoiceTests(unittest.TestCase):
+    def test_changed_plugin_pane_refuses_to_paste(self):
+        with patch.dict(v.os.environ, LINUXUTILS_OVERLAY_XID="17", LINUXUTILS_BRIDGE_PANE="first"), \
+                patch.object(sender,"live_focus",return_value="other"), patch.object(sender,"transfer") as paste:
+            with self.assertRaises(sender.DeliveryError):
+                sender.send_to_pane(("17","first","window","label"), "test", submit=True)
+            paste.assert_not_called()
+
+    def test_missing_center_selection_cannot_redirect(self):
+        with patch.object(v,"xdo",return_value=18), patch("workspace_live.snapshot",return_value=[]), \
+                patch("workspace_live.visit") as visit, patch.object(v,"Destination") as dest:
+            with self.assertRaises(RuntimeError):
+                v.route_destination(18,19,"stale")
+            visit.assert_not_called()
+            dest.assert_not_called()
+
+    def test_center_paste_keeps_text_entry(self):
+        from workspace_center import Center
+        center = Mock()
+        win = Mock()
+        event = SimpleNamespace(state=v.Gdk.ModifierType.CONTROL_MASK,keyval=v.Gdk.KEY_v)
+        win.get_focus.return_value = Mock(spec=v.Gtk.Entry)
+        self.assertFalse(Center.on_voice_key(center,win,event))
+        center.dictate.assert_not_called()
+        win.get_focus.return_value = Mock(spec=v.Gtk.TreeView)
+        self.assertTrue(Center.on_voice_key(center,win,event))
+        center.dictate.assert_called_once_with()

@@ -11,9 +11,11 @@ fi
 case ${1:-} in
     setup) shift; exec "$root/install-desktop" --install "$@" ;;
     update) shift; exec "$root/install-desktop" --update "$@" ;;
+    breaks) shift; exec /usr/bin/python3 "$root/scripts/workspace_breaks.py" "$@" ;;
+    center) shift; exec /usr/bin/python3 "$root/scripts/workspace_center.py" "$@" ;;
     notes) shift; exec /usr/bin/python3 "$root/scripts/day_notes.py" "$@" ;;
     hands-free) exec /usr/bin/python3 "$root/scripts/voice_desktop.py" --hands-free ;;
     doctor) exec /usr/bin/python3 "$root/scripts/voice_overlay.py" doctor ;;
-    -h|--help) echo 'Usage: linuxutilities [setup | update | doctor | notes [YYYY-MM-DD] | hands-free | --panel calendar|printers|layout|shortcuts]'; exit ;;
+    -h|--help) echo 'Usage: linuxutilities [setup | update | breaks [status|settings|start|test|rest|restart] | center [--comfort | --rest | --breaks | --speak] | doctor | notes [YYYY-MM-DD] | hands-free | --panel calendar|printers|layout|shortcuts]'; exit ;;
 esac
 exec "$root/build/bin/linux_control_center" "$root" "$@"

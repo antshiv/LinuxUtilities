@@ -5,10 +5,10 @@ cd "$(dirname "$(realpath "$0")")"
 root=$PWD
 packages=(awesome lua-lgi rofi thunar gvfs-backends gvfs-fuse network-manager network-manager-gnome
           blueman bluez pavucontrol terminator flameshot ffmpeg xclip xdotool wmctrl x11-utils
-          x11-xserver-utils python3 python3-gi python3-gi-cairo python3-dbus gir1.2-gtk-3.0
+          x11-xserver-utils python3 python3-gi python3-gi-cairo python3-configobj python3-xlib python3-dbus gir1.2-gtk-3.0
           gir1.2-gtksource-4 gir1.2-atspi-2.0 libnotify-bin cups cups-client cups-ipp-utils
           python3-cups system-config-printer ipp-usb simple-scan sane-airscan sane-utils
-          pulseaudio-utils pipewire-bin wireplumber)
+          speech-dispatcher pulseaudio-utils pipewire-bin wireplumber)
 build=(build-essential pkg-config libgtk-4-dev libxrandr-dev libx11-dev)
 mode=${1:---help}
 case "$mode" in
@@ -90,6 +90,7 @@ if ! mv -T "$stage/awesome" "$config/awesome"; then
     if [[ -n "$backup" ]]; then mv -T "$backup" "$config/awesome"; fi
     exit 1
 fi
+/usr/bin/python3 "$root/scripts/install_live_panes.py"
 install -m755 build/bin/linux_control_center "$HOME/Programs/bin/linux_control_center"
 ln -sfn "$root/linuxutilities" "$HOME/.local/bin/linuxutilities"
 ln -sfn "$root/scripts/monitor-sync" "$HOME/.local/bin/monitor-sync"

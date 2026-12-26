@@ -274,6 +274,9 @@ autostart_desktop_applets()
 -- Only configured desktops opt in. The boot marker survives Awesome reloads.
 gears.timer.start_new(3, function()
     local repo = os.getenv("LINUXUTILITIES_DIR") or os.getenv("HOME") .. "/Workspace/LinuxUtilities"
+    if gears.filesystem.file_readable(repo .. "/scripts/workspace_breaks.py") then
+        awful.spawn({ "/usr/bin/python3", repo .. "/scripts/workspace_breaks.py", "start" }, false)
+    end
     if gears.filesystem.file_readable(repo .. "/scripts/workday.py") then
         awful.spawn({ "/usr/bin/python3", repo .. "/scripts/workday.py", "--login" }, false)
     end

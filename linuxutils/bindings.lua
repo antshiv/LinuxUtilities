@@ -140,6 +140,27 @@ local function add_tag_number_keys(globalkeys, opts)
     return globalkeys
 end
 
+-- Use the existing center's tag, including when a terminal is fullscreen.
+function M.workspace_center_key(awful, clients, modkey)
+    return awful.key({ modkey }, "c", function()
+        if _G.lu_visit then
+            _G.lu_visit(true)
+            return
+        end
+        for _, c in ipairs(clients.get()) do
+            if c.class == "Workspace_center.py" and c.type == "normal" then
+                c.minimized = false
+                c:jump_to()
+                clients.focus = c
+                c:raise()
+                return
+            end
+        end
+        local repo = os.getenv("LINUXUTILITIES_DIR") or os.getenv("HOME") .. "/Workspace/LinuxUtilities"
+        awful.spawn({ "/usr/bin/python3", repo .. "/scripts/workspace_center.py" }, false)
+    end, { description = "open or return to Workspace Command Center", group = "LinuxUtilities / desktop" })
+end
+
 local function build_global_keys(opts)
     local awful = opts.awful
     local gears = opts.gears
@@ -166,6 +187,7 @@ local function build_global_keys(opts)
     end
 
     local globalkeys = join_with_table(gears,
+        M.workspace_center_key(awful, client_global, modkey),
         awful.key({ modkey }, "s", function()
             actions.open_linux_control_center(nil, "shortcuts")
         end, { description = "search and zoom shortcuts", group = "LinuxUtilities / desktop" }),

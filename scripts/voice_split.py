@@ -23,16 +23,20 @@ class OtherApplication(DeliveryError):
 
 
 def notes_action(xid, summary):
-    """Route only the focused Day Notes window. The app checks its XID again."""
+    """Route app shortcuts by window role. Each app checks its focused XID again."""
     try:
         role = subprocess.check_output(["xprop", "-id", str(xid), "WM_WINDOW_ROLE"],
                                        text=True, timeout=1, stderr=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return False
-    if role.strip().partition(" = ")[2] != '"linuxutilities-notes"':
+    role = role.strip().partition(" = ")[2]
+    if role == '"linuxutilities-workspace-center"' and not summary:
+        name = "org.linuxutilities.WorkspaceCenter"
+    elif role == '"linuxutilities-notes"':
+        name = "com.antshiv.LinuxUtilities.DayNotes"
+    else:
         return False
-    app = dbus.SessionBus().get_object("com.antshiv.LinuxUtilities.DayNotes",
-                                       "/com/antshiv/LinuxUtilities/DayNotes")
+    app = dbus.SessionBus().get_object(name, "/" + name.replace(".", "/"))
     actions = dbus.Interface(app, "org.gtk.Actions")
     actions.Activate("read" if summary else "talk", dbus.Array([dbus.UInt32(xid)], signature="v"),
                      dbus.Dictionary({}, signature="sv"))

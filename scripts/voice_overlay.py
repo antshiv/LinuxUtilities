@@ -75,8 +75,43 @@ def focused_field(pid):
     return None
 
 
+def route_destination(center, xid, uid):
+    import workspace_live as live
+    if not xid or not uid or xdo("getactivewindow") != center:
+        raise RuntimeError("Workspace center lost focus. Select the pane again.")
+    matches = [r for r in live.snapshot(center) if r["uid"] == uid and r["xid"] == xid and r["tab"]]
+    if len(matches) != 1 or xdo("getactivewindow") != center:
+        raise RuntimeError("Selected pane moved or closed. Select it again.")
+    row = matches[0]
+    live.visit(row, center, False)
+
+    def focused():
+        if xdo("getactivewindow") != xid:
+            return False
+        if "node" in row:
+            row["node"].clear_cache()
+            return row["node"].get_state_set().contains(Atspi.StateType.FOCUSED)
+        try:
+            return active_origin(xid) == uid
+        except OtherApplication:
+            from voice_send_pane import live_focus, DeliveryError
+            try:
+                return live_focus(xid) == uid
+            except DeliveryError:
+                return False
+        except RuntimeError:
+            return False
+
+    if not live.wait_until(focused):
+        raise RuntimeError("Cannot verify the selected pane. Nothing recorded.")
+    target = Destination(xid, route=row)
+    if not focused() or not target.pane or ("api" in row and target.pane != uid):
+        raise RuntimeError("Select a local agent, shell or SSH prompt to dictate.")
+    return target
+
+
 class Destination:
-    def __init__(self, xid):
+    def __init__(self, xid, route=None):
         self.xid = xid
         self.pid = xdo("getwindowpid", xid)
         self.window = GdkX11.X11Window.foreign_new_for_display(Gdk.Display.get_default(), xid)
@@ -88,10 +123,15 @@ class Destination:
         ).strip()
         self.label = self.title[:52] or "Desktop"
         self.pane = self.field = self.prompt = None
+        self.bridge = False
         try:
             pane = active_origin(xid)
         except OtherApplication:
             pane = None
+            if route and "api" in route:
+                from voice_send_pane import live_focus
+                pane = live_focus(xid)
+                self.bridge = True
         self.terminal = bool(pane)
         if pane:
             role = workday_label(pane)
@@ -101,9 +141,14 @@ class Destination:
             self.prompt = None if workspace else foreground_prompt(pane)
             if workspace or self.prompt:
                 self.pane = pane
-                row = next(r for r in terminal_rows(discover_terminals()) if r[1] == pane)
                 kind = self.prompt[0] if self.prompt else local_agent_panes().get(pane, "Agent")
-                self.label = f"Terminator   /   {role or row[3].split(':')[0]}   ·   {kind}"
+                if route:
+                    self.label = (f"W{route['workspace']} · T{route['window']} · "
+                                  f"Tab {route['tab']} · Pane {route['number']} · {kind}")
+                    self.terminal = False  # Keep the classic picker from changing destinations.
+                else:
+                    row = next(r for r in terminal_rows(discover_terminals()) if r[1] == pane)
+                    self.label = f"Terminator   /   {role or row[3].split(':')[0]}   ·   {kind}"
         else:
             self.field = focused_field(self.pid)
             if self.field:
@@ -131,10 +176,16 @@ class Destination:
         if self.pane:
             from voice_note import send_to_shell
 
+            origin = active_origin
+            if getattr(self, "bridge", False):
+                from voice_send_pane import live_focus
+                origin = live_focus
+                os.environ["LINUXUTILS_BRIDGE_PANE"] = self.pane
+
             def check():
                 if (
                     not self.current()
-                    or active_origin(self.xid) != self.pane
+                    or origin(self.xid) != self.pane
                     or (self.prompt and foreground_prompt(self.pane) != self.prompt)
                     or local_agent_workspace(self.pane, foreground=True, identity=True) != self.workspace
                 ):
@@ -664,6 +715,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["doctor", "preview", "overlay"])
     parser.add_argument("--active-window", type=int)
+    parser.add_argument("--from-center", type=int)
+    parser.add_argument("--route-uid")
     args = parser.parse_args()
     if args.mode == "doctor":
         checks = {tool: bool(shutil.which(tool)) for tool in ("xdotool", "pw-record", "notify-send")}
@@ -685,7 +738,10 @@ def main():
         if args.mode == "overlay":
             if not whisper_available() and not any(key not in MODELS for key, _, _ in asr_choices()):
                 raise RuntimeError("Run cke-voice setup to prepare local Whisper")
-            target = Destination(args.active_window or xdo("getactivewindow"))
+            if args.from_center:
+                target = route_destination(args.from_center, args.active_window, args.route_uid)
+            else:
+                target = Destination(args.active_window or xdo("getactivewindow"))
         overlay = Overlay(target)
         for sig in (signal.SIGTERM, signal.SIGINT):
             GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, overlay.cancel)

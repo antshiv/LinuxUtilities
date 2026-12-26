@@ -412,6 +412,16 @@ static gboolean desk_pending(GtkWindow *window) {
     return TRUE;
 }
 
+static void desk_live(GtkButton *button, DeskEditor *d) {
+    (void)button;
+    g_autofree char *dir = g_path_get_dirname(d->script);
+    g_autofree char *script = g_build_filename(dir, "workspace_center.py", NULL);
+    g_autoptr(GError) error = NULL;
+    g_autoptr(GSubprocess) proc = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error,
+                                                   "/usr/bin/python3", script, NULL);
+    if (!proc) desk_status(d, error->message);
+}
+
 static GtkWidget *desk_page(Gtk4State *app) {
     DeskEditor *d = g_new0(DeskEditor, 1);
     d->script = g_build_filename(app->launch_dir, "scripts", "workday.py", NULL);
@@ -419,6 +429,13 @@ static GtkWidget *desk_page(Gtk4State *app) {
     gtk_widget_add_css_class(d->page, "desk-editor");
     g_object_set_data_full(G_OBJECT(d->page), "editor", d, desk_free);
     g_object_set_data(G_OBJECT(app->window), "desk-editor", d);
+    GtkWidget *live = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_box_append(GTK_BOX(d->page), live);
+    GtkWidget *launch = desk_button(live, "Workspace Command Center  ↗", G_CALLBACK(desk_live), d);
+    gtk_widget_add_css_class(launch, "suggested-action");
+    GtkWidget *hint = settings_label("Inspect live windows, tabs and panes. Start+C returns from fullscreen.", "device-hint");
+    gtk_label_set_wrap(GTK_LABEL(hint), TRUE);
+    gtk_box_append(GTK_BOX(live), hint);
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 9);
     gtk_box_append(GTK_BOX(d->page), bar);
     d->login = gtk_switch_new();

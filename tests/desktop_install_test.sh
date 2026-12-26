@@ -19,7 +19,7 @@ grep -Fq "$app" "$XDG_CONFIG_HOME/awesome/rc.lua"
 test -x "$HOME/.local/bin/desk-start"
 test -x "$HOME/.local/bin/monitor-sync"
 "$HOME/.local/bin/linuxutilities" --help
-for script in voice_overlay voice_split printer_panel day_notes workday_profile; do
+for script in voice_overlay voice_split printer_panel day_notes workday_profile workspace_live workspace_center workspace_breaks workspace_agents workspace_graph install_live_panes; do
     test -f "$app/scripts/$script.py"
 done
 test -f "$app/assets/notes/lagoon.xml"
@@ -27,6 +27,8 @@ test -f "$app/icons/LinuxUtilitiesStatus/index.theme"
 test ! -e "$XDG_CONFIG_HOME/linuxutilities/workday.json"
 echo 'second install' > "$XDG_CONFIG_HOME/awesome/local.txt"
 ./install-desktop --deploy
+test -f "$XDG_CONFIG_HOME/terminator/plugins/linuxutilities_live.py"
+test "$(grep -o LinuxUtilitiesLive "$XDG_CONFIG_HOME/terminator/config" | wc -l)" = 1
 grep -qx 'second install' "$XDG_CONFIG_HOME/awesome/local.txt"
 grep -qx private "$XDG_DATA_HOME/linuxutilities/notes/example.txt"
 awesome -k -c "$XDG_CONFIG_HOME/awesome/rc.lua"

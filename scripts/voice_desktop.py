@@ -225,6 +225,17 @@ def parse_command(text):
     cmd = " ".join(words)
     cmd = re.sub(r"^(?:select|go to|switch to) ", "", cmd)
     cmd = re.sub(r"\b(?:pane|panel)\b", "shell", cmd)
+    if cmd in ("agent status", "read agent status", "read agents"):
+        return "speak_agents", ()
+    if cmd in ("my eyes are tired", "eye comfort mode"):
+        return "comfort", ()
+    if cmd in ("rest my eyes", "take an eye break"):
+        return "eye_break", ()
+    if cmd in ("open command center", "open workspace center", "return to command center"):
+        return "center", ()
+    match = re.fullmatch(r"workspace ([1-9])(?: window ([1-9][0-9]?))?(?: tab ([1-9][0-9]?))? shell ([1-9][0-9]?)", cmd)
+    if match:
+        return "visit", tuple(int(v or 1) for v in match.groups())
     if cmd in ("open printers", "open printer settings"):
         return "printers", ()
     for pattern, kind in ((r"window (\d+) shell (\d+) (?:read )?summary", "target_summary"),
@@ -308,6 +319,29 @@ def hands_free():
         if kind == "stop":
             say("Listening stopped.")
             return
+        if kind in ("center", "visit", "speak_agents", "eye_break", "comfort"):
+            say(f"{text}. Say confirm to continue.")
+            if normalize(hear()) != "confirm":
+                say("Cancelled.")
+                continue
+            script = Path(__file__).with_name("workspace_center.py")
+            if not script.exists():
+                say("Install the Linux Utilities desktop to open the workspace center.")
+                continue
+            options = ["--visit", *map(str, args)] if args else []
+            if kind == "speak_agents":
+                options = ["--speak"]
+            elif kind == "comfort":
+                options = ["--comfort"]
+            elif kind == "eye_break":
+                options = ["--rest"]
+            # Navigation alone must never arm a different pane for dictated text.
+            pane = None
+            try:
+                subprocess.Popen(["/usr/bin/python3", str(script), *options])
+            except OSError:
+                say("Cannot open the workspace center.")
+            continue
         if kind == "printers":
             say("Open printer settings. Say confirm to continue.")
             if normalize(hear()) != "confirm":

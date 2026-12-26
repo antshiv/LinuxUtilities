@@ -20,12 +20,46 @@ Choose Awesome at login. In an existing Awesome session, press **Start+Ctrl+R** 
 | `linuxutilities notes` | Day Notes with calendar and scratchpad |
 | `linuxutilities --panel printers` | Printer setup, print queue and scanner |
 | `linuxutilities --panel layout` | Configure workspaces and startup |
+| `linuxutilities center` | Live workspace tree, fullscreen inspection and terminal preview |
 | `linuxutilities doctor` | Check dictation prerequisites in X11 |
 | `linuxutilities hands-free` | Start hands-free commands. Say “stop listening” to exit. |
 | Start+S / Start+R | Shortcut guide / launcher |
 | Start+V / Start+Shift+V | Dictation / speech in supported apps |
 
 If the shell has not picked up the new PATH, use the full path under `~/.local/bin`. Your documents, passwords, SSH keys, profiles, printer pairings and remote agent accounts stay on their own machine. Set up the new laptop's destinations in Awesome Layout and Printers. No personal startup profile is enabled by default.
+
+## Inspect running workspaces
+
+Press **Start+C** from any workspace to open or return to the center, even after **Focus and stay**. You can also open **Awesome Layout → Workspace Command Center** or run `linuxutilities center`. W1–W9 show each window on its first Awesome tag. The numbers after S identify screens. Terminator windows come first in each workspace, ordered by screen and X11 window ID. Pane numbering follows the split tree within each tab. The live tree is independent of the saved startup layout.
+
+- **Live Routes** maps the workspace to each destination. Click a pane, process or status to select its row in gold. Double-click to inspect. Choose **All** for a graph across workspaces. Zoom with **+**, **−** or **Ctrl+wheel**, drag the background to pan and use **Fit** to reset. Blue Accessible nodes use the desktop accessibility fallback. Green indicates a detected process, an open window or a successful exit. Observed nonzero exits appear in red.
+- Select a pane, then choose **Inspect fullscreen** or double-click its tree row. **Start+C** restores the previous fullscreen state and returns to the center. Escape stays available to the active application.
+- In `linuxutilities hands-free`, try “open command center” or “workspace two window one tab one pane three” and say “confirm.” “Workspace two pane three” defaults to the first Terminator and first tab. These commands navigate only. Existing “window two shell three” uses the older global voice numbering.
+- Existing Terminator processes use desktop accessibility where the process and title match one window uniquely. The default **Ctrl+Shift+X** binding isolates a split. A custom zoom binding requires manual zoom. If the match is ambiguous, only the application window is shown.
+- Setup installs **LinuxUtilitiesLive** in the user Terminator plugins directory, backing up the config before enabling it. Use **+ Terminal** to start a separate process with the plugin without closing existing sessions. It uses the local session bus, even though this process skips Terminator’s shared window service. The plugin adds individual split zoom, foreground process group IDs and one-shot command delivery. Disable it in Terminator preferences to opt out.
+- **Live preview** reads up to 12 lines of the selected visible terminal buffer. It starts off, can include sensitive output, and is not written to disk. A foreground shell does not establish that a prompt is empty. At an empty local prompt, right-click and enable **Allow one command**, select the pane in the center, review the command and confirm. Permission expires after 90 seconds or one send. The plugin sends one printable line to that pane through VTE. A delivery acknowledgement does not imply success. Exit codes appear only for observed terminal child exits when the profile holds the pane open.
+
+## Dictate to a selected pane
+
+In **Start+C**, select a pane from the tree or graph. Press **Start+V**, **Ctrl+V** or **Dictate**. The center activates the target and opens the CKE voice overlay showing workspace, terminal, tab, pane and prompt type. Ctrl+V pastes normally in editable fields. Check the route before speaking. Tab reviews the draft, Escape cancels and Enter submits to a verified local agent or pastes without Enter at shell and SSH prompts. F3 toggles reply speech for supported agents. Use **Start+C** to return. If a destination cannot be verified, delivery stops.
+
+**Eye Comfort** temporarily enlarges the center text to at least 140% and enables spoken break reminders every 20 minutes or sooner. Toggle it again to restore your settings. Say “my eyes are tired” in hands-free mode or run `linuxutilities center --comfort`.
+
+## Screen breaks, text and audio
+
+The **Text** selector in Control Center and Workspace Command Center defaults to 125%. Both save the same per-user setting (90–150%) in `~/.config/linuxutilities/text-percent`. Control Center reads the preference when it opens. This leaves the rest of the desktop and terminal font preferences unchanged.
+
+**Snapshots** reads up to seven recent lines per pane across the current view, including inactive tabs. Choose **All** first to include every workspace. Click a card's heading to select that pane. Terminal output can include private information. The snapshot is discarded when you close the dialog.
+
+One Linux Utilities timer runs in your desktop session. Awesome starts it at login. Opening Control Center or Workspace Command Center also starts it if needed. Both show the same countdown, which continues after you close them. Reading and video count even without keyboard activity. System suspend pauses the timer. Turning reminders off is saved across logins.
+
+Click the countdown in either window or use **Accessibility → Break settings**. Select an interval, or turn reminders off. **Test reminder** shows a sample without resetting the clock or darkening the screen. **Restart interval** begins a fresh interval. Each normal reminder can be skipped or snoozed for five minutes. Spoken prompts and automatic darkening are opt-in. A ten-second warning offers Escape to cancel. **Rest now** covers the screens for up to 20 seconds. Click or press a key to resume. The cover is not a screen lock.
+
+Use `linuxutilities breaks status` to check the live timer, `linuxutilities breaks settings` to change it, `linuxutilities breaks test` to preview a reminder or `linuxutilities breaks start` to start an offline service. Repeated starts leave the running timer alone. On systemd desktops, `systemctl --user status linuxutilities-breaks.service` reports process health. The service runs in the current desktop session and is started again at the next Awesome login.
+
+The agent selector checks local foreground Codex, Copilot and Qwen processes about every four seconds. CPU activity cannot establish whether the task finished. **Listen** reads the list via Speech Dispatcher. **Ask for summary** switches to the confirmed Terminator agent and submits a request with Enter, so check the prompt is empty. This needs the Terminator session bus. The voice window and shell numbering can differ from workspace numbering in older sessions. **Hear reply** plays the most recent verified summary for that pane using the local reader. An earlier summary may precede the current task.
+
+Run `linuxutilities center --rest`, `linuxutilities center --breaks` or `linuxutilities center --speak` for direct access. In hands-free mode say “rest my eyes” or “read agent status” and confirm.
 
 ## Updating and restoring
 

@@ -94,9 +94,34 @@ def resolve_target(window_number, shell_number, terminals=None):
     return selected[0]
 
 
+def live_focus(xid):
+    """Exact split focus for independent Terminator processes without remotinator."""
+    import json
+    if _active_window() != int(xid):
+        raise DeliveryError("Destination window changed")
+    pid = int(_run("xdotool", "getwindowpid", str(xid)))
+    bus = dbus.SessionBus()
+    iface = "org.linuxutilities.Panes"
+    name = bus.get_name_owner(f"{iface}.p{pid}")
+    daemon = dbus.Interface(bus.get_object("org.freedesktop.DBus", "/org/freedesktop/DBus"), "org.freedesktop.DBus")
+    if int(daemon.GetConnectionUnixProcessID(name)) != pid:
+        raise DeliveryError("Terminator bridge owner changed")
+    api = dbus.Interface(bus.get_object(name, "/Panes"), iface)
+    matches = [r["uid"] for r in json.loads(api.List(timeout=1))
+               if r["xid"] == int(xid) and r.get("focused")]
+    if len(matches) != 1 or _active_window() != int(xid):
+        raise DeliveryError("Cannot verify split focus. Start a new Terminator process.")
+    return matches[0]
+
+
 def resolve_pane_id(pane_id, terminals=None):
     if not re.fullmatch(r"urn:uuid:[0-9a-fA-F-]{36}", pane_id):
         raise DeliveryError("Pane ID must be a Terminator UUID from --list-panes")
+    locked = os.getenv("LINUXUTILS_OVERLAY_XID")
+    if locked and os.getenv("LINUXUTILS_BRIDGE_PANE") == pane_id and terminals is None:
+        if live_focus(locked) != pane_id:
+            raise DeliveryError("Selected split changed")
+        return (locked, pane_id, "Terminator", "Selected pane")
     rows = terminal_rows(discover_terminals() if terminals is None else terminals)
     selected = [row for row in rows if row[1] == pane_id]
     if len(selected) != 1:
@@ -216,7 +241,10 @@ def send_to_pane(target, message, *, submit=False, verify_agent=None):
     window_uuid, terminal_id, _, label = target
     # An overlay must never activate a different window or cycle a split.
     locked = os.getenv("LINUXUTILS_OVERLAY_XID")
-    if locked:
+    bridge = locked and os.getenv("LINUXUTILS_BRIDGE_PANE") == terminal_id
+    if bridge:
+        window_id = hex(int(locked))
+    elif locked:
         window_id = hex(int(locked))
         _verify_owner(window_id, terminal_id)
         api = _api_for(terminal_id)
@@ -224,7 +252,11 @@ def send_to_pane(target, message, *, submit=False, verify_agent=None):
         window_id, api = focus_target(target)
 
     def check_focus():
-        _require_focus(api, window_uuid, window_id, terminal_id)
+        if bridge:
+            if live_focus(locked) != terminal_id:
+                raise DeliveryError("Selected split changed")
+        else:
+            _require_focus(api, window_uuid, window_id, terminal_id)
 
     if verify_agent:
         verify_agent()

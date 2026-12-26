@@ -1,0 +1,73 @@
+"""Read-only mocks for routing, stale targets and the Terminator send guard."""
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT/"scripts"))
+import workspace_live as live
+import voice_desktop
+
+
+class Routes(unittest.TestCase):
+    def test_voice_workspace_is_not_legacy_window(self):
+        parse = voice_desktop.parse_command
+        self.assertEqual(parse("Workspace two, pane three"), ("visit", (2,1,1,3)))
+        self.assertEqual(parse("Go to workspace nine window two tab three pane four"), ("visit",(9,2,3,4)))
+        self.assertEqual(parse("Open command center"), ("center",()))
+        self.assertIsNone(parse("workspace zero pane five"))
+        self.assertIsNone(parse("workspace two pane one and run echo hi"))
+
+    def test_route_requires_unique_match(self):
+        row = dict(workspace=2, window=1, tab=2, number=4)
+        self.assertEqual(live.locate([row], 2,1,2,4), row)
+        for rows in ([], [row, row]):
+            with self.assertRaises(ValueError):
+                live.locate(rows, 2,1,2,4)
+
+    def test_focus_failure_releases_escape(self):
+        with patch.object(live, "awesome", return_value="OK") as wm:
+            with self.assertRaises(RuntimeError):
+                live.visit(dict(xid=12, node=Mock(grab_focus=lambda:False),book=None), 20, True)
+            self.assertIn("lu_visit(true)", wm.call_args.args[0])
+
+    def test_ambiguous_titles_do_not_map(self):
+        app = Mock(get_name=lambda:"terminator", get_process_id=lambda:42)
+        frame = Mock(get_role_name=lambda:"frame", get_name=lambda:"bash")
+        with patch.object(live.Atspi, "get_desktop"), patch.object(live,"children",side_effect=[[app],[frame,frame]]):
+            self.assertEqual(list(live.legacy({5:dict(title="bash",owner=42,xid=5)},set())), [])
+
+
+class Delivery(unittest.TestCase):
+    def test_one_command_only(self):
+        # Use a subprocess to avoid mixing Terminator's GTK3 with GTK4 test modules.
+        import subprocess
+        subprocess.run([sys.executable, "-c", """
+from types import SimpleNamespace
+from unittest.mock import Mock
+import gi
+gi.require_version('Gtk','3.0')
+from terminator_plugins import linuxutilities_live as plugin
+term = Mock()
+term.uuid.urn = "test"
+win = Mock()
+win.get_window.return_value.get_xid.return_value = 11
+plugin.panes = lambda:[(win, None, 1, 1, term)]
+bridge = SimpleNamespace(allowed=set())
+def send(xid, command):
+    return plugin.Bridge.Action(bridge, 'test','send',xid,command)
+for allowed, status, xid, text in [(False,'Shell',11,'pwd'),(True,'ssh',11,'pwd'),
+                                   (True,'Shell',12,'pwd'),(True,'Shell',11,'pwd\\nwhoami')]:
+    bridge.allowed = {'test'} if allowed else set()
+    plugin.state = lambda t: (status, 20)
+    try:
+        send(xid,text)
+    except ValueError:
+        continue
+    raise AssertionError('unsafe dispatch')
+term.vte.feed_child.assert_not_called()
+assert send(11,'pwd') == 'OK'
+term.vte.feed_child.assert_called_once_with(b'pwd\\r')
+assert not bridge.allowed
+"""], check=True, cwd=ROOT)

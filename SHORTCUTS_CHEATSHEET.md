@@ -6,6 +6,8 @@ Reference for the current setup in this repo (`rc.lua`, `workspace_shortcuts.sh`
 
 | Shortcut | Action |
 | --- | --- |
+| `Start+C` | Open or return to Workspace Command Center from any window, tab or terminal pane |
+| `Start+V` or `Ctrl+V` in Command Center | Dictate to the selected pane. Ctrl+V still pastes inside the command entry |
 | `Start+S` | Search and zoom this shortcut guide |
 | `Start+Shift+S` | Original AwesomeWM shortcut popup |
 | `Ctrl+Wheel` | Zoom this guide. Ctrl + or − also works. Ctrl+0 resets |
