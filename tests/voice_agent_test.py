@@ -30,6 +30,30 @@ class VoiceAgentTest(unittest.TestCase):
                          "https://github.com/cke/prs", "`git hub`", "cke.py", "my-cke"):
                 self.assertEqual(normalize(text), text)
 
+    def test_hint_requires_evidence_and_consistent_surrounding_words(self):
+        hint = "P3, Ryzen"
+        first = "please check B3 and horizon for free space"
+        self.assertFalse(voice_agent.ambiguous_hosts(first, ""))
+        self.assertFalse(voice_agent.ambiguous_hosts("look at the horizon", hint))
+        self.assertFalse(voice_agent.ambiguous_hosts("cell B3", hint))
+        improved = voice_agent.improved_hypothesis
+        self.assertTrue(improved(first, "please check P3 and Ryzen for free space", 5, hint))
+        self.assertFalse(improved(first, "P3 Ryzen run a different command", 5, hint))
+        self.assertFalse(improved("the", "P3 " * 22, 24, hint))
+        self.assertFalse(improved("the", "too short", 24, hint))
+
+    def test_optional_decoder_context(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, XDG_CONFIG_HOME=root):
+            folder = Path(root)/"linuxutilities"
+            folder.mkdir()
+            hint = folder/"voice-hint.txt"
+            self.assertEqual(voice_agent.recognition_hint(), "")
+            hint.write_text("P3, Ryzen, CKE.\n")
+            self.assertEqual(voice_agent.recognition_hint(), "P3, Ryzen, CKE.")
+            for invalid in ("a"*150, "<|startoftranscript|>", "bad\nline"):
+                hint.write_text(invalid)
+                self.assertEqual(voice_agent.recognition_hint(), "")
+
     def test_optional_local_vocabulary(self):
         with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, XDG_CONFIG_HOME=root):
             folder = Path(root)/"linuxutilities"

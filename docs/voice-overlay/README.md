@@ -18,6 +18,8 @@ For comparison, `VOICE_FULL_FINAL=0` enables the earlier segmented mode. In that
 
 The final text can use a local dictionary in `~/.config/linuxutilities/voice-vocabulary.json` (or under `$XDG_CONFIG_HOME`). For example, `{"seek unl engine": "C-Kernel-Engine"}` replaces a spoken name regardless of capitalization. Longer matches take priority. The dictionary does not train Whisper or modify recordings. Drafts may differ from the final text. If wording changes, the original is in `transcript.raw.txt` beside the recording. Use `voice_note.py --verbatim` to skip vocabulary corrections.
 
+Local Whisper Base can also use an optional `voice-hint.txt` in the same directory. Use a single short line of ordinary technical names. For recordings up to 30 seconds, CKE can recheck an unusually sparse result. If the hint includes both P3 and Ryzen, hearing both B3 and horizon also triggers a second decode. This adds latency only for suspect recordings. An alternative must pass consistency checks. When accepted, the first report remains in `whisper.first.json`. Removing the hint file disables this second decode. Sparse segments can still trigger shorter-window recovery. Use Tab to verify names before sending a command.
+
 ## Try the overlay
 
 From the LinuxUtilities checkout, use `./voice preview` for a simulated waveform without microphone access, then `./voice doctor` to check prerequisites. Use `./voice setup` if you need the local Whisper model. Model preparation downloads the engine and weights separately.

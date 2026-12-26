@@ -407,6 +407,40 @@ GITHUB_CONTEXT = re.compile(
 )
 
 
+def recognition_hint():
+    """Accept a short list of ordinary words for local decoding."""
+    folder = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home()/".config")
+    try:
+        with (folder/"linuxutilities/voice-hint.txt").open(encoding="ascii") as source:
+            raw = source.read(98)
+    except (OSError, UnicodeError):
+        return ""
+    hint = raw.strip()
+    return hint if len(raw) < 98 and len(hint.split()) <= 16 and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9 .,+'-]{0,95}", hint) else ""
+
+
+def ambiguous_hosts(text, hint):
+    def pair(words, first, second):
+        return re.search(first, words, re.I) and re.search(second, words, re.I)
+    return bool(pair(hint, r"\bP3\b", r"\bRyzen\b") and
+                pair(text, r"\bB[ -]?3\b", r"\bhorizon\b"))
+
+
+def improved_hypothesis(original, candidate, seconds, hint):
+    if not candidate or decoder_loop(candidate):
+        return False
+    count = len(candidate.split())
+    if seconds >= 10 and len(original.split()) < seconds * .5:
+        return count >= seconds * .5
+    if not ambiguous_hosts(original, hint):
+        return False
+    from difflib import SequenceMatcher
+    tokens = lambda t: re.findall(r"\w+", t.lower())
+    return bool(re.search(r"\bP3\b", candidate, re.I) and
+                re.search(r"\bRyzen\b", candidate, re.I) and
+                SequenceMatcher(None, tokens(original), tokens(candidate)).ratio() >= .7)
+
+
 def personal_vocabulary():
     folder = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home()/".config")
     path = folder/"linuxutilities/voice-vocabulary.json"
@@ -464,13 +498,20 @@ def decoder_loop(text):
 def retry_windows(audio, report, data, decode):
     """Re-decode suspect audio once. Preserve the original CKE report."""
     segments = data.get("segments") or []
-    def suspect(d):
-        return d.get("stop") == "max_tokens" or decoder_loop(d.get("transcript_text", ""))
+    def suspect(d, frames=0):
+        text = d.get("transcript_text", "")
+        # CKE segments use 16 kHz source frames. A normal EOS can still
+        # collapse a long speech segment into just one or two words.
+        sparse = frames >= 160000 and len(text.split()) * 32000 < frames
+        return sparse or d.get("stop") == "max_tokens" or decoder_loop(text)
+    def stalled(segment):
+        return suspect(segment["decoder"], segment["source_frame_consumed_end"] -
+                       segment["source_frame_start"])
     if not segments and suspect(data["decoder"]):
         with wave.open(str(audio), "rb") as wav:
             segments = [dict(source_frame_start=0, source_frame_consumed_end=wav.getnframes(),
                              decoder=data["decoder"])]
-    if not any(suspect(s["decoder"]) for s in segments):
+    if not any(stalled(s) for s in segments):
         if decoder_loop(data["decoder"]["transcript_text"]):
             raise VoiceError("Unresolved Whisper repetition. Review the recording before sending.")
         return data["decoder"]["transcript_text"]
@@ -485,7 +526,7 @@ def retry_windows(audio, report, data, decode):
                 raise VoiceError("Incomplete Whisper coverage. Review the recording.")
             cursor = end
             dec = seg["decoder"]
-            if not suspect(dec):
+            if not stalled(seg):
                 pieces.append(dec["transcript_text"].strip())
                 continue
             print(f"Whisper stalled at {start/rate:.1f}–{end/rate:.1f}s. Retrying shorter windows.", flush=True)
@@ -506,10 +547,12 @@ def retry_windows(audio, report, data, decode):
                     part.writeframes(pcm[2*lo:2*hi])
                 d = decode(sample, output)["decoder"]
                 text = d["transcript_text"].strip()
-                if not text or d.get("stop") != "eos" or suspect(d):
+                if not text or d.get("stop") != "eos" or suspect(d, hi-lo):
                     raise VoiceError(f"Whisper retry failed at {(start+lo)/rate:.1f}s. Review {audio}.")
                 pieces.append(text)
                 retries.append(dict(start=start+lo, end=start+hi, text=text))
+            if suspect({"transcript_text": " ".join(pieces[-2:])}, end-start):
+                raise VoiceError("Whisper retry still too sparse. Review the recording.")
         if cursor != src.getnframes() or not all(pieces) or decoder_loop(" ".join(pieces)):
             raise VoiceError("Uncertain Whisper recovery. Review the recording before sending.")
     result = " ".join(pieces)
@@ -521,7 +564,7 @@ def retry_windows(audio, report, data, decode):
     return result
 
 
-def transcribe(audio: Path, report: Path, cke: Path, model: str, run_dir: Path, *, verbatim: bool = False) -> str:
+def transcribe(audio: Path, report: Path, cke: Path, model: str, run_dir: Path, *, verbatim: bool = False, first_pass=None) -> str:
     if model != DEFAULT_MODEL:
         raise VoiceError("Prepared voice loop currently supports Whisper Base only")
     runner = cke / "version/v8/scripts/run_whisper_v8.py"
@@ -542,16 +585,35 @@ def transcribe(audio: Path, report: Path, cke: Path, model: str, run_dir: Path, 
     # For multi-window audio, advance from Whisper's decoded time boundaries.
     # A decoder that ends early can otherwise skip the rest of a 30-second window.
     seek_options = ["--timestamps"] if duration > 30 else []
-    def decode(sample, output):
+    def decode(sample, output, hint=""):
         run_checked([str(python), str(runner), "run",
                      "--encoder-run-dir", str(encoder), "--decoder-run-dir", str(decoder),
                      "--wav", str(sample), "--language", "en", "--task", "transcribe",
-                     *(seek_options if sample == audio else []), "--max-tokens", "224", "--output", str(output)],
+                     *(seek_options if sample == audio else []),
+                     *(["--vocabulary-hint=" + hint] if hint else []), "--max-tokens", "224", "--output", str(output)],
                     timeout=max(600, math.ceil(duration * 3) + 120))
         return json.loads(output.read_text(encoding="utf-8"))
 
     try:
-        data = decode(audio, report)
+        data = first_pass if first_pass is not None else decode(audio, report)
+        original = data["decoder"]["transcript_text"].strip()
+        hint = recognition_hint()
+        sparse = 10 <= duration and len(original.split()) < .5 * duration
+        if (hint and 0 < duration <= 30 and (sparse or ambiguous_hosts(original, hint))
+                and b"--vocabulary-hint" in runner.read_bytes()):
+            candidate = report.with_suffix(".candidate.json")
+            try:
+                alternative = decode(audio, candidate, hint)
+                dec = alternative["decoder"]
+                if dec.get("stop") == "eos" and improved_hypothesis(
+                        original, dec["transcript_text"].strip(), duration, hint):
+                    report.with_suffix(".first.json").write_bytes(report.read_bytes())
+                    candidate.replace(report)
+                    data = alternative
+            except (VoiceError, ValueError, KeyError, subprocess.TimeoutExpired):
+                pass  # The original decode still goes through the normal checks.
+            finally:
+                candidate.unlink(missing_ok=True)
         transcript = retry_windows(audio, report, data, decode)
     except (OSError, ValueError, KeyError, TypeError, EOFError, wave.Error) as exc:
         raise VoiceError("CKE produced no readable transcript report") from exc
