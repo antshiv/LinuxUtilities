@@ -623,6 +623,15 @@ def transcribe(audio: Path, report: Path, cke: Path, model: str, run_dir: Path, 
     return raw if verbatim else technical_dictation(raw)
 
 
+def local_final(audio, report, cke, run_dir, live_text=None, *, verbatim=False):
+    """Shared by Start+V and offline replays. No delivery or clipboard access."""
+    if live_text and not ambiguous_hosts(live_text, recognition_hint()):
+        return live_text if verbatim else technical_dictation(live_text)
+    first = json.loads(report.read_text()) if live_text else None
+    return transcribe(audio, report, cke, DEFAULT_MODEL, run_dir,
+                      verbatim=verbatim, first_pass=first)
+
+
 def parse_thread_id(events: str) -> str | None:
     for line in events.splitlines():
         try:

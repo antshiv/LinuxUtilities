@@ -18,7 +18,7 @@ import wave
 import time
 from datetime import datetime
 
-from voice_agent import ambiguous_hosts, recognition_hint
+from voice_agent import local_final
 from voice_agent import DEFAULT_CKE, DEFAULT_MODEL, DEFAULT_RUN_DIR, VoiceError, record_audio, sony_audio_status, technical_dictation, transcribe, tone
 from voice_live import LiveNote, atomic
 from voice_ryzen import MODELS
@@ -462,9 +462,9 @@ def main() -> int:
                 if live:
                     live.close()
         print(f"Saved audio: {audio}", flush=True)
-        if live_text and not (server or remote_model) and ambiguous_hosts(live_text, recognition_hint()):
-            transcript = transcribe(audio, report, args.cke, DEFAULT_MODEL, args.run_dir,
-                                    verbatim=args.verbatim, first_pass=json.loads(report.read_text()))
+        if live_text and not (server or remote_model):
+            transcript = local_final(audio, report, args.cke, args.run_dir, live_text,
+                                     verbatim=args.verbatim)
         elif live_text:
             transcript = live_text if args.verbatim else technical_dictation(live_text)
         else:

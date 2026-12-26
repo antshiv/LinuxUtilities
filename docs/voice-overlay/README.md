@@ -66,3 +66,13 @@ The package does not change your window manager. Picom is optional. Without a co
 ## Verification
 
 Run `/usr/bin/python3 -m unittest discover -s tests -p 'voice*test.py'`. The overlay tests use simulated key events, mocked delivery and temporary documents. For a desktop smoke test, use a disposable X11 session, its own XDG runtime directory **before starting the session bus**, and a disposable Firefox profile. Test Enter auto-repeat, cancellation, a changed field and a changed pane before trying a real agent. Inspect saved transcripts on a delivery error before retrying.
+
+## ASR regression checks
+
+Run `/usr/bin/python3 scripts/asr_benchmark.py` for the public cases or add `--private` for a personal suite. Use `--mode batch` or `--mode live` to isolate a path. Both run by default. The default engine is `~/.local/share/voice-cke/current`. For a kit installed by `./voice setup`, pass `--engine ~/.local/share/linuxutilities/voice/cke --run-dir ~/.local/share/linuxutilities/voice/run`.
+
+The benchmark feeds a growing WAV to the live worker at recording speed, then runs the same finalization as Start+V. It also decodes each complete recording independently. It never opens a microphone or sends text. The public suite uses fixed eSpeak NG 1.51 recordings (en-us, 145 words per minute, mono PCM16 resampled to 16 kHz). The reference sentences are the synthesis input. Baselines are measured Whisper Base outputs. A changed recording, a higher word error count on any reference, a missing required phrase, a collapsed result, an unexpected live fallback or a missing preview on a clip of four seconds or longer fails the run. Timing is reported separately because machine load varies.
+
+The GitHub workflow uses only the public fixtures in `tests/asr`. It runs on voice changes, manual dispatch and daily at 10:17 UTC on the default branch. Download `asr-public-metrics` or inspect `build/asr-public.json`. The workflow pins CKE and Whisper weights. To update the baseline, inspect changed words against the reference before editing the baseline. Never replace a reference with decoder output.
+
+Keep personal recordings outside the repository. The local manifest is `~/.local/share/linuxutilities/asr-benchmark/cases.json`. Use the public schema with absolute audio paths. Each case needs an ID, WAV SHA-256, and baseline transcript. If a human has checked the spoken words, add a `reference`. Otherwise specify `required` phrases and/or a `min_words` floor. For those cases the report measures changes and checks the anchors without claiming a word error rate. The private report is `latest.json` in the same folder. Reports omit transcripts. Never commit the personal manifest or audio.
