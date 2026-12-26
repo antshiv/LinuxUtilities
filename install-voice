@@ -55,7 +55,7 @@ install -m755 voice "$app/voice"
 sed -i '1c#!/usr/bin/python3' "$app/voice"
 ln -s ../lib/cke-voice/voice "$root/usr/bin/cke-voice"
 install -m644 scripts/voice_{agent,cadence,document,kokoro,player,overlay,route,paste,http,live,models,note,picker,ryzen,send_pane,shortcut,speech,split,terminator_targets}.py \
-    scripts/{agent_reply_ledger,agent_summary_inbox,cke_summary_reader,summary_script_player,terminal_speech_player,terminator_pane_titles}.py \
+    scripts/{whisper_live_v8,agent_reply_ledger,agent_summary_inbox,cke_summary_reader,summary_script_player,terminal_speech_player,terminator_pane_titles}.py \
     scripts/summary_player.lua "$app/scripts/"
 install -m755 scripts/{audio_bt_profile,test_terminator_send}.sh "$app/scripts/"
 install -m644 assets/summary_script_player.html "$app/assets/"

@@ -49,7 +49,7 @@ def read_pcm(path, start, final):
         return b""
 
 
-def boundary(pcm, final, previous, fast=False):
+def boundary(pcm, final, previous, fast=False, *, recover=False):
     """Prefer a quiet valley after 12s. A preview never advances the cursor."""
     import numpy as np
     frames = len(pcm)//2
@@ -78,6 +78,13 @@ def boundary(pcm, final, previous, fast=False):
         energies = np.convolve(power, np.ones(6)/6, 'valid')
         best = start + int(energies[start:].argmin())
         if energies[best] > 230**2:
+            if recover:
+                # Prefer the CKE module on the worker path. Ship the same helper
+                # alongside this script for older verified CKE installations.
+                from whisper_live_v8 import live_pause_block
+                cut = live_pause_block(power, at_limit=True)
+                if cut is not None:
+                    return cut * BLOCK, True
             raise ValueError("No safe speech boundary")
         return (best+3)*BLOCK, True
     if frames-previous < minimum or not np.any(~quiet[previous//BLOCK:]):
@@ -93,7 +100,7 @@ def atomic(path, obj):
     tmp.replace(path)
 
 
-def stream(audio, work, decode, finished, fast=False):
+def stream(audio, work, decode, finished, fast=False, *, recover=False):
     start = previous = 0
     parts = []
     while True:
@@ -101,7 +108,7 @@ def stream(audio, work, decode, finished, fast=False):
         pcm = read_pcm(audio, start, final)
         if not pcm and final:
             break
-        frames, commit = boundary(pcm, final, previous, fast)
+        frames, commit = boundary(pcm, final, previous, fast, recover=recover)
         if not frames:
             time.sleep(.15)
             continue
@@ -114,6 +121,11 @@ def stream(audio, work, decode, finished, fast=False):
         if commit:
             if not text or dec["stop"] != "eos":
                 raise ValueError("Uncertain segment")
+            # A premature EOS can look valid even when a long speech window
+            # produced just a few words. Recheck via the original WAV instead
+            # of delivering an apparently complete but sparse English note.
+            if recover and frames >= 10 * RATE and len(text.split()) * 2 * RATE < frames:
+                raise ValueError("Sparse local transcript")
             parts.append(dict(source_frame_start=start, source_frame_consumed_end=start+frames,
                               encoder=enc, decoder=dec))
             start += frames
@@ -177,10 +189,21 @@ def worker(cke, run, audio, work, model="", revision=""):
     try:
         for role, folder in [("encoder", enc), ("decoder", dec)]:
             workers.append(runner._PersistentWorker(role, folder, env, 60))
-        result = stream(audio, work, decode, finished)
+        result = stream(audio, work, decode, finished, recover=True)
         atomic(work/"complete.json", result)
     finally:
         runner._close_persistent_workers(workers)
+
+
+# Persist only fixed categories. Worker exceptions may include private text.
+FAILURES = {
+    "No safe speech boundary": "no_safe_boundary",
+    "No speech detected": "no_speech",
+    "Sparse local transcript": "sparse_transcript",
+    "Uncertain segment": "uncertain_segment",
+    "Incomplete capture": "incomplete_capture",
+    "Truncated audio": "truncated_audio",
+}
 
 
 class LiveNote:
@@ -229,6 +252,12 @@ class LiveNote:
             self.process.communicate(input=b"finish\n", timeout=220 if self.extended else 18)
             if self.process.returncode:
                 self.failure_reason = "worker_exit_" + str(self.process.returncode)
+                try:
+                    reason = (self.work/"failure.txt").read_text()
+                    if reason in FAILURES.values():
+                        self.failure_reason = reason
+                except (OSError, UnicodeError):
+                    pass
                 return None
             result = json.loads((self.work/"complete.json").read_text())
             text = result["decoder"]["transcript_text"].strip()
@@ -262,4 +291,10 @@ class LiveNote:
 
 
 if __name__ == "__main__":
-    worker(*map(Path, sys.argv[1:5]), *sys.argv[5:])
+    try:
+        worker(*map(Path, sys.argv[1:5]), *sys.argv[5:])
+    except ValueError as exc:
+        reason = FAILURES.get(str(exc))
+        if reason:
+            (Path(sys.argv[4])/"failure.txt").write_text(reason)
+        raise
