@@ -52,10 +52,14 @@ class LiveTest(unittest.TestCase):
             audio = work/"input.wav"
             wav(audio, pcm)
             seen = []
+            # Even a clean EOS can omit the beginning of a noisy segment.
+            with self.assertRaisesRegex(ValueError, "Sparse local transcript"):
+                live.stream(audio, work, lambda _: ({}, dict(
+                    transcript_text="word " * 15, stop="eos")), lambda: True, recover=True)
             def decode(path):
                 with wave.open(str(path)) as w:
                     seen.append(w.readframes(w.getnframes()))
-                return {}, dict(transcript_text="one two three four five six seven eight", stop="eos")
+                return {}, dict(transcript_text="word " * 24, stop="eos")
             result = live.stream(audio, work, decode, lambda: True, recover=True)
             self.assertEqual(len(seen), 2)
             self.assertEqual(b"".join(seen), pcm)

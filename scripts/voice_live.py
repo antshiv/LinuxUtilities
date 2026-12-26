@@ -124,8 +124,12 @@ def stream(audio, work, decode, finished, fast=False, *, recover=False):
             # A premature EOS can look valid even when a long speech window
             # produced just a few words. Recheck via the original WAV instead
             # of delivering an apparently complete but sparse English note.
-            if recover and frames >= 10 * RATE and len(text.split()) * 2 * RATE < frames:
-                raise ValueError("Sparse local transcript")
+            if recover and frames >= 10 * RATE:
+                # A long nonterminal split deserves extra scrutiny. A slow
+                # speaker may incur a batch retry, never a discarded recording.
+                minimum_wps = 1.25 if frames < len(pcm) // 2 else 0.5
+                if len(text.split()) < minimum_wps * frames / RATE:
+                    raise ValueError("Sparse local transcript")
             parts.append(dict(source_frame_start=start, source_frame_consumed_end=start+frames,
                               encoder=enc, decoder=dec))
             start += frames
