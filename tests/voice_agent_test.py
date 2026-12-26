@@ -21,6 +21,27 @@ SPEC.loader.exec_module(voice_agent)
 
 
 class VoiceAgentTest(unittest.TestCase):
+    def test_technical_names_preserve_literal_and_ambiguous_text(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, XDG_CONFIG_HOME=root):
+            normalize = voice_agent.technical_dictation
+            self.assertEqual(normalize("whisper base, sea kernel engine, c k e, get hub, prs, quantization"),
+                             "Whisper Base, C-Kernel-Engine, CKE, GitHub, PRs, quantization")
+            for text in ("second engine", "get hub bearings", "cke serve --cke", "/tmp/cke",
+                         "https://github.com/cke/prs", "`git hub`", "cke.py", "my-cke"):
+                self.assertEqual(normalize(text), text)
+
+    def test_optional_local_vocabulary(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, XDG_CONFIG_HOME=root):
+            folder = Path(root)/"linuxutilities"
+            folder.mkdir()
+            vocab = folder/"voice-vocabulary.json"
+            vocab.write_text(json.dumps({"seek unl": "short", "seek unl engine": "C-Kernel-Engine",
+                                         "unsafe": "$(id)", "invalid": 4}))
+            self.assertEqual(voice_agent.technical_dictation("Seek Unl Engine unsafe invalid"),
+                             "C-Kernel-Engine unsafe invalid")
+            vocab.write_text("{")
+            self.assertEqual(voice_agent.technical_dictation("seek unl engine"), "seek unl engine")
+
     def test_microphone_label_resolves_named_and_numeric_sources(self):
         name = "alsa_input.example.source"
         sources = f"Source #11\n\tName: {name}\n\tDescription: Digital Microphone\n"

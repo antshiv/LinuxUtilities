@@ -394,13 +394,58 @@ PR_SUBJECT = re.compile(
 )
 
 
+# Spoken forms only. Keep command arguments, paths, links and identifiers literal.
+LITERAL = re.compile(
+    r"(`[^`]*`|(?:https?://|www\.)\S+|(?<!\S)\S*[/@]\S+|"
+    r"(?<!\w)--?[a-zA-Z]\S*|(?<![\w.-])[\w.-]+\.[a-zA-Z]{2,}\b|"
+    r"\bcke(?=\s+(?:--?\w|run\b|serve\b|build\b|setup\b|doctor\b)))"
+)
+ENGINE = re.compile(r"\b(?:c|sea|see)[ -]+(?:kernel|colonel)[ -]+engine\b", re.I)
+GITHUB_CONTEXT = re.compile(
+    r"\b(?:git|repos?|repository|commits?|push|pull requests?|prs?|branches|merge|issues?|copilot|cke)\b",
+    re.I,
+)
+
+
+def personal_vocabulary():
+    folder = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home()/".config")
+    path = folder/"linuxutilities/voice-vocabulary.json"
+    try:
+        with path.open(encoding="utf-8") as source:
+            raw = source.read(65537)
+            if len(raw) > 65536:
+                return {}
+            entries = json.loads(raw)
+    except (OSError, ValueError, RecursionError):
+        return {}
+    if not isinstance(entries, dict) or len(entries) > 256:
+        return {}
+    # No executable substitutions, shell punctuation, newlines or user regexes.
+    return {key.lower(): value for key, value in entries.items()
+            if all(isinstance(word, str) and re.fullmatch(r"[\w][\w .+'-]{0,95}", word)
+                   for word in (key, value))}
+
+
 def technical_dictation(text: str) -> str:
-    # Leave code spans literal when a transcript already contains markup.
-    parts = re.split(r"(`[^`]*`)", text)
+    aliases = personal_vocabulary()
+    custom = None
+    if aliases:
+        choices = "|".join(map(re.escape, sorted(aliases, key=len, reverse=True)))
+        custom = re.compile(r"(?<![\w-])(?:" + choices + r")(?![\w-])", re.I)
+    parts = LITERAL.split(text)
     for i in range(0, len(parts), 2):
-        words = re.sub(r"\bp[ .]+r(?:[ .]+)?s\b", "PRs", parts[i], flags=re.I)
+        words = parts[i]
+        if custom:
+            words = custom.sub(lambda m: aliases.get(m[0].lower(), m[0]), words)
+        words = ENGINE.sub("C-Kernel-Engine", words)
+        words = re.sub(r"(?<![\w-])c[ .-]*k[ .-]*e(?![\w-])", "CKE", words, flags=re.I)
+        words = re.sub(r"\bwhisper[ -]+base\b", "Whisper Base", words, flags=re.I)
+        words = re.sub(r"\bp[ .]+r(?:[ .]+)?s\b", "PRs", words, flags=re.I)
         words = re.sub(r"\bp[ .]+r\b", "PR", words, flags=re.I)
-        words = re.sub(r"\bgit[ -]+hub\b", "GitHub", words, flags=re.I)
+        words = re.sub(r"\bgit[ -]*hub\b", "GitHub", words, flags=re.I)
+        words = re.sub(r"\bget[ -]hub\b", lambda m: "GitHub" if GITHUB_CONTEXT.search(
+            words[max(0, m.start()-60):m.end()+60]) else m[0], words, flags=re.I)
+        words = re.sub(r"\bprs\b", "PRs", words)
         words = PR_OBJECT.sub(r"\g<lead>PRs", words)
         parts[i] = PR_SUBJECT.sub(r"\g<lead>PRs", words)
     return "".join(parts)

@@ -79,7 +79,9 @@ def boundary(pcm, final, previous, fast=False, *, recover=False):
         energies = np.convolve(power, np.ones(6)/6, 'valid')
         best = start + int(energies[start:].argmin())
         if energies[best] > 230**2:
-            if recover:
+            # Relative silence can still contain speech. Default to the
+            # full timestamp decoder when the original safety check fails.
+            if recover and os.environ.get("VOICE_RELATIVE_PAUSES") == "1":
                 # Prefer the CKE module on the worker path. Ship the same helper
                 # alongside this script for older verified CKE installations.
                 from whisper_live_v8 import live_pause_block

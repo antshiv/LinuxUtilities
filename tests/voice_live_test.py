@@ -37,6 +37,16 @@ class LiveTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             live.boundary(sound(28), False, 0)
 
+    @patch.dict("os.environ", VOICE_RELATIVE_PAUSES="")
+    def test_noisy_window_defers_to_timestamp_decode_even_with_fast_drafts(self):
+        import numpy as np
+        samples = np.full(live.LIMIT, 11000, dtype="<i2")
+        samples[15*live.RATE:16*live.RATE] = 900
+        for stopped in (True, False):
+            with self.assertRaisesRegex(ValueError, "No safe speech boundary"):
+                live.boundary(samples.tobytes(), stopped, live.RATE, recover=True)
+
+    @patch.dict("os.environ", VOICE_RELATIVE_PAUSES="1")
     def test_loud_pause_recovery_is_opt_in_and_preserves_all_audio(self):
         import numpy as np
         # Background RMS 900 exceeds the legacy absolute ceiling.

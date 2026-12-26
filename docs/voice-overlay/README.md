@@ -10,6 +10,12 @@ The local encoder and decoder stay in memory for three idle minutes after dictat
 
 Remote models, the HTTP service and batch transcription keep their existing behavior. Check the recording’s `asr.json` under `~/VoiceNotes` for `finish_seconds` and `fallback_reason`. This measures work after recording ends, before delivery to the target.
 
+For local Whisper Base, an unsafe split at the 28-second limit sends the recording through the full decoder on stop. Recordings longer than 30 seconds use timestamp seeking. This can take longer. The experimental relative-volume split requires `VOICE_RELATIVE_PAUSES=1`.
+
+## Personal vocabulary
+
+The final text can use a local dictionary in `~/.config/linuxutilities/voice-vocabulary.json` (or under `$XDG_CONFIG_HOME`). For example, `{"seek unl engine": "C-Kernel-Engine"}` replaces a spoken name regardless of capitalization. Longer matches take priority. The dictionary does not train Whisper or modify recordings. Drafts may differ from the final text. If wording changes, the original is in `transcript.raw.txt` beside the recording. Use `voice_note.py --verbatim` to skip vocabulary corrections.
+
 ## Try the overlay
 
 From the LinuxUtilities checkout, use `./voice preview` for a simulated waveform without microphone access, then `./voice doctor` to check prerequisites. Use `./voice setup` if you need the local Whisper model. Model preparation downloads the engine and weights separately.

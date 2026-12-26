@@ -287,7 +287,7 @@ def main() -> int:
     parser.add_argument("--submit", action="store_true", help="Legacy behavior: SEND also submits; Enter always submits")
     parser.add_argument("--live", action=argparse.BooleanOptionalAction,
                         help="Show provisional local Whisper results during a terminal note")
-    parser.add_argument("--verbatim", action="store_true", help="Use the original Whisper wording without Git vocabulary corrections")
+    parser.add_argument("--verbatim", action="store_true", help="Use the original Whisper wording without technical vocabulary corrections")
     parser.add_argument("--narrate", action="store_true", help="Save a long narration locally until you press Enter")
     parser.add_argument("--max-seconds", type=int, help="Microphone recording limit, positive seconds (default: until Enter)")
     parser.add_argument("--cke", type=Path, default=DEFAULT_CKE)
@@ -492,7 +492,7 @@ def main() -> int:
         if raw != transcript:
             raw_path = note_dir / "transcript.raw.txt"
             raw_path.write_text(raw + "\n", encoding="utf-8")
-            print(f"Git vocabulary adjusted. Original wording: {raw_path}", flush=True)
+            print(f"Technical vocabulary adjusted. Original wording: {raw_path}", flush=True)
         if not args.narrate:
             print(f"\nTranscript:\n{transcript}\n", flush=True)
         print(f"Saved transcript: {transcript_path}")
