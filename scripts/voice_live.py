@@ -2,7 +2,6 @@
 """One CKE ASR session per note. Only completed audio can become a message."""
 from __future__ import annotations
 
-import argparse
 import json
 import os
 from pathlib import Path
@@ -56,6 +55,8 @@ def boundary(pcm, final, previous, fast=False, *, recover=False):
     if final and frames < LIMIT:
         return frames, True
     minimum = (2 if fast else 3)*RATE
+    if recover:
+        minimum = RATE * 6 // 5 if not previous else 5 * RATE
     if frames < minimum:
         return 0, False
     samples = np.frombuffer(pcm, dtype="<i2", count=frames//BLOCK*BLOCK).astype(float)
@@ -89,7 +90,7 @@ def boundary(pcm, final, previous, fast=False, *, recover=False):
         return (best+3)*BLOCK, True
     if frames-previous < minimum or not np.any(~quiet[previous//BLOCK:]):
         return 0, False
-    if fast or frames-previous >= (4 if previous == 0 else 5)*RATE or quiet[-14:].all():
+    if recover or fast or frames-previous >= (4 if previous == 0 else 5)*RATE or quiet[-14:].all():
         return frames, False
     return 0, False
 
@@ -103,20 +104,38 @@ def atomic(path, obj):
 def stream(audio, work, decode, finished, fast=False, *, recover=False):
     start = previous = 0
     parts = []
+    cached = None
+    next_draft = 0
     while True:
         final = finished()
         pcm = read_pcm(audio, start, final)
         if not pcm and final:
             break
         frames, commit = boundary(pcm, final, previous, fast, recover=recover)
-        if not frames:
-            time.sleep(.15)
+        if not frames or (recover and not commit and time.monotonic() < next_draft):
+            time.sleep(.06 if recover else .15)
             continue
+        # Drafts are display-only. Bound their cost even during long speech.
+        # A stop arriving during scheduling takes priority over another draft.
+        if recover and not commit and finished():
+            continue
+        offset = max(0, frames - 5*RATE) if recover and not commit else 0
         sample = work/"window.wav"
-        with wave.open(str(sample), "wb") as wav:
-            wav.setparams((1, 2, RATE, 0, "NONE", ""))
-            wav.writeframes(pcm[:2*frames])
-        enc, dec = decode(sample)
+        window = pcm[2*offset:2*frames]
+        if commit and cached is not None and (start, window) == cached[:2]:
+            # Only reuse a full, byte-identical window. Apply every normal
+            # final check below. A partial draft is never a final result.
+            enc, dec = cached[2:]
+        else:
+            with wave.open(str(sample), "wb") as wav:
+                wav.setparams((1, 2, RATE, 0, "NONE", ""))
+                wav.writeframes(window)
+            enc, dec = decode(sample)
+        cached = (start, window, enc, dec) if recover and not commit and not offset else None
+        # Don't start a second long draft just as a full window finishes.
+        # Boundary detection and the stop signal always bypass this cooldown.
+        if recover and commit:
+            next_draft = time.monotonic() + 3
         text = dec["transcript_text"].strip()
         if commit:
             if not text or dec["stop"] != "eos":
@@ -179,24 +198,10 @@ def worker(cke, run, audio, work, model="", revision=""):
         result["model"] = voice_ryzen.MODELS[model]
         atomic(work/"complete.json", result)
         return
-    sys.path.insert(0, str(cke/"version/v8/scripts"))
-    import run_whisper_v8 as runner
-    enc, dec = run/"encoder", run/"decoder"
-    env = runner._worker_environment(json.loads((enc/"config.json").read_text()))
-    workers = []
-    def decode(path):
-        return runner._run_segment(
-            argparse.Namespace(language="en", task="transcribe", max_tokens=224, timestamps=False),
-            common=[], encoder_dir=enc, decoder_dir=dec, wav_path=path, temp=work,
-            index=0, window_start_frame=0, worker_env=env, full_features=None,
-            frontend_report=None, encoder_worker=workers[0], decoder_worker=workers[1])
-    try:
-        for role, folder in [("encoder", enc), ("decoder", dec)]:
-            workers.append(runner._PersistentWorker(role, folder, env, 60))
+    from voice_warm import decoder
+    with decoder(cke, run, work) as decode:
         result = stream(audio, work, decode, finished, recover=True)
         atomic(work/"complete.json", result)
-    finally:
-        runner._close_persistent_workers(workers)
 
 
 # Persist only fixed categories. Worker exceptions may include private text.

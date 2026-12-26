@@ -2,6 +2,14 @@
 
 The overlay runs on the desktop user’s Linux session. AwesomeWM supplies the shortcut. GTK 3 and Cairo draw the card. CKE Whisper Base transcribes locally by default. [View the running preview](preview.png) or compare the [design concepts](design.md).
 
+## Local Whisper latency
+
+Super+V requests the first draft after about 1.2 seconds of captured audio. It takes additional time to recognize the words. Later previews use at most five seconds of recent speech. Earlier text may scroll out of the preview. The final transcript still uses the full recording and must pass the normal segment checks. Only a byte-identical full window can reuse its draft decode.
+
+The local encoder and decoder stay in memory for three idle minutes after dictation. They process recorded audio and do not open the microphone themselves. A private per-user Unix socket carries audio windows from the recorder. No network port is opened. If that connection fails, the current window can still run in isolated workers. To disable worker reuse, set `VOICE_KEEP_WARM=0` in the launcher environment before starting dictation. The desktop session must inherit the setting for Super+V.
+
+Remote models, the HTTP service and batch transcription keep their existing behavior. Check the recording’s `asr.json` under `~/VoiceNotes` for `finish_seconds` and `fallback_reason`. This measures work after recording ends, before delivery to the target.
+
 ## Try the overlay
 
 From the LinuxUtilities checkout, use `./voice preview` for a simulated waveform without microphone access, then `./voice doctor` to check prerequisites. Use `./voice setup` if you need the local Whisper model. Model preparation downloads the engine and weights separately.
