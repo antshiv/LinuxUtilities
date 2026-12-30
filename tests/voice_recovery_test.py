@@ -27,6 +27,20 @@ class Recovery(unittest.TestCase):
                             (16000, 48000, "CK-E, "*48, "max_tokens"),
                             (48000, 64000, "end", "eos")]]
 
+    def test_single_word_after_long_speech_is_rechecked_even_on_eos(self):
+        with wave.open(str(self.audio), "wb") as wav:
+            wav.setparams((1, 2, 16000, 0, "NONE", ""))
+            wav.writeframes(b"\x10\x01"*16000*24)
+        data = dict(segments=[dict(source_frame_start=0, source_frame_consumed_end=24*16000,
+                                   decoder=dict(transcript_text="the", stop="eos"))])
+        bad = Mock(return_value=dict(decoder=dict(transcript_text="the", stop="eos")))
+        with self.assertRaises(agent.VoiceError):
+            agent.retry_windows(self.audio, self.report, data, bad)
+        self.assertFalse(self.report.with_suffix(".retry.json").exists())
+        good = Mock(return_value=dict(decoder=dict(transcript_text="one two three four five six seven eight", stop="eos")))
+        self.assertEqual(len(agent.retry_windows(self.audio, self.report, data, good).split()), 16)
+        self.assertEqual(good.call_count, 2)
+
     def test_only_bad_interval_retried_without_frame_loss(self):
         frames = []
         def decode(path, _):

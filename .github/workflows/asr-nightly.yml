@@ -1,0 +1,51 @@
+name: ASR nightly
+on:
+  schedule:
+    - cron: '17 10 * * *'
+  workflow_dispatch:
+  push:
+    branches: [asr-nightly, main]
+    paths: ['voice', 'scripts/voice_*.py', 'scripts/whisper*.py', 'scripts/asr_benchmark.py', 'tests/asr/**', 'tests/asr_benchmark_test.py', '.github/workflows/asr-nightly.yml']
+  pull_request:
+    paths: ['voice', 'scripts/voice_*.py', 'scripts/whisper*.py', 'scripts/asr_benchmark.py', 'tests/asr/**', 'tests/asr_benchmark_test.py', '.github/workflows/asr-nightly.yml']
+permissions:
+  contents: read
+concurrency:
+  group: asr-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  whisper:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      VOICE_HOME: ${{ github.workspace }}/.runtime
+      VOICE_WHISPER_REVISION: e37978b90ca9030d5170a5c07aadb050351a65bb
+      OMP_NUM_THREADS: '3'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: C-Kernel-Engine/C-Kernel-Engine
+          ref: 13100d6ace2b1fc21c3a00e1563edfcfccb75009
+          path: .runtime/cke
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Check scoring and prepare pinned local Whisper Base
+        run: |
+          python -m unittest discover -s tests -p 'asr*_test.py'
+          # Prepare the local decoder only. Desktop setup also upgrades the HTTP server.
+          python -c "import runpy; runpy.run_path('voice')['prepare']('whisper')"
+      - name: Replay synthetic speech through batch and live paths
+        run: |
+          "$VOICE_HOME/cke/.venv/bin/python" scripts/asr_benchmark.py \
+            --engine "$VOICE_HOME/cke" --run-dir "$VOICE_HOME/run"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: asr-public-metrics
+          path: build/asr-public.json
+          if-no-files-found: warn

@@ -1,0 +1,36 @@
+[
+  {
+    "id": "calendar",
+    "audio": "calendar.wav",
+    "sha256": "489f97278bea56fd07a45c4fa19f582434cf2a59d92cc504630bcc1390299a08",
+    "baseline": "Please open the calendar and check my notes for tomorrow morning.",
+    "reference": "Please open the calendar and check my notes for tomorrow morning.",
+    "required": [
+      "calendar",
+      "tomorrow"
+    ]
+  },
+  {
+    "id": "server",
+    "audio": "server.wav",
+    "sha256": "4bbd3bfa29db519037750391725cb68837304687586914ff3ece605d14bf2c64",
+    "baseline": "Please check the status of the server and read the last three lines on the report.",
+    "reference": "Please check the status of the server and read the last three lines of the report.",
+    "required": [
+      "server",
+      "report"
+    ]
+  },
+  {
+    "id": "long",
+    "audio": "long.wav",
+    "sha256": "aff28bb2a84b0f72f0894b95fbb2b518cbb9a1234790d60ae15251d58bbff5be",
+    "baseline": "Please open the calendar and check my notes for tomorrow morning. There is a meeting at 10 and another one after lunch. Before the meeting I need to review the report and send a message to the team. Please check the status of the server and read the last three lines of the report. When that is finished, open the terminal and show me the list of files. At the end of the day I would like to save my work and take a short break. Please remind me to drink some water and look out of the window for a minute.",
+    "reference": "Please open the calendar and check my notes for tomorrow morning. There is a meeting at ten and another one after lunch. Before the meeting I need to review the report and send a message to the team. Please check the status of the server and read the last three lines of the report. When that is finished, open the terminal and show me the list of files. At the end of the day I would like to save my work and take a short break.\nPlease remind me to drink some water and look out of the window for a minute.",
+    "required": [
+      "calendar",
+      "terminal",
+      "water"
+    ]
+  }
+]

@@ -335,7 +335,8 @@ def paint(c, label, status, phrase, action, bars, panel):
     c.set_source_rgb(*((0.1, 0.94, 0.7) if status == "Listening" else (1, 0.74, 0.3)))
     c.arc(587, 35, 5, 0, math.tau)
     c.fill()
-    text(603, 24, status, 17, 135)
+    drafting = status == "Listening" and panel.models[panel.model][0] == ""
+    text(603, 24, "Live draft" if drafting else status, 17, 135)
     show_tts = panel.tts_available and status != "Models"
     if show_tts:
         box(c, 550, 78, 176, 34, 10)
@@ -612,7 +613,9 @@ class Overlay:
             if self.held and self.status == "Listening":
                 self.review = key == Gdk.KEY_Tab
                 self.status = "Finishing"
-                self.deadline = time.monotonic() + 180
+                now = time.monotonic()
+                # A long full-file decode can outlast the old fixed cutoff.
+                self.deadline = now + max(180, 3 * (now - self.started) + 150)
                 try:
                     self.worker.stdin.write(b"\n")
                     self.worker.stdin.close()

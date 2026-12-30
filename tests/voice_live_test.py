@@ -37,6 +37,65 @@ class LiveTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             live.boundary(sound(28), False, 0)
 
+    @patch.dict("os.environ", VOICE_RELATIVE_PAUSES="")
+    def test_noisy_window_defers_to_timestamp_decode_even_with_fast_drafts(self):
+        import numpy as np
+        samples = np.full(live.LIMIT, 11000, dtype="<i2")
+        samples[15*live.RATE:16*live.RATE] = 900
+        for stopped in (True, False):
+            with self.assertRaisesRegex(ValueError, "No safe speech boundary"):
+                live.boundary(samples.tobytes(), stopped, live.RATE, recover=True)
+
+    @patch.dict("os.environ", VOICE_RELATIVE_PAUSES="1")
+    def test_loud_pause_recovery_is_opt_in_and_preserves_all_audio(self):
+        import numpy as np
+        # Background RMS 900 exceeds the legacy absolute ceiling.
+        samples = np.full(30 * live.RATE, 11000, dtype="<i2")
+        samples[15*live.RATE:16*live.RATE] = 900
+        pcm = samples.tobytes()
+        with self.assertRaisesRegex(ValueError, "No safe speech boundary"):
+            live.boundary(pcm[:2*live.LIMIT], False, 0)
+        with self.assertRaisesRegex(ValueError, "No safe speech boundary"):
+            live.boundary(sound(28), False, 0, recover=True)
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            audio = work/"input.wav"
+            wav(audio, pcm)
+            seen = []
+            # Even a clean EOS can omit the beginning of a noisy segment.
+            with self.assertRaisesRegex(ValueError, "Sparse local transcript"):
+                live.stream(audio, work, lambda _: ({}, dict(
+                    transcript_text="word " * 15, stop="eos")), lambda: True, recover=True)
+            def decode(path):
+                with wave.open(str(path)) as w:
+                    seen.append(w.readframes(w.getnframes()))
+                return {}, dict(transcript_text="word " * 24, stop="eos")
+            result = live.stream(audio, work, decode, lambda: True, recover=True)
+            self.assertEqual(len(seen), 2)
+            self.assertEqual(b"".join(seen), pcm)
+            self.assertEqual(result["source_frames"], len(samples))
+
+    def test_premature_eos_cannot_deliver_sparse_local_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            audio = work/"input.wav"
+            wav(audio, sound(24))
+            with self.assertRaisesRegex(ValueError, "Sparse local transcript"):
+                live.stream(audio, work, lambda _: ({}, dict(
+                    transcript_text="only three words", stop="eos")), lambda: True, recover=True)
+            self.assertFalse((work/"complete.json").exists())
+
+    def test_worker_failure_only_reports_known_categories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            session = Mock(process=Mock(returncode=1), work=work)
+            for reason, expected in (("no_safe_boundary", "no_safe_boundary"),
+                                     ("sensitive details", "worker_exit_1")):
+                (work/"failure.txt").write_text(reason)
+                self.assertIsNone(live.LiveNote.finish(session, work/"report.json"))
+                self.assertEqual(session.failure_reason, expected)
+                self.assertFalse((work/"report.json").exists())
+
     def test_no_partial_text_or_lost_samples(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)

@@ -18,6 +18,7 @@ import wave
 import time
 from datetime import datetime
 
+from voice_agent import local_final
 from voice_agent import DEFAULT_CKE, DEFAULT_MODEL, DEFAULT_RUN_DIR, VoiceError, record_audio, sony_audio_status, technical_dictation, transcribe, tone
 from voice_live import LiveNote, atomic
 from voice_ryzen import MODELS
@@ -287,7 +288,7 @@ def main() -> int:
     parser.add_argument("--submit", action="store_true", help="Legacy behavior: SEND also submits; Enter always submits")
     parser.add_argument("--live", action=argparse.BooleanOptionalAction,
                         help="Show provisional local Whisper results during a terminal note")
-    parser.add_argument("--verbatim", action="store_true", help="Use the original Whisper wording without Git vocabulary corrections")
+    parser.add_argument("--verbatim", action="store_true", help="Use the original Whisper wording without technical vocabulary corrections")
     parser.add_argument("--narrate", action="store_true", help="Save a long narration locally until you press Enter")
     parser.add_argument("--max-seconds", type=int, help="Microphone recording limit, positive seconds (default: until Enter)")
     parser.add_argument("--cke", type=Path, default=DEFAULT_CKE)
@@ -461,7 +462,10 @@ def main() -> int:
                 if live:
                     live.close()
         print(f"Saved audio: {audio}", flush=True)
-        if live_text:
+        if live_text and not (server or remote_model):
+            transcript = local_final(audio, report, args.cke, args.run_dir, live_text,
+                                     verbatim=args.verbatim)
+        elif live_text:
             transcript = live_text if args.verbatim else technical_dictation(live_text)
         else:
             if server:
@@ -481,7 +485,9 @@ def main() -> int:
         recovered = not live_text and retry.is_file()
         atomic(note_dir/"asr.json", dict(engine_revision="server" if args.server_port and live_text else revision or "custom or legacy",
                requested=requested, model=actual,
-               live=bool(live_text), fallback=bool(live and not live_text), finish_seconds=elapsed,
+               live=bool(live_text), full_final=bool(getattr(live, "full_final", False)),
+               fallback=bool(live and not live_text and not getattr(live, "full_final", False)),
+               finish_seconds=elapsed,
                fallback_reason=getattr(live, "failure_reason", None), retried_windows=recovered))
         print(tone(f"✓ {actual}  ·  {elapsed:.2f}s to finish", "1;32"))
         transcript_path.write_text(transcript + "\n", encoding="utf-8")
@@ -492,7 +498,7 @@ def main() -> int:
         if raw != transcript:
             raw_path = note_dir / "transcript.raw.txt"
             raw_path.write_text(raw + "\n", encoding="utf-8")
-            print(f"Git vocabulary adjusted. Original wording: {raw_path}", flush=True)
+            print(f"Technical vocabulary adjusted. Original wording: {raw_path}", flush=True)
         if not args.narrate:
             print(f"\nTranscript:\n{transcript}\n", flush=True)
         print(f"Saved transcript: {transcript_path}")

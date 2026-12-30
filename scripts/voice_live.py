@@ -2,7 +2,6 @@
 """One CKE ASR session per note. Only completed audio can become a message."""
 from __future__ import annotations
 
-import argparse
 import json
 import os
 from pathlib import Path
@@ -49,13 +48,15 @@ def read_pcm(path, start, final):
         return b""
 
 
-def boundary(pcm, final, previous, fast=False):
+def boundary(pcm, final, previous, fast=False, *, recover=False):
     """Prefer a quiet valley after 12s. A preview never advances the cursor."""
     import numpy as np
     frames = len(pcm)//2
     if final and frames < LIMIT:
         return frames, True
     minimum = (2 if fast else 3)*RATE
+    if recover:
+        minimum = RATE * 6 // 5 if not previous else 5 * RATE
     if frames < minimum:
         return 0, False
     samples = np.frombuffer(pcm, dtype="<i2", count=frames//BLOCK*BLOCK).astype(float)
@@ -78,11 +79,20 @@ def boundary(pcm, final, previous, fast=False):
         energies = np.convolve(power, np.ones(6)/6, 'valid')
         best = start + int(energies[start:].argmin())
         if energies[best] > 230**2:
+            # Relative silence can still contain speech. Default to the
+            # full timestamp decoder when the original safety check fails.
+            if recover and os.environ.get("VOICE_RELATIVE_PAUSES") == "1":
+                # Prefer the CKE module on the worker path. Ship the same helper
+                # alongside this script for older verified CKE installations.
+                from whisper_live_v8 import live_pause_block
+                cut = live_pause_block(power, at_limit=True)
+                if cut is not None:
+                    return cut * BLOCK, True
             raise ValueError("No safe speech boundary")
         return (best+3)*BLOCK, True
     if frames-previous < minimum or not np.any(~quiet[previous//BLOCK:]):
         return 0, False
-    if fast or frames-previous >= (4 if previous == 0 else 5)*RATE or quiet[-14:].all():
+    if recover or fast or frames-previous >= (4 if previous == 0 else 5)*RATE or quiet[-14:].all():
         return frames, False
     return 0, False
 
@@ -93,27 +103,54 @@ def atomic(path, obj):
     tmp.replace(path)
 
 
-def stream(audio, work, decode, finished, fast=False):
+def stream(audio, work, decode, finished, fast=False, *, recover=False):
     start = previous = 0
     parts = []
+    cached = None
+    next_draft = 0
     while True:
         final = finished()
         pcm = read_pcm(audio, start, final)
         if not pcm and final:
             break
-        frames, commit = boundary(pcm, final, previous, fast)
-        if not frames:
-            time.sleep(.15)
+        frames, commit = boundary(pcm, final, previous, fast, recover=recover)
+        if not frames or (recover and not commit and time.monotonic() < next_draft):
+            time.sleep(.06 if recover else .15)
             continue
+        # Drafts are display-only. Bound their cost even during long speech.
+        # A stop arriving during scheduling takes priority over another draft.
+        if recover and not commit and finished():
+            continue
+        offset = max(0, frames - 5*RATE) if recover and not commit else 0
         sample = work/"window.wav"
-        with wave.open(str(sample), "wb") as wav:
-            wav.setparams((1, 2, RATE, 0, "NONE", ""))
-            wav.writeframes(pcm[:2*frames])
-        enc, dec = decode(sample)
+        window = pcm[2*offset:2*frames]
+        if commit and cached is not None and (start, window) == cached[:2]:
+            # Only reuse a full, byte-identical window. Apply every normal
+            # final check below. A partial draft is never a final result.
+            enc, dec = cached[2:]
+        else:
+            with wave.open(str(sample), "wb") as wav:
+                wav.setparams((1, 2, RATE, 0, "NONE", ""))
+                wav.writeframes(window)
+            enc, dec = decode(sample)
+        cached = (start, window, enc, dec) if recover and not commit and not offset else None
+        # Don't start a second long draft just as a full window finishes.
+        # Boundary detection and the stop signal always bypass this cooldown.
+        if recover and commit:
+            next_draft = time.monotonic() + 3
         text = dec["transcript_text"].strip()
         if commit:
             if not text or dec["stop"] != "eos":
                 raise ValueError("Uncertain segment")
+            # A premature EOS can look valid even when a long speech window
+            # produced just a few words. Recheck via the original WAV instead
+            # of delivering an apparently complete but sparse English note.
+            if recover and frames >= 10 * RATE:
+                # A long nonterminal split deserves extra scrutiny. A slow
+                # speaker may incur a batch retry, never a discarded recording.
+                minimum_wps = 1.25 if frames < len(pcm) // 2 else 0.5
+                if len(text.split()) < minimum_wps * frames / RATE:
+                    raise ValueError("Sparse local transcript")
             parts.append(dict(source_frame_start=start, source_frame_consumed_end=start+frames,
                               encoder=enc, decoder=dec))
             start += frames
@@ -130,6 +167,76 @@ def stream(audio, work, decode, finished, fast=False):
     return dict(schema="linuxutilities.cke.live.v1", status="pass", source_frames=start,
                 segments=parts, decoder=dict(transcript_text=" ".join(
                     p["decoder"]["transcript_text"].strip() for p in parts),window_count=len(parts)))
+
+
+def draft_tail(previous, current):
+    """Join overlapping display windows only. Never feed this to delivery."""
+    import re
+    left, right = previous.split(), current.split()
+    if not right:
+        return previous
+    def tokens(words):
+        return [re.sub(r"[^\w]", "", word.casefold()) for word in words]
+    a, b = tokens(left), tokens(right)
+    # Anchor on the longest shared phrase, allowing revised punctuation.
+    from difflib import SequenceMatcher
+    match = SequenceMatcher(None, a, b, autojunk=False).find_longest_match()
+    if match.size >= 2 and match.a >= match.b:
+        joined = left[:match.a] + right[match.b:]
+    else:
+        joined = right
+    return " ".join(joined[-80:])
+
+
+def full_recording(audio, work, decode, finished):
+    """Keep drafting independently of pauses. Decide the final path only at EOF."""
+    import numpy as np
+    from voice_agent import decoder_loop
+    through = 0
+    tail = ""
+    while not finished():
+        try:
+            # Allow space for the WAV header. read_pcm parses the real offset.
+            approx = max(0, (audio.stat().st_size - 4096) // 2)
+        except FileNotFoundError:
+            approx = 0
+        interval = 3 * RATE if through else RATE * 6 // 5
+        if approx < through + interval:
+            time.sleep(.06)
+            continue
+        start = max(0, approx - 12 * RATE)
+        pcm = read_pcm(audio, start, False)
+        end = start + len(pcm) // 2
+        if not pcm or end < through + interval:
+            time.sleep(.06)
+            continue
+        new = np.frombuffer(pcm, "<i2")[max(0, through-start):].astype(float)
+        through = end
+        if np.max(np.abs(new)) < 55:
+            continue
+        if finished():
+            break
+        sample = work/"window.wav"
+        with wave.open(str(sample), "wb") as wav:
+            wav.setparams((1, 2, RATE, 0, "NONE", ""))
+            wav.writeframes(pcm)
+        _, dec = decode(sample)
+        words = dec["transcript_text"].strip()
+        # A premature EOS can collapse a long draft into one word. Keep
+        # the existing display until the next usable hypothesis arrives.
+        if not words or dec.get("stop") != "eos" or decoder_loop(words):
+            continue
+        if tail and len(pcm) >= 16 * RATE and len(words.split()) < 4:
+            continue
+        tail = draft_tail(tail, words)
+        atomic(work/"preview.json", dict(text=tail, through=end/RATE, stable=False))
+
+    with wave.open(str(audio)) as wav:
+        if wav.getnframes() >= LIMIT:
+            # The caller runs the canonical full-file decoder, including
+            # timestamp seeking for long notes and stalled-window retries.
+            return None
+    return stream(audio, work, decode, lambda: True, recover=True)
 
 
 def worker(cke, run, audio, work, model="", revision=""):
@@ -163,24 +270,27 @@ def worker(cke, run, audio, work, model="", revision=""):
         result["model"] = voice_ryzen.MODELS[model]
         atomic(work/"complete.json", result)
         return
-    sys.path.insert(0, str(cke/"version/v8/scripts"))
-    import run_whisper_v8 as runner
-    enc, dec = run/"encoder", run/"decoder"
-    env = runner._worker_environment(json.loads((enc/"config.json").read_text()))
-    workers = []
-    def decode(path):
-        return runner._run_segment(
-            argparse.Namespace(language="en", task="transcribe", max_tokens=224, timestamps=False),
-            common=[], encoder_dir=enc, decoder_dir=dec, wav_path=path, temp=work,
-            index=0, window_start_frame=0, worker_env=env, full_features=None,
-            frontend_report=None, encoder_worker=workers[0], decoder_worker=workers[1])
-    try:
-        for role, folder in [("encoder", enc), ("decoder", dec)]:
-            workers.append(runner._PersistentWorker(role, folder, env, 60))
-        result = stream(audio, work, decode, finished)
+    from voice_warm import decoder
+    with decoder(cke, run, work) as decode:
+        if os.environ.get("VOICE_FULL_FINAL", "1") == "0":
+            result = stream(audio, work, decode, finished, recover=True)
+        else:
+            result = full_recording(audio, work, decode, finished)
+            if result is None:
+                (work/"full-final").touch()
+                return
         atomic(work/"complete.json", result)
-    finally:
-        runner._close_persistent_workers(workers)
+
+
+# Persist only fixed categories. Worker exceptions may include private text.
+FAILURES = {
+    "No safe speech boundary": "no_safe_boundary",
+    "No speech detected": "no_speech",
+    "Sparse local transcript": "sparse_transcript",
+    "Uncertain segment": "uncertain_segment",
+    "Incomplete capture": "incomplete_capture",
+    "Truncated audio": "truncated_audio",
+}
 
 
 class LiveNote:
@@ -229,6 +339,16 @@ class LiveNote:
             self.process.communicate(input=b"finish\n", timeout=220 if self.extended else 18)
             if self.process.returncode:
                 self.failure_reason = "worker_exit_" + str(self.process.returncode)
+                try:
+                    reason = (self.work/"failure.txt").read_text()
+                    if reason in FAILURES.values():
+                        self.failure_reason = reason
+                except (OSError, UnicodeError):
+                    pass
+                return None
+            if (self.work/"full-final").is_file():
+                self.failure_reason = None
+                self.full_final = True
                 return None
             result = json.loads((self.work/"complete.json").read_text())
             text = result["decoder"]["transcript_text"].strip()
@@ -262,4 +382,10 @@ class LiveNote:
 
 
 if __name__ == "__main__":
-    worker(*map(Path, sys.argv[1:5]), *sys.argv[5:])
+    try:
+        worker(*map(Path, sys.argv[1:5]), *sys.argv[5:])
+    except ValueError as exc:
+        reason = FAILURES.get(str(exc))
+        if reason:
+            (Path(sys.argv[4])/"failure.txt").write_text(reason)
+        raise

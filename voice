@@ -73,7 +73,7 @@ def prepare_engine(key):
     if key != "cohere":
         invoke("-m", "pip", "install", "--no-cache-dir", "--index-url", "https://download.pytorch.org/whl/cpu", "torch")
     invoke("-m", "pip", "install", "numpy", "safetensors", "requests", "tqdm", "jsonschema", "huggingface_hub",
-           "gguf", "tokenizers", "tiktoken", "fastapi", "uvicorn")
+           "gguf", "tokenizers==0.22.2", "tiktoken", "fastapi", "uvicorn")
     os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
     os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "120")
     if key != "whisper":
@@ -85,8 +85,8 @@ def prepare_whisper():
         sp.run([py, *cmd], cwd=cke, check=True)
     weights = base/"models/openai--whisper-base"
     invoke("-c", "from huggingface_hub import snapshot_download; import sys; "
-           "snapshot_download('openai/whisper-base',local_dir=sys.argv[1],"
-           "allow_patterns=['*.json','*.txt','model.safetensors'])", weights)
+           "snapshot_download('openai/whisper-base',local_dir=sys.argv[1],revision=sys.argv[2] or None,"
+           "allow_patterns=['*.json','*.txt','model.safetensors'])", weights, os.environ.get("VOICE_WHISPER_REVISION", ""))
     print("3/3  Build CKE and test the encoder and decoder", flush=True)
     sample = base/"silence.wav"
     with wave.open(str(sample), "wb") as f:

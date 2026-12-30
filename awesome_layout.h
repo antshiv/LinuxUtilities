@@ -420,6 +420,7 @@ static void desk_live(GtkButton *button, DeskEditor *d) {
     g_autoptr(GSubprocess) proc = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error,
                                                    "/usr/bin/python3", script, NULL);
     if (!proc) desk_status(d, error->message);
+    else gtk_window_minimize(GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(button))));
 }
 
 static GtkWidget *desk_page(Gtk4State *app) {

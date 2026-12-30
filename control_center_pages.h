@@ -125,6 +125,7 @@ static GtkWidget *system_page(Gtk4State *app) {
         "Inspect CPU, memory and running tasks in htop or top.",
         "x-terminal-emulator -e sh -c 'if command -v htop >/dev/null; then exec htop; else exec top; fi'",
         "Opening system monitor…"));
+    gtk_box_append(GTK_BOX(page), surface_button(app, "Personal AI Lab", "lab"));
     page_timer(page,2,system_refresh,p);
     return page;
 }
