@@ -4196,6 +4196,23 @@ static void gtk4_mark_utility_clicked(GtkWidget *button) {
 
 static void gtk4_open_bluetooth_center(Gtk4State *state);
 
+static void gtk4_open_surface(GtkButton *button, gpointer user_data) {
+    Gtk4State *state = user_data;
+    const char *route = g_object_get_data(G_OBJECT(button), "surface");
+    g_autofree char *path = g_build_filename(state->launch_dir, "linuxutilities", NULL);
+    g_autofree char *quoted = g_shell_quote(path);
+    g_autofree char *cmd = g_strdup_printf("%s %s", quoted, route);
+    if (gtk4_spawn_with_feedback(state, cmd, "Switching workspace…"))
+        gtk_window_minimize(GTK_WINDOW(state->window));
+}
+
+static GtkWidget *surface_button(Gtk4State *state, const char *label, const char *route) {
+    GtkWidget *button = gtk_button_new_with_label(label);
+    g_object_set_data_full(G_OBJECT(button), "surface", g_strdup(route), g_free);
+    g_signal_connect(button, "clicked", G_CALLBACK(gtk4_open_surface), state);
+    return button;
+}
+
 static void gtk4_on_utility_clicked(GtkButton *button, gpointer user_data) {
     Gtk4State *state = user_data;
     const gchar *cmd = g_object_get_data(G_OBJECT(button), "cmd");
@@ -4203,6 +4220,12 @@ static void gtk4_on_utility_clicked(GtkButton *button, gpointer user_data) {
     gtk4_mark_utility_clicked(GTK_WIDGET(button));
     if (!cmd) {
         gtk4_set_global_status(state, "This utility has no command configured.");
+        return;
+    }
+    if (g_strcmp0(cmd, "internal:screens-folder") == 0) {
+        g_autofree char *path = g_shell_quote(state->shots_dir);
+        g_autofree char *open = g_strdup_printf("xdg-open %s", path);
+        gtk4_spawn_with_feedback(state, open, "Opening screenshots…");
         return;
     }
     if (g_strcmp0(cmd, "internal:bluetooth-center") == 0) {
@@ -5479,9 +5502,7 @@ static GtkWidget *gtk4_build_utilities_tab(Gtk4State *state) {
     GtkWidget *scroll = gtk_scrolled_window_new();
     GtkWidget *grid = gtk_grid_new();
     gchar *launch_q = g_shell_quote(state->launch_dir ? state->launch_dir : ".");
-    gchar *shots_q = g_shell_quote(state->shots_dir ? state->shots_dir : ".");
     gchar *cmd_workspace = g_strdup_printf("xdg-open %s", launch_q);
-    gchar *cmd_screens = g_strdup_printf("xdg-open %s", shots_q);
     gchar *cmd_build_spot = gtk4_repo_shell(state, "./build_cursor_spotlight.sh");
     gchar *cmd_spot = gtk4_repo_shell(state, "./build/bin/cursor_spotlight --radius 180 --dim 0.68 --fps 50");
     gchar *cmd_anchor = gtk4_repo_shell(state, "./presenter_dash.sh anchor");
@@ -5557,7 +5578,7 @@ static GtkWidget *gtk4_build_utilities_tab(Gtk4State *state) {
         } else if (i == 7) {
             command = cmd_workspace;
         } else if (i == 8) {
-            command = cmd_screens;
+            command = "internal:screens-folder";
         } else if (i == 10) {
             command = cmd_spot;
         } else if (i == 11) {
@@ -5608,9 +5629,7 @@ static GtkWidget *gtk4_build_utilities_tab(Gtk4State *state) {
     gtk_box_append(GTK_BOX(root), scroll);
 
     g_free(launch_q);
-    g_free(shots_q);
     g_free(cmd_workspace);
-    g_free(cmd_screens);
     g_free(cmd_build_spot);
     g_free(cmd_spot);
     g_free(cmd_anchor);
@@ -7842,6 +7861,12 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     gtk_box_append(GTK_BOX(header), app_icon);
     gtk_box_append(GTK_BOX(header), title);
     gtk_box_append(GTK_BOX(header), spacer);
+    gtk_box_append(GTK_BOX(header), surface_button(state, "AI Lab", "lab"));
+    gtk_box_append(GTK_BOX(header), surface_button(state, "Workspace", "center"));
+    GtkWidget *hide_tabs = gtk_toggle_button_new_with_label("Focus");
+    g_object_bind_property(hide_tabs, "active", notebook, "show-tabs",
+                           G_BINDING_SYNC_CREATE | G_BINDING_INVERT_BOOLEAN);
+    gtk_box_append(GTK_BOX(header), hide_tabs);
     gtk_box_append(GTK_BOX(header), break_indicator(state));
     const char *sizes[] = {"90%", "100%", "110%", "125%", "140%", "150%", NULL};
     GtkWidget *font_size = gtk_drop_down_new_from_strings(sizes);
@@ -7883,6 +7908,7 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     for (guint i=0; i<G_N_ELEMENTS(panels); ++i) {
         int index = gtk_notebook_append_page(GTK_NOTEBOOK(notebook),panels[i].page,
                                             gtk4_panel_tab(panels[i].label,panels[i].icon));
+        g_object_set_data(G_OBJECT(notebook),panels[i].id,GINT_TO_POINTER(index+1));
         if (panels[i].index) *panels[i].index = index;
         if (!g_strcmp0(route,panels[i].id)) selected = index;
     }
@@ -7999,6 +8025,11 @@ static void gtk4_on_activate(GtkApplication *app, gpointer user_data) {
     Gtk4State *state = user_data;
     GtkWidget *root = NULL;
 
+    if (state->window) {
+        gtk_window_unminimize(GTK_WINDOW(state->window));
+        gtk_window_present(GTK_WINDOW(state->window));
+        return;
+    }
     state->window = gtk_application_window_new(app);
     gtk_window_set_title(GTK_WINDOW(state->window), "LinuxUtilities Control Center");
     gtk_window_set_default_size(GTK_WINDOW(state->window), 1320, 960);
@@ -8015,17 +8046,54 @@ static void gtk4_on_activate(GtkApplication *app, gpointer user_data) {
     g_idle_add(gtk4_post_activate_idle, state);
 }
 
+static int center_command(GApplication *app, GApplicationCommandLine *line, gpointer user_data) {
+    Gtk4State *state = user_data;
+    if (state->window) {
+        int argc = 0;
+        g_auto(GStrv) args = g_application_command_line_get_arguments(line, &argc);
+        if (argc >= 4 && *args[3] && g_path_is_absolute(args[3]) && g_strcmp0(state->shots_dir,args[3])) {
+            gtk4_thumb_load_cancel(state);
+            g_free(state->shots_dir);
+            state->shots_dir = g_strdup(args[3]);
+            state->screenshots_loaded = FALSE;
+            if (gtk_notebook_get_current_page(GTK_NOTEBOOK(state->notebook)) == state->screenshots_page)
+                gtk4_reload(state);
+        }
+        if (argc >= 2 && *args[1]) {
+            const char *route = args[1];
+            if (!g_strcmp0(route,"voice")) route = "accessibility";
+            if (!g_strcmp0(route,"lan") || !g_strcmp0(route,"network") ||
+                !g_strcmp0(route,"bluetooth") || !g_strcmp0(route,"wifi")) route = "connectivity";
+            int index = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(state->notebook),route));
+            if (index) gtk_notebook_set_current_page(GTK_NOTEBOOK(state->notebook), index-1);
+        }
+        if (argc >= 3 && *args[2]) {
+            g_autoptr(GDateTime) date = g_date_time_new_from_iso8601(args[2], NULL);
+            Planner *p = g_object_get_data(G_OBJECT(state->window), "daily-planner");
+            if (p && date) {
+                gtk_calendar_select_day(GTK_CALENDAR(p->calendar),date);
+                gtk_drop_down_set_selected(GTK_DROP_DOWN(p->view),0);
+            }
+        }
+    }
+    g_application_activate(app);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     Gtk4State *state = g_new0(Gtk4State, 1);
     gint status = 0;
     gchar *target_dir = NULL;
     gchar *target_basename = NULL;
     gchar *candidate_shots = NULL;
-    gchar *argv0_only[] = { NULL, NULL };
+    gboolean return_home = FALSE;
+
 
     target_dir = g_get_current_dir();
     for (gint i = 1; i < argc; i += 1) {
-        if (g_strcmp0(argv[i], "--panel") == 0 && i + 1 < argc) {
+        if (!g_strcmp0(argv[i], "--home")) {
+            return_home = TRUE;
+        } else if (g_strcmp0(argv[i], "--panel") == 0 && i + 1 < argc) {
             g_free(state->initial_panel);
             state->initial_panel = g_ascii_strdown(argv[++i], -1);
         } else if (g_strcmp0(argv[i], "--calendar-date") == 0 && i + 1 < argc) {
@@ -8060,10 +8128,12 @@ int main(int argc, char **argv) {
     state->ui_state_file = gtk4_default_ui_state_path();
     gtk4_ui_state_load(state);
 
-    state->app = gtk_application_new("com.antshiv.linuxutils.controlcenter.gtk4", G_APPLICATION_NON_UNIQUE);
+    state->app = gtk_application_new("com.antshiv.linuxutils.controlcenter.gtk4", G_APPLICATION_HANDLES_COMMAND_LINE);
     g_signal_connect(state->app, "activate", G_CALLBACK(gtk4_on_activate), state);
-    argv0_only[0] = argv[0];
-    status = g_application_run(G_APPLICATION(state->app), 1, argv0_only);
+    g_signal_connect(state->app, "command-line", G_CALLBACK(center_command), state);
+    g_autofree char *date = state->calendar_date ? g_date_time_format_iso8601(state->calendar_date) : NULL;
+    char *routes[] = {argv[0], state->initial_panel ? state->initial_panel : "", date ? date : "", return_home ? "" : state->shots_dir, NULL};
+    status = g_application_run(G_APPLICATION(state->app), 4, routes);
 
     g_object_unref(state->app);
     g_free(target_dir);

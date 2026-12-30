@@ -166,8 +166,16 @@ class Center(Gtk.Application):
                 return 1
         return 0
 
+    def switch_app(self, args):
+        try:
+            subprocess.Popen([str(Path(__file__).resolve().parents[1] / "linuxutilities"), *args])
+            self.win.iconify()
+        except OSError as exc:
+            self.error(exc)
+
     def do_activate(self):
         if self.get_windows():
+            self.win.deiconify()
             self.win.present()
             return
         self.css = Gtk.CssProvider()
@@ -185,6 +193,10 @@ class Center(Gtk.Application):
             self.size.append_text(f"Text {value}%")
         self.size.set_tooltip_text("Text size for Linux Utilities")
         head.pack_start(self.size)
+        for caption, route in (("Home", ["--home"]), ("AI Lab", ["lab"])):
+            link = Gtk.Button(label=caption)
+            link.connect("clicked", lambda _, args=route: self.switch_app(args))
+            head.pack_start(link)
         self.comfort = Gtk.ToggleButton(label="Eye Comfort")
         self.comfort.set_tooltip_text("Larger text and spoken break reminders for this session. Toggle again to restore.")
         self.comfort.connect("toggled", self.toggle_comfort)
@@ -241,6 +253,10 @@ class Center(Gtk.Application):
         self.focus = button(actions, "Focus and stay", lambda:self.go(False), expand=True)
         side = box(style="card")
         right.pack2(side, False, False)
+        for caption, pane in (("Tree", left), ("Runner", side)):
+            toggle = Gtk.ToggleButton(label=caption, active=True)
+            toggle.connect("toggled", lambda btn, target=pane: target.set_visible(btn.get_active()))
+            head.pack_end(toggle)
         side.set_size_request(300, -1)
         add(side, label("COMMAND RUNNER", "eyebrow"))
         self.target = add(side, label())

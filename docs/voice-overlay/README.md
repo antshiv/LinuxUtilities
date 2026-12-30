@@ -2,6 +2,32 @@
 
 The overlay runs on the desktop user’s Linux session. AwesomeWM supplies the shortcut. GTK 3 and Cairo draw the card. CKE Whisper Base transcribes locally by default. [View the running preview](preview.png) or compare the [design concepts](design.md).
 
+## Personal AI Lab
+
+Open **System → Personal AI Lab** or run `linuxutilities lab`. [Preview the vocabulary editor](ai-lab.png). The AI Inspector shows live system CPU load, memory usage and free space on the home filesystem. Toggle it with **Inspector**. A− and A+ adjust the Lab's font size.
+
+Use **Home** to return to the Control Center and **Workspace** to switch to the command graph. The main header has **AI Lab** and **Workspace** shortcuts. On a session bus these tools reuse one window each. Navigation minimizes the previous tool so in-memory work stays open. **Focus** hides the Control Center tabs or both Lab sidebars. In Workspace toggle **Tree** and **Runner** individually.
+
+* [**Dashboard**](ai-lab-overview.png) lets you search six tools, open their datasets and check recent activity. The CKE badge checks for the local library file at launch. The illustrations are decorative. CPU history uses live measurements. The screenshot uses sample data.
+* **Activity** shows up to 100 approvals and the latest command evaluation. **Experiments** compares the inputs and saved counts for each tool.
+* [**Speech recognition**](ai-lab-comparison.png) opens saved Start + V recordings from `~/VoiceNotes/overlay_*/`. Click the waveform to seek or drag across it to select a range, then press Play. Full clip clears the range. Playback and selection use the local 16-bit PCM WAV and GStreamer. Drag the editor divider or use Editor only and Show both. Expand Vocabulary improvements to review replacements. Approve transcript saves the entire recording and corrected text, even when a short range is selected. Changes appear in coral and green as you type. Select an entire highlighted replacement on the left and choose **New word rule** to review both phrases. Unapproved edits are temporary.
+* **Dictionary** lets you approve a phrase for future final dictation. The suggestions only fill the form. A rule such as Horizon → Ryzen affects ordinary speech too. Use a longer phrase when possible. Remove unwanted rules here. Rules live in `~/.config/linuxutilities/voice-vocabulary.json`.
+* [**OCR & documents**](document-studio.png) opens PNG or JPEG images, a selected PDF page or a screenshot. Scan opens Document Scanner separately. Save and import the scan. Read text runs Tesseract when installed, with an optional local CKE fallback. Only Tesseract supplies word boxes here. Amber boxes indicate word scores below 80. Invoice and receipt fields are suggestions based on text patterns. Review the full transcript and fields separately. Approving copies the displayed page and labels to Datasets. Export JSON saves text and labels without the image.
+* [**My voice**](voice-studio.png) accepts 16-bit PCM WAV files or a microphone take of up to 30 seconds with PipeWire. Record only with permission. Check the entire clip and script before approval. The audio inspector measures peak level and counts samples at full scale. Generate preview uses local eSpeak NG with the preview text or script. It does not train or imitate the recorded voice. Both screenshots use demonstration data.
+* [**Training Studio**](training-studio.png) uses local CKE CPU kernels and NumPy to fit a nine-action classifier from written examples. Try a phrase to preview its action. The score measures recognition of 18 held-out written commands. The Lab does not dispatch commands or fine-tune Whisper, OCR or speech synthesis models.
+* **Datasets** opens Discovery for public previews or local CSV, JSON and JSONL files. Map the phrase and action columns, review Cleaning and Compatibility, then create and verify a private snapshot. Send it to Training Studio for an optional local command model run. Library previews, removes or exports approved examples. Each ZIP includes `examples.jsonl` and corresponding media where applicable. Treat these archives as private. Removing a sample leaves the original file and existing exports intact. Retrain to update the command model after removing an example.
+
+### Compare command models
+
+Open **Training Studio** and choose **Train command model**. Simple mode runs 100 AdamW steps at a learning rate of 0.04 with the 36 built-in phrases and your approved commands. Advanced mode allows 10–1,000 steps, a learning rate from 0.0001 to 0.1, and a built-in-only run.
+
+Hover over the plots to inspect measured steps. The dashed orange line shows held-out loss on the left and the saved model’s final accuracy on the right. Throughput counts repeated training phrases and includes periodic evaluations in the measured loop. Very short runs can finish before the first screen refresh. The same 18 written phrases are used throughout, so repeated comparisons on them cannot establish accuracy on new speech.
+
+Select **Candidate** or **Saved** and try a phrase with **Predict action**. **Use candidate** replaces the Lab’s saved preview model. **Keep saved** discards the candidate. The first run offers **Discard candidate** instead. Pending candidates survive restarts and must be resolved before another run. Legacy models can be scored but have no historical training curves. The inspector’s last evaluation includes runs you discarded.
+
+The default data directory is `~/.local/share/linuxutilities/ai-lab/`. The Lab respects XDG data and config directories. It does not upload examples or schedule training.
+
+
 ## Local Whisper latency
 
 Super+V starts drafting after about 1.3 seconds of captured audio. Subsequent drafts use overlapping windows of about 12 seconds, refreshed after at least three more seconds of audio. The card shows recent words and holds the last usable draft when a long window collapses to a few words.
