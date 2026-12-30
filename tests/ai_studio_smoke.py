@@ -5,6 +5,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 
 def main():
@@ -73,6 +74,60 @@ def main():
         assert player.stream is None and player.position == player.lo
         player.reset()
         assert player.position == 0 and player.hi == player.duration
+        import dataset_store
+        import studio_media
+        from ai_lab import read
+        from gi.repository import GLib
+
+        # A real demo asset, with deterministic OCR for runners without Tesseract.
+        with (
+            patch.object(studio_media, "tesseract", return_value=("demo", None)),
+            patch.object(
+                studio_media,
+                "read_words",
+                return_value=("Example\nInvoice #101\nTotal due: $25", []),
+            ),
+        ):
+            lab.nav["OCR images"].clicked()
+            for _ in range(10):
+                if not lab.busy:
+                    break
+                settle()
+            settle()
+            assert lab.image == studio_media.DEMO_INVOICE
+            assert "Invoice #101" in read(lab.ocr_text), lab.status.get_text()
+            assert not data.examples("ocr")
+            lab.ocr_text.set_text("My correction")
+
+            def cancel():
+                for dialog in Gtk.Window.list_toplevels():
+                    if isinstance(dialog, Gtk.MessageDialog):
+                        dialog.response(Gtk.ResponseType.CANCEL)
+                return False
+
+            GLib.timeout_add(50, cancel)
+            lab.demo_invoice()
+            assert read(lab.ocr_text) == "My correction"
+
+        lab.nav["Library"].clicked()
+        ui = lab.datasets_ui
+        with patch.object(dataset_store, "search", return_value=([], None)) as query:
+            ui.example.clicked()
+            assert sum(state == "Ready" for _, state in ui.reviewed) == 3
+            assert not data.examples("intent") and not query.called
+            ui.local("intent")
+            ui.query.set_text("my private phrase")
+            ui.provider.set_visible_child_name("Hugging Face")
+            # Let the worker start but switch before pumping the result callback.
+            deadline = time.monotonic() + 3
+            while not query.called and time.monotonic() < deadline:
+                time.sleep(0.005)
+            ui.provider.set_visible_child_name("Personal datasets")
+            settle()
+            assert query.call_args.args[1] == ""
+            assert not ui.results and ui.sample.get_visible()
+            assert ui.catalog.get_visible_child_name() == "local"
+        lab.nav["Overview"].clicked()
         for name, link in lab.nav.items():
             link.clicked()
             assert lab.stack.get_visible_child_name() == name

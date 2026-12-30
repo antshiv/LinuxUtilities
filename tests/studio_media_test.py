@@ -15,6 +15,17 @@ import studio_media as media
 
 
 class MediaTests(unittest.TestCase):
+    def test_demo_document(self):
+        self.assertTrue(media.DEMO_INVOICE.read_bytes().startswith(b"\x89PNG"))
+        boxes = [
+            (0, 0, 1, 1, 95, w)
+            for w in ["Invoice", "#9412", "Total", "due:", "$1,365.00"]
+        ]
+        self.assertEqual(list(media.field_words(boxes, "9412")), [1])
+        self.assertEqual(list(media.field_words(boxes, "$1,365.00")), [4])
+        self.assertFalse(media.field_words(boxes, "missing"))
+        self.assertFalse(media.field_words(boxes, ""))
+
     def test_invoice(self):
         labels = media.invoice(
             "North Wind\nInvoice #901\nDate: June 1\nSubtotal: $18\nGST: $1\nTotal due: $19"
