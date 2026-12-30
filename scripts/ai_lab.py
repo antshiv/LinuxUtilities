@@ -46,6 +46,7 @@ textview text {font-size:17px}
 textview text selection,entry selection {background:#315f8a}
 scrolledwindow {border-radius:10px;border:1px solid #304360;background:#0a1424}
 list,row,menu,menuitem,popover,dialog box {background:#142237}
+messagedialog.background, messagedialog .dialog-vbox, messagedialog .message-area, messagedialog .message-area label {background:#142237;color:#eaf2ff}
 row:selected,menuitem:hover {background:#2c4861}
 progressbar trough {min-width:100px;background:#0b1528;min-height:6px;border:none}
 progressbar progress {background:linear-gradient(90deg,#46d1c8,#93ffe1);min-height:6px;border:none}
