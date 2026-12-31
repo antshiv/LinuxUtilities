@@ -234,6 +234,17 @@ The default client route covers the hub only. Use a separate SSH client with the
 jump host for other nodes. SSH account setup is separate from VPN enrollment.
 Revoking a peer removes its VPN access and leaves SSH accounts and other networks unchanged.</p>
 
+<h2>Install on Android</h2>
+<p><a href="https://github.com/antshiv/LinuxUtilities/releases/download/android-v1.2/AntshivNetwork.apk">Download Antshiv Network 1.2</a>
+or <a href="https://github.com/antshiv/LinuxUtilities/releases/download/android-v1.2/Install-on-Android.png">save the download QR code</a>.
+The download works over cellular or any Wi-Fi. To open the QR on Linux, choose Connectivity → Install on Android,
+run <code>linuxutilities install android</code>, or say “Install on Android” in hands-free mode.
+Scan with the phone camera and choose Install or Update. Existing WireGuard profiles stay in place.
+The app needs an enrolled WireGuard connection to access the device directory.</p>
+<p>For offline transfer, the Debian package bundles a verified copy of the signed APK.
+Choose Share on local Wi-Fi on a trusted LAN. When multiple interfaces are available,
+select the one connected to your phone’s network. The local link expires after 15 minutes,
+on closing the window, or if the selected address disappears. Guest Wi-Fi may block local transfers.</p>
 <h2>Antshiv Network</h2>
 <p>Run <code>linuxutilities network</code> on the laptop. The live list combines WireGuard
 handshakes and SSH resource checks. Copy IP works without launching SSH. Reconnect restarts
@@ -250,6 +261,4 @@ for the hub or copies an OpenSSH jump command for another machine.</p>
 <p>Build with JDK 17, Android SDK platform 35, build tools 35.0.0 and zip. Set JAVA_HOME,
 ANDROID_SDK_ROOT, LU_KEYSTORE and LU_STOREPASS outside Git. Use a protected signing keystore
 with alias network. Run <code>android/network/build.sh</code> and transfer
-<code>build/android/AntshivNetwork.apk</code> over USB. On a trusted home LAN,
-<code>linuxutilities android-qr</code> shares only the APK via a random local HTTP URL
-for up to 15 minutes. Scan with the phone camera. Close the window to stop sharing.</p>
+<code>build/android/AntshivNetwork.apk</code> over USB. The package builder verifies the pinned SHA-256 digest and fetches the GitHub release if no local build exists. Update the version and digest in <code>scripts/android_release.py</code> when releasing a new signed APK.</p>

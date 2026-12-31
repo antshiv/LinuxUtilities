@@ -13,6 +13,8 @@ mkdir -p "$tmp/test path"
 dpkg-deb -x "$1" "$tmp/test path"
 app="$tmp/test path/usr/lib/linuxutilities"
 cd "$app"
+test -f "$tmp/test path/usr/share/applications/linuxutilities-android.desktop"
+PYTHONPATH="$app/scripts" /usr/bin/python3 -c 'import android_release; assert android_release.bundled()'
 ./install-desktop --deploy
 grep -qx original "$XDG_CONFIG_HOME"/awesome.backup-*/rc.lua
 grep -Fq "$app" "$XDG_CONFIG_HOME/awesome/rc.lua"

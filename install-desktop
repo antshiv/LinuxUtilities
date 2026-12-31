@@ -50,6 +50,9 @@ if [[ "$mode" == --install ]]; then
         sudo apt-get update
         sudo apt-get -y --no-remove install "${packages[@]}" "${build[@]}"
         bash build_linux_control_center.sh
+        # Prefetch the signed companion for offline LAN transfers on checkout installs.
+        /usr/bin/python3 scripts/android_release.py --cache ||
+            echo "Offline APK unavailable. Install on Android still works via GitHub." >&2
     fi
     if (( voice )); then
         ./install-voice --awesome

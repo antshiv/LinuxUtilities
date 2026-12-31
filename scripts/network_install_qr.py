@@ -1,7 +1,6 @@
 #!/usr/bin/python3
-"""Short-lived, token-protected transfer of the built Android APK over a trusted LAN."""
+"""GitHub download QR and optional short-lived sharing over a trusted LAN."""
 
-import hashlib
 import http.server
 import io
 import ipaddress
@@ -12,32 +11,40 @@ import subprocess
 import threading
 import time
 
-import gi
-import qrcode
+from android_release import URL, SHA256, VERSION, bundled
 
-gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk, GdkPixbuf, GLib
-from compute_nodes import PROFILE
-import network_brand
+
+PRIVATE = tuple(
+    ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+)
+
+
+def interfaces(rows, sysnet=Path("/sys/class/net")):
+    """Prefer the active physical Wi-Fi even when a VPN owns the default route."""
+    options = []
+    for device in rows:
+        name = device["ifname"]
+        hw = sysnet / name
+        if device.get("operstate") != "UP" or not (hw / "device").exists():
+            continue
+        wifi = (hw / "wireless").exists() or (hw / "phy80211").exists()
+        for addr in device.get("addr_info", []):
+            if addr.get("family") != "inet" or addr.get("scope") != "global":
+                continue
+            ip = ipaddress.ip_interface(f"{addr['local']}/{addr['prefixlen']}")
+            if ip.network.prefixlen >= 31 or not any(
+                ip.network.subnet_of(n) for n in PRIVATE
+            ):
+                continue
+            options.append((not wifi, name, str(ip.ip), ip.network))
+    return sorted(options)
 
 
 def lan():
-    config = json.loads(PROFILE.with_name("enrollment.json").read_text())
-    hub = ipaddress.IPv4Address(config["lan"])
-    route = json.loads(
-        subprocess.check_output(["ip", "-4", "-j", "route", "get", str(hub)])
-    )[0]
-    source = ipaddress.IPv4Address(route["prefsrc"])
-    if "gateway" in route or not source.is_private or source.is_loopback:
-        raise ValueError("Connect to your trusted home LAN first.")
-    info = json.loads(
-        subprocess.check_output(["ip", "-4", "-j", "addr", "show", "dev", route["dev"]])
-    )[0]
-    for a in info["addr_info"]:
-        net = ipaddress.ip_network(f"{a['local']}/{a['prefixlen']}", strict=False)
-        if source in net and hub in net and net.is_private:
-            return str(source), net
-    raise ValueError("No shared private subnet. Use a USB file transfer instead.")
+    rows = json.loads(
+        subprocess.check_output(["ip", "-j", "-4", "address", "show", "up"], timeout=3)
+    )
+    return interfaces(rows)
 
 
 def transfer(address, network, apk, success):
@@ -76,75 +83,159 @@ def transfer(address, network, apk, success):
 
 
 def main():
-    apk = (
-        Path(__file__).resolve().parents[1] / "build/android/AntshivNetwork.apk"
-    ).read_bytes()
-    addr, net = lan()
-    win = Gtk.Window(title="Antshiv Network • Android install")
+    import gi
+    import qrcode
+
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk, GdkPixbuf, GLib, Gdk
+    import network_brand
+
+    win = Gtk.Window(title="Install on Android • Antshiv Network")
     win.set_keep_above(True)
     win.connect("destroy", lambda *_: Gtk.main_quit())
-    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=24, spacing=10)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=20, spacing=10)
     win.add(box)
+    network_brand.apply(win)
+    network_brand.header(box, f"NETWORK   /   ANDROID {VERSION}")
 
     def line(text):
         w = Gtk.Label(label=text)
+        w.set_line_wrap(True)
+        w.set_max_width_chars(56)
+        w.set_justify(Gtk.Justification.CENTER)
         box.add(w)
         return w
 
-    network_brand.apply(win)
-    network_brand.header(box, "NETWORK   /   ANDROID 1.2")
-    line("Connect your Pixel to this Wi-Fi and scan with Camera.")
-    line("This code downloads the app. Keep your WireGuard profile.")
-    message = Gtk.Label()
-    server, url = transfer(
-        addr,
-        net,
-        apk,
-        lambda: GLib.idle_add(
-            message.set_text, "APK sent. Open the download on your phone."
-        ),
-    )
-    image = io.BytesIO()
-    qrcode.make(url, box_size=7, border=4).save(image, format="PNG")
-    loader = GdkPixbuf.PixbufLoader.new_with_type("png")
-    loader.write(image.getvalue())
-    loader.close()
-    box.add(Gtk.Image.new_from_pixbuf(loader.get_pixbuf()))
-    box.add(message)
-    line("SHA-256   " + hashlib.sha256(apk).hexdigest()[:16] + "…")
-    timer = line("")
-    expires = time.monotonic() + 900
+    line("Scan with your phone’s Camera. Open the APK and choose Install or Update.")
+    description = line("")
+    image = Gtk.Image()
+    box.add(image)
+    message = line("")
+    actions = Gtk.Box(spacing=10, homogeneous=True)
+    box.add(actions)
+    copy = Gtk.Button(label="Copy download link")
+    share = Gtk.Button(label="Share on local Wi-Fi")
+    actions.add(copy)
+    actions.add(share)
+    note = line("")
+    note.set_selectable(True)
+    line("This installs the app. Keep your existing WireGuard profile.")
+    server = None
+    active = None
+    link = URL
+    expires = 0
+
+    def display(url):
+        nonlocal link
+        link = url
+        buf = io.BytesIO()
+        qrcode.make(url, box_size=6, border=4).save(buf, format="PNG")
+        loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+        loader.write(buf.getvalue())
+        loader.close()
+        image.set_from_pixbuf(loader.get_pixbuf())
+
+    def copy_link(*_):
+        clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        clipboard.set_text(link, -1)
+        clipboard.store()
+        message.set_text("Download link copied.")
+
+    def stop():
+        nonlocal server, active
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+            server = None
+        active = None
+
+    def public(reason=""):
+        stop()
+        display(URL)
+        description.set_text("GitHub   •   Cellular data or any Wi-Fi")
+        message.set_text(reason or "github.com/antshiv/LinuxUtilities")
+        share.set_label("Share on local Wi-Fi")
+        note.set_text("No connection to this laptop is required.")
+
+    def sent():
+        if server:
+            message.set_text("APK sent. Open the download on your phone.")
+
+    def toggle(*_):
+        nonlocal server, active, expires
+        if server:
+            public()
+            return
+        try:
+            apk = bundled()
+            if apk is None:
+                raise ValueError("No local APK. Use the GitHub QR above.")
+            options = lan()
+            if not options:
+                raise ValueError(
+                    "No active private Wi-Fi or Ethernet. Use the GitHub QR above."
+                )
+            active = options[0]
+            if len(options) > 1:
+                dialog = Gtk.Dialog(
+                    title="Choose a trusted network", transient_for=win, modal=True
+                )
+                dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+                dialog.add_button("Share", Gtk.ResponseType.OK)
+                picker = Gtk.ComboBoxText()
+                for wired, dev, addr, _net in options:
+                    picker.append_text(
+                        f"{'Ethernet' if wired else 'Wi-Fi'}   •   {dev}   •   {addr}"
+                    )
+                picker.set_active(0)
+                dialog.get_content_area().add(picker)
+                dialog.show_all()
+                ok = dialog.run() == Gtk.ResponseType.OK
+                active = options[picker.get_active()] if ok else None
+                dialog.destroy()
+                if not ok:
+                    return
+            wired, dev, addr, net = active
+            server, url = transfer(addr, net, apk, lambda: GLib.idle_add(sent))
+            threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True
+            ).start()
+            expires = time.monotonic() + 900
+            display(url)
+            description.set_text(f"Trusted LAN only   •   {dev}   •   {addr}")
+            message.set_text("Connect your phone to the same network.")
+            share.set_label("Stop sharing")
+            tick()
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            public(str(exc))
 
     def tick():
+        if server is None:
+            return True
         left = int(expires - time.monotonic())
-        if left <= 0:
-            win.destroy()
-            return False
-        timer.set_text(f"Local download closes in {left // 60}:{left % 60:02}")
+        try:
+            if left <= 0:
+                public("Local sharing expired. Showing GitHub download.")
+            elif active not in lan():
+                public("Network changed. Choose local sharing again to renew.")
+            else:
+                note.set_text(
+                    f"Local link expires in {left // 60}:{left % 60:02}   •   SHA-256 {SHA256[:12]}…"
+                )
+        except (OSError, ValueError, subprocess.SubprocessError):
+            public("Local network unavailable. Showing GitHub download.")
         return True
 
-    tick()
-    GLib.timeout_add_seconds(1, tick)
-    close = Gtk.Button(label="Stop sharing")
-    close.connect("clicked", lambda *_: win.destroy())
-    box.add(close)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    copy.connect("clicked", copy_link)
+    share.connect("clicked", toggle)
+    public()
+    GLib.timeout_add_seconds(3, tick)
+    win.show_all()
     try:
-        win.show_all()
         Gtk.main()
     finally:
-        server.shutdown()
-        server.server_close()
+        stop()
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-        dialog = Gtk.MessageDialog(
-            message_type=Gtk.MessageType.ERROR,
-            buttons=Gtk.ButtonsType.CLOSE,
-            text=str(exc),
-        )
-        dialog.run()
-        dialog.destroy()
+    main()

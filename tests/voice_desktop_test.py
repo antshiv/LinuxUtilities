@@ -22,6 +22,13 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(d.navigate_window(1),"p1")
             focus.assert_called_once_with("0x10")
 
+    def test_android_qr(self):
+        self.assertEqual(d.parse_command("Install on Android."),("android_qr",()))
+        self.assertIsNone(d.parse_command("install on Android and open terminal"))
+        with patch.object(d,"hear",side_effect=["Install on Android","stop listening"]), patch.object(d,"say"), patch.object(d.subprocess,"Popen") as launch:
+            d.hands_free()
+            launch.assert_called_once_with(["/usr/bin/python3", str(Path(d.__file__).with_name("network_install_qr.py"))])
+
     def test_command_slots_and_extra_text(self):
         self.assertEqual(d.parse_command("Go to window two, shell three."),("window",(2,3)))
         self.assertEqual(d.parse_command("SSH to P three."),("ssh",()))

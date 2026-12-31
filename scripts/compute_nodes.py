@@ -219,19 +219,13 @@ def gui(data):
             ["/usr/bin/python3", str(Path(__file__).with_name("vpn_devices.py"))]
         ),
     )
-    if (
-        Path(__file__).resolve().parents[1] / "build/android/AntshivNetwork.apk"
-    ).is_file():
-        button(
-            title,
-            "Android QR",
-            lambda: sp.Popen(
-                [
-                    "/usr/bin/python3",
-                    str(Path(__file__).with_name("network_install_qr.py")),
-                ]
-            ),
-        )
+    button(
+        title,
+        "Install on Android",
+        lambda: sp.Popen(
+            ["/usr/bin/python3", str(Path(__file__).with_name("network_install_qr.py"))]
+        ),
+    )
     button(title, "Refresh", lambda: refresh())
     link = label(root, status(data), "ready")
     modes = box(root)

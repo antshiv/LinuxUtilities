@@ -13,6 +13,7 @@ git ls-files -z -- scripts linuxutils assets icons config packaging/voice termin
     ':(top,glob)*.html' ':(top,glob)launch*.sh' ':(top,glob)presenter*.sh' \
     import_screenshots.sh install_gromit_profile.sh manim_tools.sh workspace_browse.sh | \
     tar -cf - --null --no-recursion -T - | tar -xf - -C "$app"
+python3 scripts/android_release.py "$app/assets/android/AntshivNetwork.apk"
 install -m755 build/bin/linux_control_center "$app/build/bin/"
 strip --strip-debug "$app/build/bin/linux_control_center"
 ln -s ../lib/linuxutilities/linuxutilities "$root/usr/bin/linuxutilities"
@@ -39,6 +40,14 @@ Name=LinuxUtilities
 Exec=/usr/bin/linuxutilities
 Icon=preferences-system
 Categories=Settings;DesktopSettings;
+ENTRY
+cat >"$root/usr/share/applications/linuxutilities-android.desktop" <<'ENTRY'
+[Desktop Entry]
+Type=Application
+Name=Install on Android
+Exec=/usr/bin/linuxutilities android-qr
+Icon=phone
+Categories=Utility;
 ENTRY
 chmod -R go-w "$root"
 dpkg-deb --root-owner-group --build "$root" "build/linuxutilities_${version}_${arch}.deb"

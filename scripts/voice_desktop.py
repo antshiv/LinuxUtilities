@@ -236,6 +236,8 @@ def parse_command(text):
     match = re.fullmatch(r"workspace ([1-9])(?: window ([1-9][0-9]?))?(?: tab ([1-9][0-9]?))? shell ([1-9][0-9]?)", cmd)
     if match:
         return "visit", tuple(int(v or 1) for v in match.groups())
+    if cmd in ("install on android", "install antshiv network on android"):
+        return "android_qr", ()
     if cmd in ("open printers", "open printer settings"):
         return "printers", ()
     for pattern, kind in ((r"window (\d+) shell (\d+) (?:read )?summary", "target_summary"),
@@ -341,6 +343,16 @@ def hands_free():
                 subprocess.Popen(["/usr/bin/python3", str(script), *options])
             except OSError:
                 say("Cannot open the workspace center.")
+            continue
+        if kind == "android_qr":
+            script = Path(__file__).with_name("network_install_qr.py")
+            if not script.is_file():
+                say("Install LinuxUtilities Desktop to show the Android download.")
+                continue
+            try:
+                subprocess.Popen(["/usr/bin/python3", str(script)])
+            except OSError:
+                say("Cannot open the Android download.")
             continue
         if kind == "printers":
             say("Open printer settings. Say confirm to continue.")

@@ -5486,6 +5486,7 @@ static GtkWidget *gtk4_build_connectivity_tab(Gtk4State *state) {
     gtk_box_append(GTK_BOX(root), intro);
     gtk_grid_set_column_homogeneous(GTK_GRID(grid),TRUE);
     radio_cards(state,root);
+    gtk_box_append(GTK_BOX(root),surface_button(state,"Install on Android","android-qr"));
     GtkWidget *advanced=gtk_expander_new("More tools   ·   Bluetooth repair, Tailscale, diagnostics and audio");
     gtk_expander_set_child(GTK_EXPANDER(advanced),grid);
     gtk_box_append(GTK_BOX(root),advanced);
