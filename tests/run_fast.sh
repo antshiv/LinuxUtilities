@@ -51,7 +51,7 @@ echo "[fast] Folder navigator provider tests"
 
 echo "[fast] CKE Kokoro summary controller tests"
 python3 -m unittest -q tests.test_cke_kokoro_reader
-python3 -m unittest -q tests.test_compute_nodes
+python3 -m unittest -q tests.test_compute_nodes tests.test_vpn_directory
 
 if command -v node >/dev/null 2>&1; then
     echo "[fast] Presenter canvas JS tests"

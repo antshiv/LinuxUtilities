@@ -210,3 +210,26 @@ the previous output mode when the display is available, with playback paused.</p
 The same command accepts <code>reset</code>, <code>mirror</code> and <code>toggle</code>.</p>
 <p>Displays shows the monitor layout and opens ARandR for changes.
 Camera controls expose settings reported by the selected V4L2 device.</p>
+
+<h2>VPN devices and Android enrollment</h2>
+<p>Use a dedicated IPv4 hub with one /32 per peer, no SaveConfig directive, and
+a unique <code># device-name</code> comment inside each [Peer] block. Keep a backup
+and independent recovery access. On the hub run the following from a trusted checkout.
+The final argument protects your administration device against removal.</p>
+<pre><code>sudo scripts/install_vpn_directory.sh wg0 10.20.0.1 10.20.0.0/24 hub 10.20.0.2</code></pre>
+<p>The unprivileged directory listens on the WireGuard interface at TCP 8787.
+If the host firewall filters this interface, allow that port from enrolled peers on
+the VPN interface only. Keep this port off the public router. Devices on the VPN can
+see names, addresses and last handshake times. No SSH credentials or peer keys are served.
+A privileged timer checks the saved and running peer lists every 30 seconds.</p>
+<p>On the administration laptop, set up compute.json as above. Create
+<code>~/.config/linuxutilities/enrollment.json</code> with the hub's public key and endpoints.</p>
+<pre><code>{"network":"10.20.0.0/24","peer":"HUB_PUBLIC_KEY","lan":"192.168.1.7","vpn":"PUBLIC_IPV4","port":51820}</code></pre>
+<p>Choose Compute → VPN devices or run <code>linuxutilities devices</code>. Enter a new name,
+click Add device and authenticate to the hub. In the Android WireGuard app scan the private QR
+code. Do not share the code. The enrollment window holds the client private key in memory.
+Closing it discards the code. If you lose it, revoke that device and enroll it again.
+Enable the tunnel and open <code>http://10.20.0.1:8787</code> with your actual hub IP.
+The default client route covers the hub only. Use a separate SSH client with the hub as a
+jump host for other nodes. SSH account setup is separate from VPN enrollment.
+Revoking a peer removes its VPN access and leaves SSH accounts and other networks unchanged.</p>

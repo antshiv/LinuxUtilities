@@ -1,0 +1,232 @@
+#!/usr/bin/python3
+"""View the VPN inventory or enroll and revoke a peer via a trusted hub."""
+
+import ipaddress
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.request import build_opener, ProxyHandler
+from compute_nodes import PROFILE, profile, ssh, terminal, route
+from vpn_directory import NAME
+
+ADMIN = "/usr/local/libexec/linuxutilities-vpn-directory"
+
+
+def url(d):
+    return f"http://{d['hub']}:8787"
+
+
+def devices(d):
+    route(d)
+    with build_opener(ProxyHandler({})).open(url(d) + "/devices.json", timeout=4) as r:
+        inventory = json.load(r)
+    if abs(time.time() - inventory["updated"]) > 100:
+        raise ValueError("Expired inventory")
+    return inventory["devices"]
+
+
+def admin(d, *args):
+    hub = next(name for name, ip in d["nodes"].items() if ip == d["hub"])
+    subprocess.run(
+        [*ssh(d, hub), "-tt", hub, shlex.join(["sudo", ADMIN, *args])], check=True
+    )
+
+
+def enroll(d, name):
+    import qrcode
+    import gi
+
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk, GdkPixbuf
+
+    if not re.fullmatch(NAME, name):
+        raise ValueError("Use letters, digits, dashes or underscores")
+    cfg = json.loads(PROFILE.with_name("enrollment.json").read_text())
+    net = ipaddress.IPv4Network(cfg["network"])
+    if net.prefixlen < 16 or ipaddress.IPv4Address(d["hub"]) not in net:
+        raise ValueError("Invalid VPN network")
+    pub = cfg["peer"]
+    if not re.fullmatch(r"[A-Za-z0-9+/]{43}=", pub):
+        raise ValueError("Invalid hub key")
+    port = int(cfg["port"])
+    if not 1 <= port <= 65535:
+        raise ValueError("Invalid port")
+    endpoints = [str(ipaddress.IPv4Address(cfg[k])) for k in ("vpn", "lan")]
+    rows = devices(d)
+    used = {r["ip"] for r in rows}
+    if name.lower() in [r["name"].lower() for r in rows]:
+        raise ValueError("Device name already taken")
+    ip = next(str(a) for a in net.hosts() if str(a) not in used)
+    private = subprocess.check_output(["wg", "genkey"])
+    public = subprocess.check_output(["wg", "pubkey"], input=private).decode().strip()
+    win = Gtk.Window(title="Private device enrollment")
+    win.connect("destroy", lambda *_: Gtk.main_quit())
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=18, spacing=8)
+    win.add(box)
+    box.add(Gtk.Label(label=f"{name}   •   {ip}"))
+    box.add(Gtk.Label(label="WireGuard on Android    +    Scan from QR code"))
+    box.add(Gtk.Label(label="Private key included. Do not share or screenshot."))
+    image = Gtk.Image()
+    box.add(image)
+    lan = Gtk.CheckButton(label="Home Wi-Fi endpoint (use one profile at a time)")
+    box.add(lan)
+
+    def show(*_):
+        endpoint = endpoints[int(lan.get_active())]
+        payload = f"""[Interface]
+PrivateKey = {private.decode().strip()}
+Address = {ip}/32
+
+[Peer]
+PublicKey = {pub}
+AllowedIPs = {d["hub"]}/32
+Endpoint = {endpoint}:{port}
+PersistentKeepalive = 25
+"""
+        qr = qrcode.QRCode(box_size=5, border=4)
+        qr.add_data(payload)
+        import io
+
+        buf = io.BytesIO()
+        qr.make_image().save(buf, format="PNG")
+        loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+        loader.write(buf.getvalue())
+        loader.close()
+        image.set_from_pixbuf(loader.get_pixbuf())
+
+    lan.connect("toggled", show)
+    show()
+    box.add(Gtk.Label(label="After connecting, open " + url(d)))
+    done = Gtk.Button(label="Done · discard QR code")
+    done.connect("clicked", lambda *_: win.destroy())
+    box.add(done)
+    print("Registering", name, ip, "on the hub. Enter the hub sudo password.")
+    admin(d, "add", name, ip, public)
+    win.show_all()
+    Gtk.main()
+
+
+def manage(d):
+    import gi
+
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk, GLib
+
+    win = Gtk.Window(title="LinuxUtilities • VPN devices")
+    win.set_default_size(610, 480)
+    win.connect("destroy", lambda *_: Gtk.main_quit())
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=18, spacing=12)
+    win.add(box)
+    header = Gtk.Label(label="Phone directory    " + url(d), selectable=True)
+    box.add(header)
+    scroll = Gtk.ScrolledWindow()
+    box.pack_start(scroll, True, True, 0)
+    grid = Gtk.Grid(row_spacing=10, column_spacing=16)
+    scroll.add(grid)
+    bar = Gtk.Box(spacing=8)
+    box.add(bar)
+    entry = Gtk.Entry(placeholder_text="New device name")
+    bar.pack_start(entry, True, True, 0)
+    note = Gtk.Label(
+        label="Changes require hub sudo. Only the new device receives its key.",
+        wrap=True,
+    )
+    box.add(note)
+
+    def launch(*args):
+        terminal(["/usr/bin/python3", str(Path(__file__).resolve()), *args])
+
+    def add(*_):
+        name = entry.get_text().strip()
+        if not re.fullmatch(NAME, name):
+            note.set_text(
+                "Enter a device name with letters, digits, dashes or underscores."
+            )
+            return
+        launch("add", name)
+
+    def remove(_, name, ip):
+        dialog = Gtk.MessageDialog(
+            transient_for=win,
+            modal=True,
+            message_type=Gtk.MessageType.WARNING,
+            buttons=Gtk.ButtonsType.OK_CANCEL,
+            text=f"Revoke WireGuard access for {name} ({ip})?",
+        )
+        ok = dialog.run() == Gtk.ResponseType.OK
+        dialog.destroy()
+        if ok:
+            launch("remove", name, ip)
+
+    def refresh(*_):
+        for w in grid.get_children():
+            grid.remove(w)
+        try:
+            rows = devices(d)
+            addresses = json.loads(
+                subprocess.check_output(
+                    ["ip", "-j", "-4", "addr", "show", "dev", d["interface"]]
+                )
+            )[0]["addr_info"]
+            local = {item["local"] for item in addresses}
+            for i, row in enumerate(rows):
+                name, ip = row["name"], row["ip"]
+                age = max(0, int(time.time()) - row["seen"])
+                state = (
+                    "Hub"
+                    if row["role"] == "hub"
+                    else (
+                        "Never connected"
+                        if not row["seen"]
+                        else "Recent handshake"
+                        if age < 181
+                        else f"{age // 60} min ago"
+                    )
+                )
+                for j, text in enumerate([name, ip, state]):
+                    grid.attach(
+                        Gtk.Label(label=text, xalign=0, selectable=True), j, i, 1, 1
+                    )
+                if row["role"] == "peer" and ip not in local:
+                    b = Gtk.Button(label="Revoke")
+                    b.connect("clicked", remove, name, ip)
+                    grid.attach(b, 3, i, 1, 1)
+            grid.show_all()
+            note.set_text("SSH to the hub, then use a jump host for other devices.")
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            note.set_text("Directory unavailable. " + str(e))
+        return True
+
+    for text, callback in [("Add device · QR", add), ("Refresh", refresh)]:
+        b = Gtk.Button(label=text)
+        b.connect("clicked", callback)
+        bar.add(b)
+    win.show_all()
+    GLib.idle_add(lambda: refresh() and False)
+    GLib.timeout_add_seconds(30, refresh)
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    try:
+        data = profile()
+        args = sys.argv[1:]
+        if not args:
+            manage(data)
+        elif len(args) == 2 and args[0] == "add":
+            enroll(data, args[1])
+        elif len(args) == 3 and args[0] == "remove" and re.fullmatch(NAME, args[1]):
+            ipaddress.IPv4Address(args[2])
+            admin(data, *args)
+        else:
+            raise ValueError("Expected add NAME or remove NAME IP")
+    except Exception as e:
+        print("Device setup stopped.", e)
+        if sys.stdin.isatty():
+            input("Press Enter to close.")
+        sys.exit(1)
