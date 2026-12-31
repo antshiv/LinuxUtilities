@@ -22,6 +22,8 @@ test -x "$app/import_screenshots.sh"
 "$HOME/.local/bin/i" --help >/dev/null
 test -x "$HOME/.local/bin/monitor-sync"
 "$HOME/.local/bin/linuxutilities" --help
+test -s "$app/scripts/timezones/tzdata.zi"
+"$HOME/.local/bin/linuxutilities" timezone check --zone Etc/UTC
 for script in voice_overlay voice_split printer_panel day_notes workday_profile workspace_live workspace_center workspace_breaks workspace_agents workspace_graph install_live_panes; do
     test -f "$app/scripts/$script.py"
 done

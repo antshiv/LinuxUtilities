@@ -11,6 +11,7 @@ fi
 case ${1:-} in
     setup) shift; exec "$root/install-desktop" --install "$@" ;;
     update) shift; exec "$root/install-desktop" --update "$@" ;;
+    timezone) shift; exec /usr/bin/python3 "$root/scripts/timezone_rules.py" "$@" ;;
     breaks) shift; exec /usr/bin/python3 "$root/scripts/workspace_breaks.py" "$@" ;;
     lab) shift; exec /usr/bin/python3 "$root/scripts/ai_lab.py" "$@" ;;
     android-qr) exec /usr/bin/python3 "$root/scripts/network_install_qr.py" ;;
@@ -24,6 +25,6 @@ case ${1:-} in
     notes) shift; exec /usr/bin/python3 "$root/scripts/day_notes.py" "$@" ;;
     hands-free) exec /usr/bin/python3 "$root/scripts/voice_desktop.py" --hands-free ;;
     doctor) exec /usr/bin/python3 "$root/scripts/voice_overlay.py" doctor ;;
-    -h|--help) echo 'Usage: linuxutilities [setup | update | i [--history] | camera | displays | prompter [edit|toggle|play|reset] | breaks [status|settings|start|test|rest|restart] | lab | network | android-qr | devices | wireguard [status|auto|lan|vpn|off|ssh NODE|tunnel NODE] | center [--comfort | --rest | --breaks | --speak] | doctor | notes [YYYY-MM-DD] | hands-free | --panel calendar|printers|layout|shortcuts]'; exit ;;
+    -h|--help) echo 'Usage: linuxutilities [setup | update | timezone [check|update] [--zone REGION] | i [--history] | camera | displays | prompter [edit|toggle|play|reset] | breaks [status|settings|start|test|rest|restart] | lab | network | android-qr | devices | wireguard [status|auto|lan|vpn|off|ssh NODE|tunnel NODE] | center [--comfort | --rest | --breaks | --speak] | doctor | notes [YYYY-MM-DD] | hands-free | --panel defaults|calendar|printers|layout|shortcuts]'; exit ;;
 esac
 exec "$root/build/bin/linux_control_center" "$root" "$@"
