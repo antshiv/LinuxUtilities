@@ -1,6 +1,6 @@
 // Run from the repo root with xvfb-run and a temporary XDG_CONFIG_HOME.
 #define main control_center_main
-#include "../linux_control_center.c"
+#include "../src/control-center/linux_control_center.c"
 #undef main
 
 int main(void) {

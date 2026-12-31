@@ -1,4 +1,4 @@
-#include "../smb_address.h"
+#include "../src/control-center/smb_address.h"
 int main(void) {
     const char *cases[][2] = {
         {"server", "smb://server/"},

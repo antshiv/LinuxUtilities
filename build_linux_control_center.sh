@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SRC="${ROOT_DIR}/linux_control_center.c"
+SRC="${ROOT_DIR}/src/control-center/linux_control_center.c"
 BUILD_DIR="${ROOT_DIR}/build/bin"
 OUT="${BUILD_DIR}/linux_control_center"
 INSTALL_DIR="${HOME}/Programs/bin"

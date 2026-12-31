@@ -354,7 +354,7 @@ Scripts that support this workflow:
 - **rc.lua** - AwesomeWM configuration (window management)
 - **import_screenshots.sh** - Manage screenshots/photos for AI workflows
 - **redshift.sh** - Screen color temperature (reduce eye strain)
-- **remove_duplicate_assets.sh** - Keep system clean
+- **scripts/maintenance/remove_duplicate_assets.sh** - Keep system clean
 - **rescue-windows.sh** - Dual-boot recovery utilities
 
 ---
@@ -387,7 +387,7 @@ Just like:
 ## Related Documentation
 
 - **[WHY_LINUX.md](WHY_LINUX.md)** - Why Linux is the most powerful OS for development
-- **[README.md](README.md)** - Linux utilities and scripts for AwesomeWM workflow
+- **[README.md](../../README.md)** - Linux utilities and scripts for AwesomeWM workflow
 
 ---
 

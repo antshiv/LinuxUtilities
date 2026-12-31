@@ -2,7 +2,7 @@
 
 > **And why it's becoming the most powerful OS for development, not just for me**
 
-![Love Linux](assets/love_linux.png)
+![Love Linux](../../assets/love_linux.png)
 
 ---
 

@@ -385,7 +385,7 @@ run_action() {
     appimage_library) run_folder_bg "$(appimage_root)" ;;
     screenshots_folder) run_folder_bg "${BASE_DIR}/Screenshots" ;;
     workspace_folder) run_folder_bg "${BASE_DIR}" ;;
-    shortcuts_cheatsheet) run_repo_bg "xdg-open SHORTCUTS_CHEATSHEET.md" ;;
+    shortcuts_cheatsheet) run_repo_bg "xdg-open docs/guides/SHORTCUTS_CHEATSHEET.md" ;;
     manim_workspace) run_repo_bg "./manim_tools.sh term-shell" ;;
     manim_version) run_repo_bg "./manim_tools.sh term-version" ;;
     manim_smoke) run_repo_bg "./manim_tools.sh term-smoke" ;;

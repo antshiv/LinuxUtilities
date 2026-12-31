@@ -10,7 +10,7 @@
 
 [Working guide](shortcuts.png) · [Speech search at 120%](shortcuts-search.png) · [Concept](shortcuts-concept.png)
 
-**Start+S** opens a normal window that stays open when focus changes. **Ctrl+F** searches the shortcut tables by key, group or action. Try “move windows”, “unplug”, “TTS” or “wheel”. Use **Ctrl+wheel** or **Ctrl+plus/minus** for 80–240% and **Ctrl+0** to reset. Size is saved in `$XDG_CONFIG_HOME/linuxutilities/shortcut-zoom` (normally under `~/.config`). The guide reads SHORTCUTS_CHEATSHEET.md. **Start+Shift+S** opens Awesome’s live popup for bindings from your current session.
+**Start+S** opens a normal window that stays open when focus changes. **Ctrl+F** searches the shortcut tables by key, group or action. Try “move windows”, “unplug”, “TTS” or “wheel”. Use **Ctrl+wheel** or **Ctrl+plus/minus** for 80–240% and **Ctrl+0** to reset. Size is saved in `$XDG_CONFIG_HOME/linuxutilities/shortcut-zoom` (normally under `~/.config`). The guide reads [the shortcut reference](../guides/SHORTCUTS_CHEATSHEET.md). **Start+Shift+S** opens Awesome’s live popup for bindings from your current session.
 
 **Start+Shift+W** moves windows after an HDMI cable change. The connection determines the direction. Unplugging merges matching workspace numbers onto the laptop. Plugging back in restores the windows previously marked by monitor-sync. This helper currently expects eDP-1 and HDMI-1.
 

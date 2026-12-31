@@ -46,6 +46,9 @@ for script in voice_overlay voice_split printer_panel day_notes workday_profile 
     test -f "$app/scripts/$script.py"
 done
 test -f "$app/assets/notes/lagoon.xml"
+test -s "$app/docs/guides/SHORTCUTS_CHEATSHEET.md"
+test -s "$app/docs/guides/MICROPHONE_HELP.md"
+test -s "$app/docs/workday.md"
 test -f "$app/icons/LinuxUtilitiesStatus/index.theme"
 test ! -e "$XDG_CONFIG_HOME/linuxutilities/workday.json"
 echo 'second install' > "$XDG_CONFIG_HOME/awesome/local.txt"

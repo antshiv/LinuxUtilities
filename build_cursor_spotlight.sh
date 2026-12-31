@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SRC="${ROOT_DIR}/cursor_spotlight.c"
+SRC="${ROOT_DIR}/src/cursor-spotlight/cursor_spotlight.c"
 BUILD_DIR="${ROOT_DIR}/build/bin"
 OUT="${BUILD_DIR}/cursor_spotlight"
 INSTALL_DIR="${HOME}/Programs/bin"

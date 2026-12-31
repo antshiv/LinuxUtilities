@@ -4111,7 +4111,7 @@ static void gtk4_on_audio_bt_profile_action(GtkButton *button, gpointer user_dat
         return;
     }
     if (g_strcmp0(mode, "help") == 0) {
-        snippet = g_strdup("xdg-open MICROPHONE_HELP.md");
+        snippet = g_strdup("xdg-open docs/guides/MICROPHONE_HELP.md");
     } else if (g_strcmp0(mode, "status") == 0) {
         snippet = g_strdup("./scripts/audio_bt_profile.sh status > /tmp/linuxutilities_audio_bt_status.txt 2>&1 && xdg-open /tmp/linuxutilities_audio_bt_status.txt");
     } else {
@@ -5512,7 +5512,7 @@ static GtkWidget *gtk4_build_utilities_tab(Gtk4State *state) {
     gchar *cmd_dot = gtk4_repo_shell(state, "./presenter_dash.sh dot");
     gchar *cmd_arrow = gtk4_repo_shell(state, "./presenter_dash.sh arrow");
     gchar *cmd_install_gromit = gtk4_repo_shell(state, "./install_gromit_profile.sh");
-    gchar *cmd_shortcuts = gtk4_repo_shell(state, "xdg-open SHORTCUTS_CHEATSHEET.md");
+    gchar *cmd_shortcuts = gtk4_repo_shell(state, "xdg-open docs/guides/SHORTCUTS_CHEATSHEET.md");
     gchar *cmd_teleprompter = gtk4_repo_shell(state, "./launch_teleprompter.sh");
     gchar *cmd_presenter_canvas = gtk4_repo_shell(state, "./launch_presenter_canvas.sh");
     gchar *cmd_storyboard_dsl = gtk4_repo_shell(state, "./launch_presenter_storyboard.sh");
@@ -5664,7 +5664,7 @@ static GtkWidget *gtk4_build_shortcuts_tab(Gtk4State *state) {
     GtkWidget *panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     GtkWidget *scroller = gtk_scrolled_window_new();
     GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    gchar *file = g_build_filename(state->launch_dir ? state->launch_dir : ".", "SHORTCUTS_CHEATSHEET.md", NULL);
+    gchar *file = g_build_filename(state->launch_dir ? state->launch_dir : ".", "docs/guides/SHORTCUTS_CHEATSHEET.md", NULL);
     gchar *contents = NULL;
     gsize len = 0;
 
@@ -5696,7 +5696,7 @@ static GtkWidget *gtk4_build_shortcuts_tab(Gtk4State *state) {
             content,
             "Shortcut cheat sheet not found.\n\n"
             "- Use Utilities -> Shortcut Cheat Sheet to open the markdown file.\n"
-            "- Expected file: `SHORTCUTS_CHEATSHEET.md`");
+            "- Expected file: `docs/guides/SHORTCUTS_CHEATSHEET.md`");
     }
 
     gtk_box_append(GTK_BOX(panel), scroller);

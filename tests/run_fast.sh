@@ -14,7 +14,7 @@ for script in \
     launch_presenter_canvas.sh \
     launch_presenter_storyboard.sh \
     launch_teleprompter.sh \
-    test_linux_control_center_smoke.sh \
+    tests/test_linux_control_center_smoke.sh \
     import_screenshots.sh \
     install_gromit_profile.sh \
     scripts/audio_bt_profile.sh \
@@ -27,7 +27,7 @@ for script in \
     scripts/bluetooth_refresh.sh \
     redshift.sh \
     install_workspace_shortcuts.sh \
-    setup_git_guardrails.sh; do
+    scripts/maintenance/setup_git_guardrails.sh; do
     if [[ -f "$script" ]]; then
         bash -n "$script"
     fi
@@ -61,9 +61,11 @@ else
 fi
 
 echo "[fast] Docs build"
+python3 -m unittest -q tests.test_docs_policy
+python3 tests/docs_links_test.py
 bash "$ROOT_DIR/docs/build.sh" >/dev/null
 
 echo "[fast] Build + GUI smoke"
-"$ROOT_DIR/test_linux_control_center_smoke.sh"
+"$ROOT_DIR/tests/test_linux_control_center_smoke.sh"
 
 echo "[fast] PASS"

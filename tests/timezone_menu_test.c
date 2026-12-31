@@ -1,6 +1,6 @@
 // Run under Xvfb from the repository root. No updates or other privileged actions.
 #define main control_center_main
-#include "../linux_control_center.c"
+#include "../src/control-center/linux_control_center.c"
 #undef main
 
 int main(void) {

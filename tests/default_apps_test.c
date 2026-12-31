@@ -1,6 +1,6 @@
 // Run with an isolated XDG configuration and Xvfb. No applications are launched.
 #define main control_center_main
-#include "../linux_control_center.c"
+#include "../src/control-center/linux_control_center.c"
 #undef main
 
 int main(void) {

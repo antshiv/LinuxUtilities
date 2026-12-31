@@ -2,10 +2,10 @@
 
 ## Current State (2026-03-03)
 
-- `linux_control_center.c` is now GTK4-only.
+- `src/control-center/linux_control_center.c` is now GTK4-only.
 - `build_linux_control_center.sh` builds with `pkg-config gtk4`.
 - GTK3 fallback code was removed to simplify maintenance.
-- `gtk_dsl_demo.c` also builds on GTK4.
+- `src/gtk-dsl/gtk_dsl_demo.c` also builds on GTK4.
 
 ## Install (Ubuntu/Mint)
 

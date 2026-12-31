@@ -11,7 +11,7 @@ DEFAULT_BASE_DEST_DIR="." # Current directory for base feature folders
 
 # Function to display help message
 display_help() {
-    echo "Usage: ./extract_stitch_zip.sh [zip_file_path]"
+    echo "Usage: ./scripts/maintenance/extract_stitch_zip.sh [zip_file_path]"
     echo ""
     echo "If no zip_file_path is provided, the script will search for 'stitch_*.zip' files"
     echo "in your Downloads directory, prompt for confirmation, and process them."

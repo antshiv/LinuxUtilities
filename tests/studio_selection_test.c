@@ -1,7 +1,7 @@
 /* cc tests/studio_selection_test.c $(pkg-config --cflags --libs gtk4 xrandr x11) -lm -o /tmp/studio-test
  * xvfb-run -a /tmp/studio-test */
 #define main control_center_main
-#include "../linux_control_center.c"
+#include "../src/control-center/linux_control_center.c"
 #undef main
 
 int main(void) {
