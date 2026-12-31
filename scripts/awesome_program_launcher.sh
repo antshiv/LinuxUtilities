@@ -152,6 +152,7 @@ action_label() {
     panel_dependencies) echo "Dependencies · Check installation" ;;
     monitor_sync) echo "Move windows · Sync HDMI monitor and laptop workspaces" ;;
     linux_control_center) echo "LinuxUtilities Control Center" ;;
+    wireguard) echo "WireGuard · Compute nodes and AI tunnels" ;;
     presenter_canvas) echo "Presenter Canvas" ;;
     storyboard_dsl) echo "Storyboard DSL" ;;
     teleprompter) echo "Browser teleprompter" ;;
@@ -193,7 +194,7 @@ action_icon() {
     panel_folders) echo "folder" ;;
     panel_audio) echo "audio-card" ;;
     panel_connectivity) echo "network-wireless" ;;
-    panel_*|linux_control_center) echo "applications-system" ;;
+    panel_*|linux_control_center|wireguard) echo "applications-system" ;;
     presenter_canvas|storyboard_dsl|teleprompter) echo "applications-graphics" ;;
     present_prep|present_live|present_live_code) echo "video-display" ;;
     bluetooth_center) echo "bluetooth" ;;
@@ -226,7 +227,7 @@ label_to_action() {
   local label="$1"
   local id
   for id in \
-    linux_control_center day_notes "${panels[@]}" presenter_canvas storyboard_dsl teleprompter present_prep present_live present_live_code \
+    linux_control_center wireguard day_notes "${panels[@]}" presenter_canvas storyboard_dsl teleprompter present_prep present_live present_live_code \
     bluetooth_center xclip_cleanup x11_clipboard_recover network_connections audio_mixer system_monitor appimage_library mindmap screenshots_folder workspace_folder shortcuts_cheatsheet \
     manim_workspace manim_version manim_smoke build_control_center build_cursor_spotlight terminal files browser; do
     if [[ "$(action_label "${id}")" == "${label}" ]]; then
@@ -307,7 +308,7 @@ print_entries() {
     return 0
   fi
   emit_section "Favorites"
-  for id in linux_control_center day_notes present_prep present_live presenter_canvas teleprompter; do
+  for id in linux_control_center wireguard day_notes present_prep present_live presenter_canvas teleprompter; do
     emit_action_row "${id}"
   done
   emit_section "Recent"
@@ -342,6 +343,7 @@ run_action() {
   fi
   case "${action_id}" in
     workday) run_repo_bg "exec /usr/bin/python3 scripts/workday.py" ;;
+    wireguard) run_repo_bg "./linuxutilities wireguard" ;;
     day_notes) run_repo_bg "exec /usr/bin/python3 scripts/day_notes.py" ;;
     monitor_sync) run_repo_bg "./scripts/monitor-sync" ;;
     panel_*)
