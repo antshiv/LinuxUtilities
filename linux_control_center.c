@@ -4475,6 +4475,7 @@ static void gtk4_on_command_palette_entry_activate(GtkEntry *entry, gpointer use
 }
 
 #include "control_center_pages.h"
+#include "default_apps.h"
 
 static GtkWidget *gtk4_build_command_palette_tab(Gtk4State *state) {
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
@@ -5485,6 +5486,7 @@ static GtkWidget *gtk4_build_connectivity_tab(Gtk4State *state) {
     gtk_box_append(GTK_BOX(root), intro);
     gtk_grid_set_column_homogeneous(GTK_GRID(grid),TRUE);
     radio_cards(state,root);
+    gtk_box_append(GTK_BOX(root),surface_button(state,"Install on Android","android-qr"));
     GtkWidget *advanced=gtk_expander_new("More tools   ·   Bluetooth repair, Tailscale, diagnostics and audio");
     gtk_expander_set_child(GTK_EXPANDER(advanced),grid);
     gtk_box_append(GTK_BOX(root),advanced);
@@ -7818,6 +7820,7 @@ static GtkWidget *gtk4_panel_tab(const char *label, const char *icon_name) {
 }
 
 #include "awesome_layout.h"
+#include "studio_displays.h"
 #include "printer_panel.h"
 
 static GtkWidget *gtk4_build_ui(Gtk4State *state) {
@@ -7862,6 +7865,7 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     gtk_box_append(GTK_BOX(header), title);
     gtk_box_append(GTK_BOX(header), spacer);
     gtk_box_append(GTK_BOX(header), surface_button(state, "AI Lab", "lab"));
+    gtk_box_append(GTK_BOX(header), surface_button(state, "Compute", "wireguard"));
     gtk_box_append(GTK_BOX(header), surface_button(state, "Workspace", "center"));
     GtkWidget *hide_tabs = gtk_toggle_button_new_with_label("Focus");
     g_object_bind_property(hide_tabs, "active", notebook, "show-tabs",
@@ -7886,9 +7890,12 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
         gint *index;
     } panels[] = {
         {"night-light","Night Light","weather-clear-night-symbolic",tab_night,NULL},
+        {"prompter","Prompter","media-playback-start-symbolic",settings_wrap(studio_page(state),"sky",TRUE),NULL},
+        {"displays","Displays","video-display-symbolic",settings_wrap(studio_displays_page(state),"sky",TRUE),NULL},
         {"audio","Audio","audio-volume-high-symbolic",settings_wrap(tab_audio,"ocean",TRUE),&state->audio_page},
         {"connectivity","Connectivity","network-wireless-symbolic",settings_wrap(tab_connectivity,"sky",TRUE),&state->connectivity_page},
         {"system","System","power-profile-performance-symbolic",settings_wrap(system_page(state),"sky",TRUE),NULL},
+        {"defaults","Default Apps","preferences-system-symbolic",settings_wrap(defaults_page(state),"sky",TRUE),NULL},
         {"printers","Printers","printer-symbolic",settings_wrap(printer_page(state),"sky",TRUE),NULL},
         {"layout","Awesome Layout","preferences-desktop-workspaces-symbolic",settings_wrap(desk_page(state),"sky",TRUE),NULL},
         {"calendar","Calendar","x-office-calendar-symbolic",settings_wrap(calendar_page(state),"sky",TRUE),NULL},

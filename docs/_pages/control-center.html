@@ -4,6 +4,43 @@
 <h1>Control Center</h1>
 <p><a href="studio.html">Explore all 30 desktop and AI Lab screenshots</a></p>
 
+<h2>Compute nodes and WireGuard</h2>
+<p>Choose Compute in Control Center or AI Lab, or run <code>linuxutilities wireguard</code>.
+Refresh checks the SSH identity and shows CPU threads, available RAM and NVIDIA GPU memory when
+the driver reports it. SSH terminal opens an interactive connection. Open tunnel forwards a local
+loopback port to a service already running on the selected node. Close the panel to end that tunnel.
+Other local users may reach a loopback listener. Keep authentication enabled on the service.</p>
+<pre><code>linuxutilities wireguard status
+linuxutilities wireguard ssh worker
+linuxutilities wireguard tunnel worker --local 11435 --remote 11434</code></pre>
+<p>Install WireGuard tools, OpenSSH client, iproute2, Python 3 and GTK 3 with PyGObject.
+Start with a working wg-quick client and SSH aliases. The client needs one peer with one
+management /32. Assign each worker its own tunnel address and key. Configure the hub with
+a separate /32 per worker. Configure SSH HostName with each tunnel IP, ProxyJump with the
+hub alias for workers, and verified host keys. Test each login with <code>ssh -o BatchMode=yes worker</code>.
+Keep private keys on their originating machines. The interface never imports keys.</p>
+<p>Create <code>~/.config/linuxutilities/compute.json</code>. Replace the example addresses and
+aliases with yours. Names must match your SSH aliases.</p>
+<pre><code>{"interface":"wg0","hub":"10.20.0.1","nodes":{"hub":"10.20.0.1","worker":"10.20.0.2"}}</code></pre>
+<h3>Optional automatic endpoint switching on a client</h3>
+<p>Create a local file outside the checkout such as <code>~/roam.json</code>. Use the hub's
+public WireGuard key, its private Ethernet address, its public IPv4 address and its UDP port.
+Forward that UDP port to the hub at your router and reserve the hub's LAN address.</p>
+<pre><code>{"interface":"wg0","hub":"10.20.0.1","peer":"HUB_PUBLIC_KEY","lan":"192.168.1.7","vpn":"PUBLIC_IPV4","port":51820,"mode":"auto"}
+sudo /usr/bin/python3 -I scripts/wireguard_link.py install --profile "$HOME/roam.json"
+linuxutilities wireguard auto</code></pre>
+<p>Run the install command from a trusted checkout with the client connected. It installs a
+root-owned helper in /usr/local/libexec, a profile in /etc/wireguard/linuxutilities.json and
+a linuxutilities-wireguard systemd timer. Repeat installation after helper or address changes.
+Auto checks the hub SSH port through the tunnel about every 45 seconds. LAN and VPN manually
+select private and public endpoints. A failed check restores the previous endpoint.
+Disconnect stops the dedicated interface and disables its boot service until reconnected.
+For removal, stop and disable linuxutilities-wireguard.timer, remove its service and timer
+from /etc/systemd/system and remove the helper and profile. Reload systemd with
+<code>sudo systemctl daemon-reload</code>. Keep another access route until an off-site test
+shows VPN and verified SSH to all required nodes. This setup requires a reachable hub and
+provides no relay or automatic public IP discovery.</p>
+
 <p>Open the Control Center with Logitech button 9 in the supplied AwesomeWM configuration. Button 8 opens Flameshot. Open a project first to have Screenshot Studio browse its <code>Screenshots/</code> folder. The tabs also take you to display temperature, audio routing and a local microphone check.</p>
 
 <h2>Watch the narrated desktop tour</h2>
@@ -156,3 +193,72 @@ end, {description = "open control center", group = "utilities"})</code></pre>
 <p>The AwesomeWM menu also mirrors the new storage actions under <code>LinuxUtilities -&gt; storage</code>, so you can reach the Drives tab, USB mount helpers, and Samba 530 helper actions from the desktop menu.</p>
 
 <p>Device widgets react to session D-Bus signals from the LinuxUtilities event bridge. Install it with <code>make device-events-install</code>. Use <code>Mod4+Ctrl+A</code>, <code>Mod4+Ctrl+B</code>, and <code>Mod4+Ctrl+W</code> for focused Audio, Bluetooth, and Network controls.</p>
+
+<h2>Prompter</h2>
+<p>Open <code>linuxutilities prompter</code> or choose Prompter in Control Center.
+Paste a script on the right. Adjust type, colors, opacity, margins and speed on the left.
+Brightness scales the rendered colors. Choose Preview &amp; guides for alignment, the eye line,
+a reading marker, or text file import and export.</p>
+<p>Choose Show reader to place the script on a separate 1024 × 600 DVI-I display.
+Closing either control window leaves playback running. Show desktop or
+<kbd>Super</kbd> + <kbd>Alt</kbd> + <kbd>P</kbd> hides the reader.
+Scripts and preferences are stored locally in <code>$XDG_STATE_HOME/studio/prompter.json</code>
+(default <code>~/.local/state/studio/prompter.json</code>). Reopening after a restart restores
+the previous output mode when the display is available, with playback paused.</p>
+<p>For a Stream Deck or pedal, bind <code>linuxutilities prompter slower</code>,
+<code>linuxutilities prompter play</code> and <code>linuxutilities prompter faster</code>.
+The same command accepts <code>reset</code>, <code>mirror</code> and <code>toggle</code>.</p>
+<p>Displays shows the monitor layout and opens ARandR for changes.
+Camera controls expose settings reported by the selected V4L2 device.</p>
+
+<h2>VPN devices and Android enrollment</h2>
+<p>Use a dedicated IPv4 hub with one /32 per peer, no SaveConfig directive, and
+a unique <code># device-name</code> comment inside each [Peer] block. Keep a backup
+and independent recovery access. On the hub run the following from a trusted checkout.
+The final argument protects your administration device against removal.</p>
+<pre><code>sudo scripts/install_vpn_directory.sh wg0 10.20.0.1 10.20.0.0/24 hub 10.20.0.2</code></pre>
+<p>The unprivileged directory listens on the WireGuard interface at TCP 8787.
+If the host firewall filters this interface, allow that port from enrolled peers on
+the VPN interface only. Keep this port off the public router. Devices on the VPN can
+see names, addresses and last handshake times. No SSH credentials or peer keys are served.
+A privileged timer checks the saved and running peer lists every 30 seconds.</p>
+<p>On the administration laptop, set up compute.json as above. Create
+<code>~/.config/linuxutilities/enrollment.json</code> with the hub's public key and endpoints.</p>
+<pre><code>{"network":"10.20.0.0/24","peer":"HUB_PUBLIC_KEY","lan":"192.168.1.7","vpn":"PUBLIC_IPV4","port":51820}</code></pre>
+<p>Choose Compute → VPN devices or run <code>linuxutilities devices</code>. Enter a new name,
+click Add device and authenticate to the hub. In the Android WireGuard app scan the private QR
+code. Do not share the code. The enrollment window holds the client private key in memory.
+Closing it discards the code. If you lose it, revoke that device and enroll it again.
+Enable the tunnel and open <code>http://10.20.0.1:8787</code> with your actual hub IP.
+The default client route covers the hub only. Use a separate SSH client with the hub as a
+jump host for other nodes. SSH account setup is separate from VPN enrollment.
+Revoking a peer removes its VPN access and leaves SSH accounts and other networks unchanged.</p>
+
+<h2>Install on Android</h2>
+<p><a href="https://github.com/antshiv/LinuxUtilities/releases/download/android-v1.2/AntshivNetwork.apk">Download Antshiv Network 1.2</a>
+or <a href="https://github.com/antshiv/LinuxUtilities/releases/download/android-v1.2/Install-on-Android.png">save the download QR code</a>.
+The download works over cellular or any Wi-Fi. To open the QR on Linux, choose Connectivity → Install on Android,
+run <code>linuxutilities install android</code>, or say “Install on Android” in hands-free mode.
+Scan with the phone camera and choose Install or Update. Existing WireGuard profiles stay in place.
+The app needs an enrolled WireGuard connection to access the device directory.</p>
+<p>For offline transfer, the Debian package bundles a verified copy of the signed APK.
+Choose Share on local Wi-Fi on a trusted LAN. When multiple interfaces are available,
+select the one connected to your phone’s network. The local link expires after 15 minutes,
+on closing the window, or if the selected address disappears. Guest Wi-Fi may block local transfers.</p>
+<h2>Antshiv Network</h2>
+<p>Run <code>linuxutilities network</code> on the laptop. The live list combines WireGuard
+handshakes and SSH resource checks. Copy IP works without launching SSH. Reconnect restarts
+the local wg-quick service and briefly interrupts tunnels. Choose Auto first if disconnected.</p>
+<p>The Android companion in <code>android/network</code> uses the official WireGuard app and
+the private directory. Its initial configuration uses the 10.77.0.0/24 network, hub 10.77.0.1
+and SSH account antshiv. For another deployment update the activity constants, address checks,
+SSH commands and the network security XML before building. It does not contain the phone key.
+Install WireGuard first, enroll the phone, and then install the signed companion APK.</p>
+<p>For optional Connect and Disconnect controls, enable Allow remote control apps in WireGuard
+and grant the companion permission. Enter the exact profile name in Settings. To keep this
+permission disabled, use the WireGuard button and switch profiles manually. SSH opens a client
+for the hub or copies an OpenSSH jump command for another machine.</p>
+<p>Build with JDK 17, Android SDK platform 35, build tools 35.0.0 and zip. Set JAVA_HOME,
+ANDROID_SDK_ROOT, LU_KEYSTORE and LU_STOREPASS outside Git. Use a protected signing keystore
+with alias network. Run <code>android/network/build.sh</code> and transfer
+<code>build/android/AntshivNetwork.apk</code> over USB. The package builder verifies the pinned SHA-256 digest and fetches the GitHub release if no local build exists. Update the version and digest in <code>scripts/android_release.py</code> when releasing a new signed APK.</p>

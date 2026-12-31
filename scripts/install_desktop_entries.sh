@@ -32,7 +32,7 @@ Comment=${comment}
 Exec=${exec_cmd}
 Terminal=false
 Categories=Utility;Development;
-Icon=${ICON_PATH}
+Icon=${5:-$ICON_PATH}
 StartupNotify=true
 EOF
 }
@@ -41,6 +41,10 @@ write_entry "linuxutilities-control-center.desktop" \
   "LinuxUtilities Control Center" \
   "GTK4 control center for LinuxUtilities workflow" \
   "bash -lc 'if [ -x \"${BASE_DIR}/build/bin/linux_control_center\" ]; then exec \"${BASE_DIR}/build/bin/linux_control_center\" \"${BASE_DIR}\"; elif [ -x \"$HOME/Programs/bin/linux_control_center\" ]; then exec \"$HOME/Programs/bin/linux_control_center\" \"${BASE_DIR}\"; else echo \"linux_control_center (GTK4) not found. Build with ./build_linux_control_center.sh\"; fi'"
+
+write_entry "linuxutilities-android.desktop" "Install on Android" "Download Antshiv Network using a QR code" "\"${BASE_DIR}/linuxutilities\" android-qr" "${BASE_DIR}/assets/antshiv/launcher.svg"
+
+write_entry "antshiv-network.desktop" "Antshiv Network" "WireGuard devices and compute nodes" "\"${BASE_DIR}/linuxutilities\" network" "${BASE_DIR}/assets/antshiv/launcher.svg"
 
 write_entry "linuxutilities-presenter-canvas.desktop" \
   "LinuxUtilities Presenter Canvas" \

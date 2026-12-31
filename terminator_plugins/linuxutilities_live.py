@@ -50,6 +50,8 @@ def panes():
 class Bridge(dbus.service.Object):
     def __init__(self):
         bus = dbus.SessionBus(private=True, mainloop=DBusGMainLoop())
+        # Terminator unloads plugins during splits. Closing this private bus must not exit the app.
+        bus.set_exit_on_disconnect(False)
         name = dbus.service.BusName(f"{INTERFACE}.p{os.getpid()}", bus, do_not_queue=True)
         super().__init__(name, "/Panes")
         self.allowed = set()

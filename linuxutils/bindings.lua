@@ -414,6 +414,10 @@ local function build_global_keys(opts)
                 history_path = awful.util.get_cache_dir() .. "/history_eval",
             })
         end, { description = "lua execute prompt", group = "awesome" }),
+        awful.key({ modkey, "Mod1" }, "p", function()
+            local root = os.getenv("LINUXUTILITIES_DIR") or os.getenv("HOME") .. "/LinuxUtilities"
+            awful.spawn({root .. "/linuxutilities", "prompter", "toggle"}, false)
+        end, { description = "toggle teleprompter desktop", group = "LinuxUtilities / desktop" }),
         awful.key({ modkey }, "p", function()
             menubar.show()
         end, { description = "show the menubar", group = "launcher" }),

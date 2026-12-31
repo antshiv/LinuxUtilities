@@ -13,12 +13,19 @@ mkdir -p "$tmp/test path"
 dpkg-deb -x "$1" "$tmp/test path"
 app="$tmp/test path/usr/lib/linuxutilities"
 cd "$app"
+test -f "$tmp/test path/usr/share/applications/linuxutilities-android.desktop"
+PYTHONPATH="$app/scripts" /usr/bin/python3 -c 'import android_release; assert android_release.bundled()'
 ./install-desktop --deploy
 grep -qx original "$XDG_CONFIG_HOME"/awesome.backup-*/rc.lua
 grep -Fq "$app" "$XDG_CONFIG_HOME/awesome/rc.lua"
 test -x "$HOME/.local/bin/desk-start"
+test -x "$HOME/.local/bin/i"
+test -x "$app/import_screenshots.sh"
+"$HOME/.local/bin/i" --help >/dev/null
 test -x "$HOME/.local/bin/monitor-sync"
 "$HOME/.local/bin/linuxutilities" --help
+test -s "$app/scripts/timezones/tzdata.zi"
+"$HOME/.local/bin/linuxutilities" timezone check --zone Etc/UTC
 for script in voice_overlay voice_split printer_panel day_notes workday_profile workspace_live workspace_center workspace_breaks workspace_agents workspace_graph install_live_panes; do
     test -f "$app/scripts/$script.py"
 done
@@ -27,6 +34,7 @@ test -f "$app/icons/LinuxUtilitiesStatus/index.theme"
 test ! -e "$XDG_CONFIG_HOME/linuxutilities/workday.json"
 echo 'second install' > "$XDG_CONFIG_HOME/awesome/local.txt"
 ./install-desktop --deploy
+test "$(grep -c '^alias i=' "$HOME/.bash_aliases")" = 1
 test -f "$XDG_CONFIG_HOME/terminator/plugins/linuxutilities_live.py"
 test "$(grep -o LinuxUtilitiesLive "$XDG_CONFIG_HOME/terminator/config" | wc -l)" = 1
 grep -qx 'second install' "$XDG_CONFIG_HOME/awesome/local.txt"

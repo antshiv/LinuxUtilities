@@ -5,6 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 cd "$ROOT_DIR"
 
+bash tests/import_screenshot_copy.sh
 echo "[fast] Bash syntax checks"
 for script in \
     build_linux_control_center.sh \
@@ -50,6 +51,7 @@ echo "[fast] Folder navigator provider tests"
 
 echo "[fast] CKE Kokoro summary controller tests"
 python3 -m unittest -q tests.test_cke_kokoro_reader
+python3 -m unittest -q tests.test_compute_nodes tests.test_vpn_directory
 
 if command -v node >/dev/null 2>&1; then
     echo "[fast] Presenter canvas JS tests"

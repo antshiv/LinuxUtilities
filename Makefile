@@ -358,6 +358,7 @@ linuxutils: deps-check build-all
 >@echo "Tip: run 'make build-all-install' if you want binaries in $(PROGRAMS_BIN)"
 
 linuxutils-install: deps-check build-all-install
+>@bash scripts/install_screenshot_alias.sh
 >@echo "LinuxUtilities build/install complete."
 
 docs:

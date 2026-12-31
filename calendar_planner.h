@@ -375,6 +375,92 @@ static void planner_export(GtkButton *button, Planner *p) {
     gtk4_spawn_with_feedback(p->app, cmd, "Choose where to save the calendar for Thunderbird.");
 }
 
+/* Run the offline check outside the GTK main loop. The label owns the script path. */
+static void time_rules_result(GObject *source, GAsyncResult *result, gpointer data) {
+    g_autoptr(GtkLabel) label = GTK_LABEL(data);
+    g_autofree char *out = NULL, *err = NULL;
+    g_autoptr(GError) error = NULL;
+    GSubprocess *proc = G_SUBPROCESS(source);
+    gboolean done = g_subprocess_communicate_utf8_finish(proc, result, &out, &err, &error);
+    g_object_set_data(G_OBJECT(label), "running", NULL);
+    const char *message = !done ? error->message :
+        (err && *err ? g_strstrip(err) : out && *out ? g_strstrip(out) : "Time zone check failed.");
+    gtk_label_set_text(label, message);
+    GtkWidget *menu = gtk_widget_get_ancestor(GTK_WIDGET(label), GTK_TYPE_MENU_BUTTON);
+    if (menu)
+        gtk_menu_button_set_label(GTK_MENU_BUTTON(menu),
+            done && g_subprocess_get_successful(proc) ? "Time zone" : "Check clock");
+}
+
+static void time_rules_check(GtkWidget *widget, gpointer data) {
+    (void)widget;
+    GtkLabel *label = GTK_LABEL(data);
+    if (g_object_get_data(G_OBJECT(label), "running")) return;
+    g_autoptr(GError) error = NULL;
+    g_autoptr(GSubprocess) proc = g_subprocess_new(
+        G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE, &error,
+        "/usr/bin/python3", g_object_get_data(G_OBJECT(label), "script"), "check", NULL);
+    if (!proc) {
+        gtk_label_set_text(label, error->message);
+        return;
+    }
+    g_object_set_data(G_OBJECT(label), "running", GINT_TO_POINTER(1));
+    g_subprocess_communicate_utf8_async(proc, NULL, NULL, time_rules_result, g_object_ref(label));
+}
+
+static void time_rules_update(GtkButton *button, gpointer data) {
+    Gtk4State *app = data;
+    g_autofree char *quoted = g_shell_quote(g_object_get_data(G_OBJECT(button), "script"));
+    g_autofree char *cmd = g_strdup_printf(
+        "terminator -u -x /usr/bin/python3 %s update --hold", quoted);
+    gtk4_spawn_with_feedback(app, cmd, "Review the time zone update in the terminal.");
+    gtk_popover_popdown(GTK_POPOVER(gtk_widget_get_ancestor(GTK_WIDGET(button), GTK_TYPE_POPOVER)));
+}
+
+static GtkWidget *time_rules_menu(Gtk4State *app) {
+    GtkWidget *menu = gtk_menu_button_new();
+    gtk_menu_button_set_label(GTK_MENU_BUTTON(menu), "Time zone");
+    gtk_widget_set_tooltip_text(menu, "Check local clock rules and update tzdata");
+    /* A screenshot folder or working directory is not a trusted helper location. */
+    g_autofree char *binary = g_file_read_link("/proc/self/exe", NULL);
+    g_autofree char *root = gtk4_find_launch_dir_from_binary(binary);
+    if (!root) root = g_strdup(g_getenv("LINUXUTILITIES_ROOT"));
+    if (!root || !g_path_is_absolute(root)) {
+        gtk_widget_set_sensitive(menu, FALSE);
+        gtk_widget_set_tooltip_text(menu, "Open using the linuxutilities launcher to check time zones.");
+        return menu;
+    }
+    GtkWidget *pop = gtk_popover_new();
+    gtk_menu_button_set_popover(GTK_MENU_BUTTON(menu), pop);
+    GtkWidget *panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_popover_set_child(GTK_POPOVER(pop), panel);
+    gtk_box_append(GTK_BOX(panel), settings_label("TIME ZONE RULES", "lcu-section-label"));
+    GtkWidget *status = settings_label("Checking local rules…", "utility-title");
+    gtk_label_set_wrap(GTK_LABEL(status), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(status), 40);
+    gtk_label_set_selectable(GTK_LABEL(status), TRUE);
+    gtk_box_append(GTK_BOX(panel), status);
+    g_object_set_data_full(G_OBJECT(status), "script",
+        g_build_filename(root, "scripts", "timezone_rules.py", NULL), g_free);
+    GtkWidget *hint = settings_label("Checks run offline. Updates use APT and require approval in a terminal.", "dim-label");
+    gtk_label_set_wrap(GTK_LABEL(hint), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(hint), 38);
+    gtk_box_append(GTK_BOX(panel), hint);
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(panel), row);
+    GtkWidget *check = gtk_button_new_with_label("Check again");
+    GtkWidget *update = gtk_button_new_with_label("Update rules…");
+    gtk_box_append(GTK_BOX(row), check);
+    gtk_box_append(GTK_BOX(row), update);
+    g_object_set_data_full(G_OBJECT(update), "script",
+        g_strdup(g_object_get_data(G_OBJECT(status), "script")), g_free);
+    g_signal_connect(check, "clicked", G_CALLBACK(time_rules_check), status);
+    g_signal_connect(update, "clicked", G_CALLBACK(time_rules_update), app);
+    g_signal_connect(menu, "map", G_CALLBACK(time_rules_check), status);
+    g_signal_connect(pop, "map", G_CALLBACK(time_rules_check), status);
+    return menu;
+}
+
 static GtkWidget *calendar_page(Gtk4State *app) {
     Planner *p = g_new0(Planner, 1);
     p->app = app;
@@ -415,6 +501,7 @@ static GtkWidget *calendar_page(Gtk4State *app) {
     gtk_widget_set_halign(local,GTK_ALIGN_END);
     gtk_widget_set_tooltip_text(local,"Appointments and notes are stored on this device.");
     gtk_box_append(GTK_BOX(bar),local);
+    gtk_box_append(GTK_BOX(bar), time_rules_menu(app));
     GtkWidget *export = gtk_button_new_with_label("Export .ics");
     gtk_widget_set_tooltip_text(export, "Save all events for import into Thunderbird or another calendar");
     g_signal_connect(export, "clicked", G_CALLBACK(planner_export), p);

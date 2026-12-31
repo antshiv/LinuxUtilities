@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$(realpath "$0")")"
 root=$PWD
-packages=(awesome lua-lgi rofi thunar gvfs-backends gvfs-fuse network-manager network-manager-gnome
+packages=(tzdata python3-qrcode python3-pil wireguard-tools openssh-client iproute2 arandr v4l-utils awesome lua-lgi rofi thunar gvfs-backends gvfs-fuse network-manager network-manager-gnome
           blueman bluez pavucontrol terminator flameshot ffmpeg xclip xdotool wmctrl x11-utils
           x11-xserver-utils python3 python3-numpy python3-gst-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good librsvg2-common poppler-utils espeak-ng tesseract-ocr python3-gi python3-gi-cairo python3-configobj python3-xlib python3-dbus gir1.2-gtk-3.0
           gir1.2-gtksource-4 gir1.2-atspi-2.0 libnotify-bin cups cups-client cups-ipp-utils
@@ -50,6 +50,9 @@ if [[ "$mode" == --install ]]; then
         sudo apt-get update
         sudo apt-get -y --no-remove install "${packages[@]}" "${build[@]}"
         bash build_linux_control_center.sh
+        # Prefetch the signed companion for offline LAN transfers on checkout installs.
+        /usr/bin/python3 scripts/android_release.py --cache ||
+            echo "Offline APK unavailable. Install on Android still works via GitHub." >&2
     fi
     if (( voice )); then
         ./install-voice --awesome
@@ -94,6 +97,7 @@ fi
 install -m755 build/bin/linux_control_center "$HOME/Programs/bin/linux_control_center"
 ln -sfn "$root/linuxutilities" "$HOME/.local/bin/linuxutilities"
 ln -sfn "$root/scripts/monitor-sync" "$HOME/.local/bin/monitor-sync"
+bash "$root/scripts/install_screenshot_alias.sh"
 ln -sfn "$root/scripts/workday.py" "$HOME/.local/bin/desk-start"
 if [[ "$mode" == --install ]]; then
     if (( voice )); then

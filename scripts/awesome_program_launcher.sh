@@ -133,7 +133,10 @@ action_label() {
   case "$1" in
     workday) echo "Workday · Open missing workspaces" ;;
     day_notes) echo "Day Notes · Notepad and dictation" ;;
+    panel_prompter) echo "Prompter · Script, appearance and playback" ;;
+    panel_displays) echo "Displays · Layout and camera controls" ;;
     panel_night-light) echo "Night Light · Brightness and contrast" ;;
+    panel_defaults) echo "Default Apps · Files, folders, browser, mail and MIME types" ;;
     panel_printers) echo "Printers · Add printer, print PDF, queue and scan" ;;
     panel_layout) echo "Awesome Layout · Workspaces, Terminator panes and startup" ;;
     panel_calendar) echo "Calendar · Dates and world clocks" ;;
@@ -150,9 +153,11 @@ action_label() {
     panel_dependencies) echo "Dependencies · Check installation" ;;
     monitor_sync) echo "Move windows · Sync HDMI monitor and laptop workspaces" ;;
     linux_control_center) echo "LinuxUtilities Control Center" ;;
+    android_qr) echo "Install on Android · Antshiv Network" ;;
+    wireguard) echo "Antshiv Network · WireGuard, compute and AI tunnels" ;;
     presenter_canvas) echo "Presenter Canvas" ;;
     storyboard_dsl) echo "Storyboard DSL" ;;
-    teleprompter) echo "Teleprompter" ;;
+    teleprompter) echo "Browser teleprompter" ;;
     present_prep) echo "Presentation Prep (audio+bluetooth+wacom)" ;;
     present_live) echo "Presentation Live (launch workflow)" ;;
     present_live_code) echo "Presentation Live + Code Window" ;;
@@ -191,7 +196,7 @@ action_icon() {
     panel_folders) echo "folder" ;;
     panel_audio) echo "audio-card" ;;
     panel_connectivity) echo "network-wireless" ;;
-    panel_*|linux_control_center) echo "applications-system" ;;
+    panel_*|linux_control_center|wireguard) echo "applications-system" ;;
     presenter_canvas|storyboard_dsl|teleprompter) echo "applications-graphics" ;;
     present_prep|present_live|present_live_code) echo "video-display" ;;
     bluetooth_center) echo "bluetooth" ;;
@@ -216,15 +221,15 @@ known_action() {
   action_label "$1" >/dev/null 2>&1
 }
 
-panels=(panel_night-light panel_calendar panel_screenshots panel_system panel_connectivity
-        panel_audio panel_folders panel_utilities panel_accessibility panel_drives
+panels=(panel_night-light panel_prompter panel_displays panel_calendar panel_screenshots panel_system panel_connectivity
+        panel_audio panel_defaults panel_folders panel_utilities panel_accessibility panel_drives
         panel_commands panel_shortcuts panel_dependencies panel_printers panel_layout monitor_sync workday)
 
 label_to_action() {
   local label="$1"
   local id
   for id in \
-    linux_control_center day_notes "${panels[@]}" presenter_canvas storyboard_dsl teleprompter present_prep present_live present_live_code \
+    linux_control_center wireguard android_qr day_notes "${panels[@]}" presenter_canvas storyboard_dsl teleprompter present_prep present_live present_live_code \
     bluetooth_center xclip_cleanup x11_clipboard_recover network_connections audio_mixer system_monitor appimage_library mindmap screenshots_folder workspace_folder shortcuts_cheatsheet \
     manim_workspace manim_version manim_smoke build_control_center build_cursor_spotlight terminal files browser; do
     if [[ "$(action_label "${id}")" == "${label}" ]]; then
@@ -305,7 +310,7 @@ print_entries() {
     return 0
   fi
   emit_section "Favorites"
-  for id in linux_control_center day_notes present_prep present_live presenter_canvas teleprompter; do
+  for id in linux_control_center wireguard android_qr day_notes present_prep present_live presenter_canvas teleprompter; do
     emit_action_row "${id}"
   done
   emit_section "Recent"
@@ -340,6 +345,8 @@ run_action() {
   fi
   case "${action_id}" in
     workday) run_repo_bg "exec /usr/bin/python3 scripts/workday.py" ;;
+    android_qr) run_repo_bg "./linuxutilities android-qr" ;;
+    wireguard) run_repo_bg "./linuxutilities wireguard" ;;
     day_notes) run_repo_bg "exec /usr/bin/python3 scripts/day_notes.py" ;;
     monitor_sync) run_repo_bg "./scripts/monitor-sync" ;;
     panel_*)
