@@ -152,7 +152,7 @@ action_label() {
     panel_dependencies) echo "Dependencies · Check installation" ;;
     monitor_sync) echo "Move windows · Sync HDMI monitor and laptop workspaces" ;;
     linux_control_center) echo "LinuxUtilities Control Center" ;;
-    wireguard) echo "WireGuard · Compute nodes and AI tunnels" ;;
+    wireguard) echo "Antshiv Network · WireGuard, compute and AI tunnels" ;;
     presenter_canvas) echo "Presenter Canvas" ;;
     storyboard_dsl) echo "Storyboard DSL" ;;
     teleprompter) echo "Browser teleprompter" ;;

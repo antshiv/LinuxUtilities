@@ -1,0 +1,8 @@
+<resources>
+<style name="Network" parent="android:style/Theme.Material.NoActionBar">
+    <item name="android:fontFamily">sans</item>
+    <item name="android:windowBackground">#0D1626</item>
+    <item name="android:colorAccent">#72E6C9</item>
+    <item name="android:navigationBarColor">#0D1626</item>
+</style>
+</resources>

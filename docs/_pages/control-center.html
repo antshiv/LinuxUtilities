@@ -233,3 +233,23 @@ Enable the tunnel and open <code>http://10.20.0.1:8787</code> with your actual h
 The default client route covers the hub only. Use a separate SSH client with the hub as a
 jump host for other nodes. SSH account setup is separate from VPN enrollment.
 Revoking a peer removes its VPN access and leaves SSH accounts and other networks unchanged.</p>
+
+<h2>Antshiv Network</h2>
+<p>Run <code>linuxutilities network</code> on the laptop. The live list combines WireGuard
+handshakes and SSH resource checks. Copy IP works without launching SSH. Reconnect restarts
+the local wg-quick service and briefly interrupts tunnels. Choose Auto first if disconnected.</p>
+<p>The Android companion in <code>android/network</code> uses the official WireGuard app and
+the private directory. Its initial configuration uses the 10.77.0.0/24 network, hub 10.77.0.1
+and SSH account antshiv. For another deployment update the activity constants, address checks,
+SSH commands and the network security XML before building. It does not contain the phone key.
+Install WireGuard first, enroll the phone, and then install the signed companion APK.</p>
+<p>For optional Connect and Disconnect controls, enable Allow remote control apps in WireGuard
+and grant the companion permission. Enter the exact profile name in Settings. To keep this
+permission disabled, use the WireGuard button and switch profiles manually. SSH opens a client
+for the hub or copies an OpenSSH jump command for another machine.</p>
+<p>Build with JDK 17, Android SDK platform 35, build tools 35.0.0 and zip. Set JAVA_HOME,
+ANDROID_SDK_ROOT, LU_KEYSTORE and LU_STOREPASS outside Git. Use a protected signing keystore
+with alias network. Run <code>android/network/build.sh</code> and transfer
+<code>build/android/AntshivNetwork.apk</code> over USB. On a trusted home LAN,
+<code>linuxutilities android-qr</code> shares only the APK via a random local HTTP URL
+for up to 15 minutes. Scan with the phone camera. Close the window to stop sharing.</p>

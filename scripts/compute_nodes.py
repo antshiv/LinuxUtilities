@@ -168,9 +168,10 @@ def gui(data):
 
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk, Gdk, GLib
+    from vpn_devices import devices
 
-    win = Gtk.Window(title="WireGuard • Compute nodes")
-    win.set_default_size(900, 610)
+    win = Gtk.Window(title="Antshiv Network • LinuxUtilities")
+    win.set_default_size(920, 820)
     css = Gtk.CssProvider()
     css.load_from_data(b"""
     #compute {background:#101a2a;color:#ecf3fc}
@@ -199,7 +200,7 @@ def gui(data):
     def label(parent, text, style="meta", expand=False):
         w = Gtk.Label(label=text, xalign=0)
         w.set_line_wrap(True)
-        w.set_selectable(style != "title")
+        w.set_selectable(style not in ("title", "ready"))
         w.get_style_context().add_class(style)
         parent.pack_start(w, expand, expand, 0)
         return w
@@ -222,14 +223,27 @@ def gui(data):
     root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin=22)
     win.add(root)
     title = box(root)
-    label(title, "Compute nodes", "title", True)
+    label(title, "Antshiv Network", "title", True)
     button(
         title,
-        "VPN devices",
+        "Add or revoke",
         lambda: sp.Popen(
             ["/usr/bin/python3", str(Path(__file__).with_name("vpn_devices.py"))]
         ),
     )
+    if (
+        Path(__file__).resolve().parents[1] / "build/android/AntshivNetwork.apk"
+    ).is_file():
+        button(
+            title,
+            "Android QR",
+            lambda: sp.Popen(
+                [
+                    "/usr/bin/python3",
+                    str(Path(__file__).with_name("network_install_qr.py")),
+                ]
+            ),
+        )
     button(title, "Refresh", lambda: refresh())
     link = label(root, status(data), "ready")
     modes = box(root)
@@ -257,6 +271,21 @@ def gui(data):
 
     for value, title in zip(MODES, ("Auto", "Home LAN", "Public VPN", "Disconnect")):
         button(modes, title, lambda v=value: mode(v), value == "auto")
+
+    def reconnect():
+        terminal(
+            [
+                "sudo",
+                "systemctl",
+                "restart",
+                "wg-quick@" + data["interface"] + ".service",
+            ]
+        )
+        note.set_text(
+            "Restarting the tunnel after authentication. Refresh in a few seconds."
+        )
+
+    button(modes, "Reconnect", reconnect)
     label(modes, "Both routes use WireGuard.")
     scroll = Gtk.ScrolledWindow()
     scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -264,15 +293,122 @@ def gui(data):
     cards = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     scroll.add(cards)
     labels = {}
-    for alias, addr in data["nodes"].items():
-        card = box(cards)
-        card.get_style_context().add_class("node")
-        col = box(card, True, True)
-        label(col, f"{alias.upper()}    /    {addr}", "ready")
-        labels[alias] = label(col, "Checking SSH…")
-        button(
-            card, "SSH terminal", lambda n=alias: terminal([*ssh(data, n, False), n])
-        )
+    state_labels = {}
+    by_ip = {ip: name for name, ip in data["nodes"].items()}
+    directory_note = label(root, "Checking the VPN directory…")
+    layout = None
+    metrics = {}
+
+    def copy_ip(ip):
+        Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(ip, -1)
+        note.set_text("Copied " + ip)
+
+    def display_metrics(name, result):
+        if name not in labels:
+            return
+        ok, txt = result
+        w = labels[name]
+        w.set_text(txt)
+        w.get_style_context().remove_class("meta" if not ok else "err")
+        w.get_style_context().add_class("meta" if ok else "err")
+
+    def populate(rows, local):
+        nonlocal layout
+        rows = sorted(rows, key=lambda r: int(ipaddress.IPv4Address(r["ip"])))
+        identity = [(r["name"], r["ip"], r["ip"] in local) for r in rows]
+        if identity != layout:
+            layout = identity
+            for child in cards.get_children():
+                child.destroy()
+            labels.clear()
+            state_labels.clear()
+            for name, addr, self_node in identity:
+                alias = by_ip.get(addr)
+                card = box(cards)
+                card.get_style_context().add_class("node")
+                col = box(card, True, True)
+                heading = box(col)
+                label(heading, name + "    /    " + addr, "ready")
+                state_labels[addr] = label(heading, "")
+                if alias and not self_node:
+                    labels[alias] = label(col, "Checking SSH…")
+                    if alias in metrics:
+                        display_metrics(alias, metrics[alias])
+                button(card, "Copy IP", lambda ip=addr: copy_ip(ip))
+                if alias and not self_node:
+                    button(
+                        card,
+                        "SSH terminal",
+                        lambda n=alias: terminal([*ssh(data, n, False), n]),
+                    )
+            cards.show_all()
+        for r in rows:
+            addr = r["ip"]
+            seen = r.get("seen")
+            if addr in local:
+                txt = "This laptop"
+            elif seen is None:
+                txt = "Configured"
+            elif r["role"] == "hub":
+                txt = "VPN hub"
+            elif not seen:
+                txt = "Never connected"
+            else:
+                age = max(0, int(time.time()) - seen)
+                txt = (
+                    "Recent handshake"
+                    if age <= 180
+                    else f"Last handshake {age // 60} min ago"
+                )
+            state_labels[addr].set_text(txt)
+
+    configured = [dict(name=n, ip=a) for n, a in data["nodes"].items()]
+    populate(configured, set())
+    fetching = False
+
+    def directory_ready(rows, local):
+        nonlocal fetching
+        fetching = False
+        if rows is None:
+            directory_note.set_text(
+                "Directory unavailable  •  Activity is unverified. Showing configured nodes."
+            )
+            populate(configured, set())
+        else:
+            populate(rows, local)
+            directory_note.set_text(
+                f"{len(rows)} devices   •   Handshakes show VPN activity. SSH checks run separately."
+            )
+
+    def fetch_directory():
+        try:
+            rows = devices(data)
+            ips = json.loads(
+                sp.check_output(
+                    ["ip", "-4", "-j", "addr", "show", "dev", data["interface"]],
+                    timeout=3,
+                )
+            )[0]
+            local = {a["local"] for a in ips["addr_info"]}
+            for r in rows:
+                ipaddress.IPv4Address(r["ip"])
+                if (
+                    not isinstance(r["name"], str)
+                    or not isinstance(r["seen"], int)
+                    or r["role"] not in ("hub", "peer")
+                ):
+                    raise ValueError("Invalid device row")
+            GLib.idle_add(directory_ready, rows, local)
+        except (
+            ValueError,
+            OSError,
+            sp.SubprocessError,
+            KeyError,
+            TypeError,
+            IndexError,
+        ):
+            GLib.idle_add(directory_ready, None, set())
+
     label(
         root, "Private AI service   ·   Forward a remote loopback port to this laptop"
     )
@@ -341,18 +477,19 @@ def gui(data):
 
     def done(name, result):
         busy.discard(name)
-        ok, text = result
-        w = labels[name]
-        w.set_text(text)
-        w.get_style_context().remove_class("meta" if not ok else "err")
-        w.get_style_context().add_class("meta" if ok else "err")
+        metrics[name] = result
+        display_metrics(name, result)
 
     def check(name):
         GLib.idle_add(done, name, inspect(data, name))
 
     def refresh():
+        nonlocal fetching
         link.set_text(status(data))
-        for name in labels:
+        if not fetching:
+            fetching = True
+            threading.Thread(target=fetch_directory, daemon=True).start()
+        for name in data["nodes"]:
             if name not in busy:
                 busy.add(name)
                 threading.Thread(target=check, args=(name,), daemon=True).start()
