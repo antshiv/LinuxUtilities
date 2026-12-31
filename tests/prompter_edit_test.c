@@ -1,6 +1,6 @@
 /* Build like studio_selection_test.c and run under Xvfb. */
 #define main control_center_main
-#include "../linux_control_center.c"
+#include "../src/control-center/linux_control_center.c"
 #undef main
 
 static void expect_script(GtkTextBuffer *buf,const char *expected) {

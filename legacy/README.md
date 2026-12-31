@@ -14,7 +14,7 @@ The active app is now GTK4, but this snapshot is preserved so features can be po
 
 ```bash
 # Compare current GTK4 file against legacy snapshot
-meld linux_control_center.c legacy/linux_control_center_gtk3_legacy_snapshot.c
+meld src/control-center/linux_control_center.c legacy/linux_control_center_gtk3_legacy_snapshot.c
 
 # Fast search for old screenshot/editor features
 rg -n "shots_editor|quick styles|callout|step|text|dock|icon view" legacy/linux_control_center_gtk3_legacy_snapshot.c

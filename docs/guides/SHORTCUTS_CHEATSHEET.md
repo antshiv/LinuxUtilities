@@ -11,7 +11,7 @@ Reference for the current setup in this repo (`rc.lua`, `workspace_shortcuts.sh`
 | `Start+S` | Search and zoom this shortcut guide |
 | `Start+Shift+S` | Original AwesomeWM shortcut popup |
 | `Ctrl+Wheel` | Zoom this guide. Ctrl + or − also works. Ctrl+0 resets |
-| `Start+R` then `Workday` | Open missing workspaces from the [desktop profile](docs/workday.md) |
+| `Start+R` then `Workday` | Open missing workspaces from the [desktop profile](../workday.md) |
 | `Start+R` | Universal launcher for applications, windows, settings and folders |
 | `Start+Shift+R` | Classic run prompt |
 | `Start+Shift+N` | Calendar and Day Notes. Ctrl+N adds a draft |

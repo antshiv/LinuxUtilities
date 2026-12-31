@@ -1,4 +1,4 @@
-#include "../night_display.h"
+#include "../src/control-center/night_display.h"
 
 int main(void) {
     XRRCrtcGamma *ramp = XRRAllocGamma(256);

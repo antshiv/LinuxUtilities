@@ -76,7 +76,7 @@ provides no relay or automatic public IP discovery.</p>
 <h2>Build &amp; Run</h2>
 
 <pre><code>cd LinuxUtilities
-./build_linux_control_center.sh   # compiles linux_control_center.c
+./build_linux_control_center.sh   # compiles src/control-center/linux_control_center.c
 ./build/bin/linux_control_center  # launch the app
 # Optional install
 ./build_linux_control_center.sh --install
@@ -93,8 +93,8 @@ provides no relay or automatic public IP discovery.</p>
 <p>Or compile manually:</p>
 
 <pre><code>mkdir -p build/bin
-gcc -o build/bin/linux_control_center linux_control_center.c \
-    $(pkg-config --cflags --libs gtk4) -lm</code></pre>
+gcc -DHAVE_FONTCONFIG -o build/bin/linux_control_center src/control-center/linux_control_center.c \
+    $(pkg-config --cflags --libs gtk4 xrandr x11 fontconfig) -lm</code></pre>
 
 <h2>Current GTK4 Features</h2>
 

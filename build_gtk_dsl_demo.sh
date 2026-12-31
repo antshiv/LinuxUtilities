@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SRC="${ROOT_DIR}/gtk_dsl_demo.c"
+SRC="${ROOT_DIR}/src/gtk-dsl/gtk_dsl_demo.c"
 BUILD_DIR="${ROOT_DIR}/build/bin"
 OUT="${BUILD_DIR}/gtk_dsl_demo"
 INSTALL_DIR="${HOME}/Programs/bin"

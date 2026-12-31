@@ -9,7 +9,7 @@ app=$root/usr/lib/linuxutilities
 mkdir -p "$root"/{DEBIAN,usr/bin,usr/share/applications} "$app/build/bin"
 # Use only versioned runtime files. Never package a home directory or the build tree.
 git ls-files -z -- scripts linuxutils assets icons config packaging/voice terminator_plugins \
-    rc.lua install-desktop install-voice linuxutilities voice SHORTCUTS_CHEATSHEET.md \
+    rc.lua install-desktop install-voice linuxutilities voice docs/workday.md docs/guides/SHORTCUTS_CHEATSHEET.md docs/guides/MICROPHONE_HELP.md \
     ':(top,glob)*.html' ':(top,glob)launch*.sh' ':(top,glob)presenter*.sh' \
     import_screenshots.sh install_gromit_profile.sh manim_tools.sh workspace_browse.sh | \
     tar -cf - --null --no-recursion -T - | tar -xf - -C "$app"

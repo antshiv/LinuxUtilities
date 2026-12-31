@@ -1,7 +1,7 @@
 /* cc tests/audio_layout_test.c $(pkg-config --cflags --libs gtk4 xrandr x11) -lm -o /tmp/audio-layout
  * xvfb-run -a /tmp/audio-layout */
 #define main control_center_main
-#include "../linux_control_center.c"
+#include "../src/control-center/linux_control_center.c"
 #undef main
 
 static void check_routes(GtkWidget *page, AudioCards *cards, int width, int outputs, int inputs) {

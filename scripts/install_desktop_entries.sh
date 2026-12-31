@@ -84,7 +84,7 @@ write_entry "linuxutilities-manim-shell.desktop" \
 write_entry "linuxutilities-shortcuts.desktop" \
   "LinuxUtilities Shortcuts Cheat Sheet" \
   "Open LinuxUtilities keyboard/mouse shortcut docs" \
-  "bash -lc 'cd \"${BASE_DIR}\" && xdg-open SHORTCUTS_CHEATSHEET.md'"
+  "bash -lc 'cd \"${BASE_DIR}\" && xdg-open docs/guides/SHORTCUTS_CHEATSHEET.md'"
 
 write_entry "linuxutilities-voice-agent.desktop" \
   "LinuxUtilities Voice Agent" \
