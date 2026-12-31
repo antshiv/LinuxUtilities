@@ -61,6 +61,7 @@ else
 fi
 
 echo "[fast] Docs build"
+python3 -m unittest -q tests.test_docs_policy
 python3 tests/docs_links_test.py
 bash "$ROOT_DIR/docs/build.sh" >/dev/null
 
