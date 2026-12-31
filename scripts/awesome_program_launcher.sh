@@ -134,6 +134,7 @@ action_label() {
     workday) echo "Workday · Open missing workspaces" ;;
     day_notes) echo "Day Notes · Notepad and dictation" ;;
     panel_night-light) echo "Night Light · Brightness and contrast" ;;
+    panel_defaults) echo "Default Apps · Files, folders, browser, mail and MIME types" ;;
     panel_printers) echo "Printers · Add printer, print PDF, queue and scan" ;;
     panel_layout) echo "Awesome Layout · Workspaces, Terminator panes and startup" ;;
     panel_calendar) echo "Calendar · Dates and world clocks" ;;
@@ -218,7 +219,7 @@ known_action() {
 }
 
 panels=(panel_night-light panel_calendar panel_screenshots panel_system panel_connectivity
-        panel_audio panel_folders panel_utilities panel_accessibility panel_drives
+        panel_audio panel_defaults panel_folders panel_utilities panel_accessibility panel_drives
         panel_commands panel_shortcuts panel_dependencies panel_printers panel_layout monitor_sync workday)
 
 label_to_action() {
