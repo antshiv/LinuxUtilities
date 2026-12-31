@@ -9,9 +9,15 @@ out=$(realpath -m ../../build/android)
 mkdir -p "$out"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-aapt2 compile --dir res -o "$tmp/res.zip"
-aapt2 link -o "$tmp/base.apk" --manifest AndroidManifest.xml -I "$sdk" "$tmp/res.zip"
-javac -encoding UTF-8 --release 8 -classpath "$sdk" -d "$tmp/classes" MainActivity.java
+brand=../../assets/antshiv
+cp -R res "$tmp/res"
+mkdir -p "$tmp/res/drawable-nodpi" "$tmp/assets" "$tmp/gen"
+cp "$brand/antshiv-circle.png" "$tmp/res/drawable-nodpi/antshiv_circle.png"
+cp "$brand/antshiv-logo-yellow.png" "$tmp/res/drawable-nodpi/wordmark.png"
+cp "$brand"/oswald*.ttf "$brand/OFL.txt" "$tmp/assets/"
+aapt2 compile --dir "$tmp/res" -o "$tmp/res.zip"
+aapt2 link -o "$tmp/base.apk" --manifest AndroidManifest.xml -I "$sdk" -A "$tmp/assets" --java "$tmp/gen" "$tmp/res.zip"
+javac -encoding UTF-8 --release 8 -classpath "$sdk" -d "$tmp/classes" MainActivity.java "$tmp/gen/com/antshiv/network/R.java"
 jar cf "$tmp/code.jar" -C "$tmp/classes" .
 d8 --min-api 26 --lib "$sdk" --output "$tmp" "$tmp/code.jar"
 (cd "$tmp"; zip -q base.apk classes.dex)

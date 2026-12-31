@@ -18,13 +18,14 @@ import org.json.*;
 public final class MainActivity extends Activity {
   private static final String HUB = "10.77.0.1", WG = "com.wireguard.android";
   private static final String CONTROL = WG + ".permission.CONTROL_TUNNELS";
-  private static final int BG = 0xff0d1626,
-      CARD = 0xff1b2b42,
-      MINT = 0xff72e6c9,
-      LIGHT = 0xffeef5ff,
-      SUB = 0xffadc2da,
-      BLUE = 0xff304865,
-      AMBER = 0xffffcd83;
+  private static final int BG = 0xff171b1a,
+      CARD = 0xff232c29,
+      YELLOW = 0xfffbf071,
+      MINT = 0xff93dbba,
+      LIGHT = 0xfffbfaf6,
+      SUB = 0xffc9c5ba,
+      CONIFER = 0xff35473f,
+      AMBER = 0xffffb683;
   private final ExecutorService worker = Executors.newSingleThreadExecutor();
   private final Handler ui = new Handler(Looper.getMainLooper());
   private LinearLayout list;
@@ -32,6 +33,7 @@ public final class MainActivity extends Activity {
   private Button toggle;
   private boolean busy, visible, connected, pendingUp;
   private SharedPreferences prefs;
+  private Typeface oswald, bold;
 
   private int dp(int n) {
     return Math.round(n * getResources().getDisplayMetrics().density);
@@ -54,6 +56,7 @@ public final class MainActivity extends Activity {
 
   private TextView text(LinearLayout parent, String value, int size, int color, boolean fill) {
     TextView v = new TextView(this);
+    v.setTypeface(oswald);
     v.setText(value);
     v.setTextSize(size);
     v.setTextColor(color);
@@ -66,14 +69,15 @@ public final class MainActivity extends Activity {
       LinearLayout row, String label, boolean primary, View.OnClickListener listener) {
     Button b = new Button(this);
     b.setAllCaps(false);
-    b.setTextSize(14);
+    b.setTypeface(oswald);
+    b.setTextSize(16);
     b.setText(label);
     b.setMinWidth(0);
     b.setMinimumWidth(0);
     b.setMinHeight(dp(44));
     b.setMinimumHeight(dp(44));
     b.setPadding(dp(12), dp(6), dp(12), dp(6));
-    b.setBackground(surface(primary ? MINT : BLUE, 11));
+    b.setBackground(surface(primary ? YELLOW : CONIFER, 11));
     b.setTextColor(primary ? BG : LIGHT);
     b.setOnClickListener(listener);
     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
@@ -154,6 +158,8 @@ public final class MainActivity extends Activity {
   @Override
   public void onCreate(Bundle state) {
     super.onCreate(state);
+    oswald = Typeface.createFromAsset(getAssets(), "oswald.ttf");
+    bold = Typeface.createFromAsset(getAssets(), "oswald_bold.ttf");
     prefs = getSharedPreferences("network", MODE_PRIVATE);
     LinearLayout root = group(null, LinearLayout.VERTICAL);
     root.setBackgroundColor(BG);
@@ -168,10 +174,18 @@ public final class MainActivity extends Activity {
         });
     setContentView(root);
     LinearLayout bar = group(root, 0);
-    text(bar, "ANTSHIV   /   NETWORK", 15, MINT, true).setTypeface(Typeface.DEFAULT_BOLD);
+    ImageView logo = new ImageView(this);
+    logo.setImageResource(R.drawable.wordmark);
+    logo.setContentDescription("Antshiv Robotics");
+    bar.addView(logo, new LinearLayout.LayoutParams(dp(56),dp(38)));
+    TextView title = text(bar, "NETWORK", 22, LIGHT, true);
+    title.setTypeface(bold);
+    title.setLetterSpacing(0.06f);
+    title.setPadding(dp(12),0,0,0);
+    bar.setPadding(0,dp(6),0,dp(8));
     action(bar, "Settings", false, v -> settings());
     status = text(root, "Checking VPN…", 25, LIGHT, false);
-    status.setTypeface(Typeface.DEFAULT_BOLD);
+    status.setTypeface(bold);
     detail = text(root, "", 14, SUB, false);
     LinearLayout controls = group(root, 0);
     toggle =
@@ -252,11 +266,11 @@ public final class MainActivity extends Activity {
       long seen = r.getLong("seen"), age = Math.max(0, System.currentTimeMillis() / 1000 - seen);
       boolean recent = hub || self || (seen > 0 && age < 181);
       LinearLayout card = group(list, 1);
-      card.setBackground(surface(CARD, 16));
+      card.setBackground(surface(CARD, 12));
       card.setPadding(dp(16), dp(10), dp(12), dp(10));
       ((LinearLayout.LayoutParams) card.getLayoutParams()).topMargin = dp(10);
       LinearLayout row = group(card, 0);
-      text(row, name, 20, LIGHT, true).setTypeface(Typeface.DEFAULT_BOLD);
+      text(row, name, 20, LIGHT, true).setTypeface(bold);
       text(
           row,
           self

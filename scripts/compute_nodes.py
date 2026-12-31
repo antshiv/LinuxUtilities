@@ -172,20 +172,9 @@ def gui(data):
 
     win = Gtk.Window(title="Antshiv Network • LinuxUtilities")
     win.set_default_size(920, 820)
-    css = Gtk.CssProvider()
-    css.load_from_data(b"""
-    #compute {background:#101a2a;color:#ecf3fc}
-    #compute .title {font-size:23px;font-weight:bold}
-    #compute .node {background:#1c2b42;border-radius:10px;padding:13px}
-    #compute .meta {color:#b8cbe3}
-    #compute .ready {color:#74e4c9}
-    #compute .err {color:#ffd18a}
-    #compute button {background:#304461;color:white;border:0;border-radius:7px;padding:7px 12px}
-    #compute button:hover {background:#426083}
-    #compute button.primary {background:#66dbc0;color:#112538;font-weight:bold}
-    """)
-    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, 600)
-    win.set_name("compute")
+    import network_brand
+
+    network_brand.apply(win)
 
     def box(parent, vertical=False, expand=False):
         w = Gtk.Box(
@@ -220,10 +209,9 @@ def gui(data):
         parent.pack_start(b, False, False, 0)
         return b
 
-    root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin=22)
+    root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=20)
     win.add(root)
-    title = box(root)
-    label(title, "Antshiv Network", "title", True)
+    title = network_brand.header(root, "NETWORK")
     button(
         title,
         "Add or revoke",
@@ -327,6 +315,7 @@ def gui(data):
                 card = box(cards)
                 card.get_style_context().add_class("node")
                 col = box(card, True, True)
+                col.set_spacing(4)
                 heading = box(col)
                 label(heading, name + "    /    " + addr, "ready")
                 state_labels[addr] = label(heading, "")

@@ -1,0 +1,8 @@
+<inset xmlns:android="http://schemas.android.com/apk/res/android" android:inset="16%">
+    <layer-list>
+        <item android:left="6dp" android:top="6dp" android:right="6dp" android:bottom="6dp">
+            <shape android:shape="oval"><solid android:color="#FBF071"/></shape>
+        </item>
+        <item android:drawable="@drawable/antshiv_circle"/>
+    </layer-list>
+</inset>

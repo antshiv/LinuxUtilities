@@ -18,6 +18,7 @@ import qrcode
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, GdkPixbuf, GLib
 from compute_nodes import PROFILE
+import network_brand
 
 
 def lan():
@@ -90,8 +91,8 @@ def main():
         box.add(w)
         return w
 
-    heading = line("")
-    heading.set_markup("<span size='x-large' weight='bold'>Antshiv Network</span>")
+    network_brand.apply(win)
+    network_brand.header(box, "NETWORK   /   ANDROID 1.1")
     line("Connect your Pixel to this Wi-Fi and scan with Camera.")
     line("This code downloads the app. Keep your WireGuard profile.")
     message = Gtk.Label()

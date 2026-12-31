@@ -68,6 +68,10 @@ def enroll(d, name):
     win.connect("destroy", lambda *_: Gtk.main_quit())
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=18, spacing=8)
     win.add(box)
+    import network_brand
+
+    network_brand.apply(win)
+    network_brand.header(box, "NETWORK   /   DEVICES")
     box.add(Gtk.Label(label=f"{name}   •   {ip}"))
     box.add(Gtk.Label(label="WireGuard on Android    +    Scan from QR code"))
     box.add(Gtk.Label(label="Private key included. Do not share or screenshot."))
@@ -122,6 +126,10 @@ def manage(d):
     win.connect("destroy", lambda *_: Gtk.main_quit())
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=18, spacing=12)
     win.add(box)
+    import network_brand
+
+    network_brand.apply(win)
+    network_brand.header(box, "NETWORK   /   DEVICES")
     header = Gtk.Label(label="Phone directory    " + url(d), selectable=True)
     box.add(header)
     scroll = Gtk.ScrolledWindow()
