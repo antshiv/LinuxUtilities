@@ -19,16 +19,16 @@ def apply(window):
     window.set_name("compute")
     css = Gtk.CssProvider()
     css.load_from_data(b"""
-    #compute {background:#171b1a;color:#fbfaf6}
+    #compute {background:#171b1a;color:#ffffff}
     #compute label, #compute entry {font-family:Oswald,sans-serif;font-size:16px}
     #compute label.title {font-size:25px;font-weight:bold;letter-spacing:1px}
     #compute .node {background:#232c29;border-radius:10px;padding:8px 12px}
-    #compute .meta {color:#c9c5ba}
+    #compute .meta {color:#c8cdcc}
     #compute .ready {color:#93dbba}
-    #compute .err {color:#ffb683}
-    #compute button {background:#35473f;color:#fbfaf6;border:0;border-radius:8px;padding:7px 12px}
+    #compute .err {color:#ff9d91}
+    #compute button {background:#35473f;color:#ffffff;border:0;border-radius:8px;padding:7px 12px}
     #compute button:hover {background:#426453}
-    #compute button.primary {background:#fbf071;color:#171b1a}
+    #compute button.primary {background:#ffffff;color:#171b1a}
     #compute button.primary label {font-weight:bold}
     """)
     Gtk.StyleContext.add_provider_for_screen(
@@ -39,7 +39,13 @@ def apply(window):
 def header(parent, title):
     bar = Gtk.Box(spacing=14)
     parent.pack_start(bar, False, False, 0)
-    mark = Gtk.Image.new_from_file(str(BRAND / "antshiv-logo-yellow.png"))
+    from gi.repository import GdkPixbuf
+
+    mark = Gtk.Image.new_from_pixbuf(
+        GdkPixbuf.Pixbuf.new_from_file_at_scale(
+            str(BRAND / "antshiv-white.png"), 78, 53, True
+        )
+    )
     mark.get_accessible().set_name("Antshiv Robotics")
     bar.pack_start(mark, False, False, 0)
     text = Gtk.Label(label=title, xalign=0)

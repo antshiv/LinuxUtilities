@@ -3,7 +3,7 @@
 <style name="Network" parent="android:style/Theme.Material.NoActionBar">
     <item name="android:fontFamily">sans</item>
     <item name="android:windowBackground">#171B1A</item>
-    <item name="android:colorAccent">#FBF071</item>
+    <item name="android:colorAccent">#FFFFFF</item>
     <item name="android:navigationBarColor">#171B1A</item>
 </style>
 </resources>

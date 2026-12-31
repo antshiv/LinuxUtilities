@@ -20,12 +20,11 @@ public final class MainActivity extends Activity {
   private static final String CONTROL = WG + ".permission.CONTROL_TUNNELS";
   private static final int BG = 0xff171b1a,
       CARD = 0xff232c29,
-      YELLOW = 0xfffbf071,
       MINT = 0xff93dbba,
-      LIGHT = 0xfffbfaf6,
-      SUB = 0xffc9c5ba,
+      LIGHT = 0xffffffff,
+      SUB = 0xffc8cdcc,
       CONIFER = 0xff35473f,
-      AMBER = 0xffffb683;
+      ALERT = 0xffff9d91;
   private final ExecutorService worker = Executors.newSingleThreadExecutor();
   private final Handler ui = new Handler(Looper.getMainLooper());
   private LinearLayout list;
@@ -77,7 +76,7 @@ public final class MainActivity extends Activity {
     b.setMinHeight(dp(44));
     b.setMinimumHeight(dp(44));
     b.setPadding(dp(12), dp(6), dp(12), dp(6));
-    b.setBackground(surface(primary ? YELLOW : CONIFER, 11));
+    b.setBackground(surface(primary ? LIGHT : CONIFER, 11));
     b.setTextColor(primary ? BG : LIGHT);
     b.setOnClickListener(listener);
     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
@@ -176,6 +175,7 @@ public final class MainActivity extends Activity {
     LinearLayout bar = group(root, 0);
     ImageView logo = new ImageView(this);
     logo.setImageResource(R.drawable.wordmark);
+    logo.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
     logo.setContentDescription("Antshiv Robotics");
     bar.addView(logo, new LinearLayout.LayoutParams(dp(56),dp(38)));
     TextView title = text(bar, "NETWORK", 22, LIGHT, true);
@@ -281,7 +281,7 @@ public final class MainActivity extends Activity {
                       ? (seen == 0 ? "Not yet seen" : age / 60 + " min ago")
                       : "Recent handshake",
           13,
-          recent ? MINT : AMBER,
+          recent ? MINT : ALERT,
           false);
       LinearLayout actions = group(card, 0);
       text(actions, ip, 16, SUB, true).setTypeface(Typeface.MONOSPACE);
@@ -298,7 +298,7 @@ public final class MainActivity extends Activity {
   private void unavailable(String message) {
     connected = false;
     status.setText("Directory unavailable");
-    status.setTextColor(AMBER);
+    status.setTextColor(ALERT);
     detail.setText(message);
     toggle.setText("Connect");
     list.removeAllViews();

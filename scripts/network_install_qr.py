@@ -92,7 +92,7 @@ def main():
         return w
 
     network_brand.apply(win)
-    network_brand.header(box, "NETWORK   /   ANDROID 1.1")
+    network_brand.header(box, "NETWORK   /   ANDROID 1.2")
     line("Connect your Pixel to this Wi-Fi and scan with Camera.")
     line("This code downloads the app. Keep your WireGuard profile.")
     message = Gtk.Label()

@@ -12,8 +12,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 brand=../../assets/antshiv
 cp -R res "$tmp/res"
 mkdir -p "$tmp/res/drawable-nodpi" "$tmp/assets" "$tmp/gen"
-cp "$brand/antshiv-circle.png" "$tmp/res/drawable-nodpi/antshiv_circle.png"
-cp "$brand/antshiv-logo-yellow.png" "$tmp/res/drawable-nodpi/wordmark.png"
+cp "$brand/antshiv-white.png" "$tmp/res/drawable-nodpi/wordmark.png"
 cp "$brand"/oswald*.ttf "$brand/OFL.txt" "$tmp/assets/"
 aapt2 compile --dir "$tmp/res" -o "$tmp/res.zip"
 aapt2 link -o "$tmp/base.apk" --manifest AndroidManifest.xml -I "$sdk" -A "$tmp/assets" --java "$tmp/gen" "$tmp/res.zip"
