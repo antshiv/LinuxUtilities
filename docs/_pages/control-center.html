@@ -4,6 +4,18 @@
 <h1>Control Center</h1>
 <p><a href="studio.html">Explore all 30 desktop and AI Lab screenshots</a></p>
 
+<h2>Compute dashboard</h2>
+<p>Choose <strong>Compute</strong> in Control Center or AI Lab. The dashboard checks this computer every five seconds and linked Linux hosts approximately every 30 seconds while visible. Click <strong>Refresh</strong> for an immediate check. Choose <strong>Network</strong> to manage WireGuard, devices and tunnels.</p>
+<ul>
+<li><strong>Directory only</strong> means the device appears on the VPN without SSH metrics. Link a trusted host to run the read-only Python 3 probe over SSH. The probe runs from standard input and needs no installed monitoring service.</li>
+<li><strong>Workloads</strong> lists detected tools, services and CKE artifacts. Check dependencies and model requirements before starting work. Selection is manual and the dashboard does not launch or route jobs.</li>
+<li><strong>Loaded models</strong> uses the CKE live server on port 8080, explicit speech residency on 8110 and 8111, and Ollama’s running model list on 11434. These checks use loopback on each host. A configured model alone does not count as loaded. Forwarded ports can report a service running elsewhere.</li>
+<li><strong>Running jobs</strong> covers recognized processes for the SSH or local account and busy speech services. CKE intent training estimates use elapsed time and completed steps from recent progress records. Unknown jobs and other users’ processes are outside this view.</li>
+</ul>
+<pre><code>linuxutilities compute
+linuxutilities compute snapshot
+linuxutilities compute snapshot worker
+linuxutilities network</code></pre>
 <h2>Compute nodes and WireGuard</h2>
 <p>Choose Compute in Control Center or AI Lab, or run <code>linuxutilities wireguard</code>.
 Refresh checks the SSH identity and shows CPU threads, available RAM and NVIDIA GPU memory when

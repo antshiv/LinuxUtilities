@@ -308,15 +308,16 @@ def terminal(argv):
     return sp.Popen(["x-terminal-emulator", "-e", *argv])
 
 
-def gui(data):
+def gui(data, network=False):
     import gi
 
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk, Gdk, GLib
     from vpn_devices import devices
+    from compute_dashboard import Dashboard
 
     win = Gtk.Window(title="Antshiv Network • LinuxUtilities")
-    win.set_default_size(920, 700)
+    win.set_default_size(1060, 720)
     import network_brand
 
     network_brand.apply(win)
@@ -354,9 +355,33 @@ def gui(data):
         parent.pack_start(b, False, False, 0)
         return b
 
-    root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=20)
-    win.add(root)
-    title = network_brand.header(root, "NETWORK")
+    shell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin=18)
+    win.add(shell)
+    header = network_brand.header(shell, "COMPUTE")
+    stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120)
+    shell.pack_start(stack, True, True, 0)
+    if data is None:
+        dashboard = Dashboard({"nodes": {}}, ssh, None, None)
+        stack.add_named(dashboard.root, "compute")
+
+        def connect_hub():
+            connected = setup("Connect a trusted hub to view other devices.")
+            if connected:
+                os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), "gui"])
+
+        button(header, "Connect network", connect_hub)
+        button(header, "Refresh", lambda: dashboard.poll(True))
+        note = label(shell, "Local mode   ·   Remote compute is optional")
+        win.connect("destroy", lambda *_: Gtk.main_quit())
+        win.show_all()
+        dashboard.poll(True)
+        Gtk.main()
+        return
+
+    root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    stack.add_titled(root, "network", "Network")
+    title = box(root)
+    label(title, "WireGuard and SSH", "title", True)
     button(
         title,
         "Add or revoke",
@@ -371,7 +396,7 @@ def gui(data):
             ["/usr/bin/python3", str(Path(__file__).with_name("network_install_qr.py"))]
         ),
     )
-    button(title, "Refresh", lambda: refresh())
+    button(header, "Refresh", lambda: refresh())
     label(root, "This computer   ·   " + local_info())
     link = label(root, status(data), "ready")
     modes = box(root)
@@ -500,6 +525,7 @@ def gui(data):
     def directory_ready(rows, local):
         nonlocal fetching
         fetching = False
+        dashboard.inventory(rows or [], local)
         if rows is None:
             directory_note.set_text(
                 "Directory unavailable  •  Activity is unverified. Showing configured nodes."
@@ -547,7 +573,7 @@ def gui(data):
     picker = Gtk.ComboBoxText()
     for alias in data["nodes"]:
         picker.append_text(alias)
-    if labels:
+    if data["nodes"]:
         picker.set_active(0)
     row.add(picker)
 
@@ -608,7 +634,8 @@ def gui(data):
         body.set_spacing(10)
         alias = Gtk.Entry(placeholder_text="SSH alias or tunnel IPv4 address")
         address = Gtk.Entry(text=ip or data["hub"], placeholder_text="Pinned tunnel IPv4 address")
-        body.add(Gtk.Label(label="Use an existing SSH host with a verified key. Linking enables periodic SSH checks."))
+        body.add(Gtk.Label(label="Link a verified SSH host for periodic read-only metrics."))
+        body.add(Gtk.Label(label="The dashboard runs a Python 3 probe over SSH for RAM, GPU, models and jobs.", wrap=True))
         body.add(alias)
         body.add(address)
         if ip:
@@ -655,6 +682,20 @@ def gui(data):
             note.set_text(errors[-1][:150] if errors else "Tunnel closed.")
         return True
 
+    def open_terminal(name):
+        try:
+            terminal([*ssh(data, name, False), name])
+        except (ValueError, OSError, sp.SubprocessError) as exc:
+            dialog = Gtk.MessageDialog(transient_for=win, buttons=Gtk.ButtonsType.CLOSE, text=str(exc))
+            dialog.run()
+            dialog.destroy()
+
+    dashboard = Dashboard(data, ssh, add_ssh, open_terminal)
+    stack.add_titled(dashboard.root, "compute", "Dashboard")
+    stack.child_set_property(dashboard.root, "position", 0)
+    chooser = Gtk.StackSwitcher(stack=stack)
+    header.pack_start(chooser, False, False, 0)
+    stack.set_visible_child_name("network" if network else "compute")
     busy = set()
 
     def done(name, result):
@@ -665,20 +706,24 @@ def gui(data):
     def check(name):
         GLib.idle_add(done, name, inspect(data, name))
 
-    def refresh():
+    def refresh(force=True):
         nonlocal fetching
         link.set_text(status(data))
         if not fetching:
             fetching = True
             threading.Thread(target=fetch_directory, daemon=True).start()
+        if stack.get_visible_child_name() == "compute":
+            dashboard.poll(force)
+            return True
         for name in data["nodes"]:
             if name not in busy:
                 busy.add(name)
                 threading.Thread(target=check, args=(name,), daemon=True).start()
         return True
 
+    stack.connect("notify::visible-child", lambda *_: refresh())
     GLib.timeout_add_seconds(1, poll)
-    GLib.timeout_add_seconds(45, refresh)
+    GLib.timeout_add_seconds(45, lambda: refresh(False))
     win.connect("destroy", lambda *_: (stop(), Gtk.main_quit()))
     win.show_all()
     refresh()
@@ -691,12 +736,16 @@ def main():
         "action",
         nargs="?",
         default="gui",
-        choices=["gui", "status", "ssh", "tunnel", "check", *MODES],
+        choices=["gui", "network", "snapshot", "status", "ssh", "tunnel", "check", *MODES],
     )
     parser.add_argument("node", nargs="?")
     parser.add_argument("--local", type=int, default=11435)
     parser.add_argument("--remote", type=int, default=11434)
     args = parser.parse_args()
+    if args.action == "snapshot":
+        from compute_dashboard import load_snapshot
+        print(json.dumps(load_snapshot(profile() if args.node else {}, args.node, ssh), indent=2))
+        return
     if args.action in (*MODES, "check"):
         if not HELPER.exists():
             parser.error("Install the WireGuard helper first")
@@ -708,13 +757,15 @@ def main():
             print(local_info())
             print(exc)
             return 1
-        if args.action != "gui":
+        if args.action == "gui":
+            return gui(None)
+        if args.action != "network":
             parser.error(str(exc))
         data = setup(exc)
         if not data:
             return
-    if args.action == "gui":
-        gui(data)
+    if args.action in ("gui", "network"):
+        gui(data, args.action == "network")
     elif args.action == "status":
         print(local_info())
         print(status(data))
