@@ -133,6 +133,8 @@ action_label() {
   case "$1" in
     workday) echo "Workday · Open missing workspaces" ;;
     day_notes) echo "Day Notes · Notepad and dictation" ;;
+    panel_prompter) echo "Prompter · Script, appearance and playback" ;;
+    panel_displays) echo "Displays · Layout and camera controls" ;;
     panel_night-light) echo "Night Light · Brightness and contrast" ;;
     panel_printers) echo "Printers · Add printer, print PDF, queue and scan" ;;
     panel_layout) echo "Awesome Layout · Workspaces, Terminator panes and startup" ;;
@@ -152,7 +154,7 @@ action_label() {
     linux_control_center) echo "LinuxUtilities Control Center" ;;
     presenter_canvas) echo "Presenter Canvas" ;;
     storyboard_dsl) echo "Storyboard DSL" ;;
-    teleprompter) echo "Teleprompter" ;;
+    teleprompter) echo "Browser teleprompter" ;;
     present_prep) echo "Presentation Prep (audio+bluetooth+wacom)" ;;
     present_live) echo "Presentation Live (launch workflow)" ;;
     present_live_code) echo "Presentation Live + Code Window" ;;
@@ -216,7 +218,7 @@ known_action() {
   action_label "$1" >/dev/null 2>&1
 }
 
-panels=(panel_night-light panel_calendar panel_screenshots panel_system panel_connectivity
+panels=(panel_night-light panel_prompter panel_displays panel_calendar panel_screenshots panel_system panel_connectivity
         panel_audio panel_folders panel_utilities panel_accessibility panel_drives
         panel_commands panel_shortcuts panel_dependencies panel_printers panel_layout monitor_sync workday)
 

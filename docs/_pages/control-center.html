@@ -156,3 +156,20 @@ end, {description = "open control center", group = "utilities"})</code></pre>
 <p>The AwesomeWM menu also mirrors the new storage actions under <code>LinuxUtilities -&gt; storage</code>, so you can reach the Drives tab, USB mount helpers, and Samba 530 helper actions from the desktop menu.</p>
 
 <p>Device widgets react to session D-Bus signals from the LinuxUtilities event bridge. Install it with <code>make device-events-install</code>. Use <code>Mod4+Ctrl+A</code>, <code>Mod4+Ctrl+B</code>, and <code>Mod4+Ctrl+W</code> for focused Audio, Bluetooth, and Network controls.</p>
+
+<h2>Prompter</h2>
+<p>Open <code>linuxutilities prompter</code> or choose Prompter in Control Center.
+Paste a script on the right. Adjust type, colors, opacity, margins and speed on the left.
+Brightness scales the rendered colors. Choose Preview &amp; guides for alignment, the eye line,
+a reading marker, or text file import and export.</p>
+<p>Choose Show reader to place the script on a separate 1024 × 600 DVI-I display.
+Closing either control window leaves playback running. Show desktop or
+<kbd>Super</kbd> + <kbd>Alt</kbd> + <kbd>P</kbd> hides the reader.
+Scripts and preferences are stored locally in <code>$XDG_STATE_HOME/studio/prompter.json</code>
+(default <code>~/.local/state/studio/prompter.json</code>). Reopening after a restart restores
+the previous output mode when the display is available, with playback paused.</p>
+<p>For a Stream Deck or pedal, bind <code>linuxutilities prompter slower</code>,
+<code>linuxutilities prompter play</code> and <code>linuxutilities prompter faster</code>.
+The same command accepts <code>reset</code>, <code>mirror</code> and <code>toggle</code>.</p>
+<p>Displays shows the monitor layout and opens ARandR for changes.
+Camera controls expose settings reported by the selected V4L2 device.</p>

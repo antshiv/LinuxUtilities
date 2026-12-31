@@ -7818,6 +7818,7 @@ static GtkWidget *gtk4_panel_tab(const char *label, const char *icon_name) {
 }
 
 #include "awesome_layout.h"
+#include "studio_displays.h"
 #include "printer_panel.h"
 
 static GtkWidget *gtk4_build_ui(Gtk4State *state) {
@@ -7886,6 +7887,8 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
         gint *index;
     } panels[] = {
         {"night-light","Night Light","weather-clear-night-symbolic",tab_night,NULL},
+        {"prompter","Prompter","media-playback-start-symbolic",settings_wrap(studio_page(state),"sky",TRUE),NULL},
+        {"displays","Displays","video-display-symbolic",settings_wrap(studio_displays_page(state),"sky",TRUE),NULL},
         {"audio","Audio","audio-volume-high-symbolic",settings_wrap(tab_audio,"ocean",TRUE),&state->audio_page},
         {"connectivity","Connectivity","network-wireless-symbolic",settings_wrap(tab_connectivity,"sky",TRUE),&state->connectivity_page},
         {"system","System","power-profile-performance-symbolic",settings_wrap(system_page(state),"sky",TRUE),NULL},
