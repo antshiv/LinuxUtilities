@@ -1,5 +1,6 @@
 """Read-only mocks for routing, stale targets and the Terminator send guard."""
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 from unittest.mock import Mock, patch
@@ -39,10 +40,28 @@ class Routes(unittest.TestCase):
             self.assertEqual(list(live.legacy({5:dict(title="bash",owner=42,xid=5)},set())), [])
 
 
+class PluginLifecycle(unittest.TestCase):
+    def test_reloading_live_panes_keeps_terminator_alive(self):
+        # libdbus can exit the entire process when GLib dispatches the disconnect.
+        # Exercise real plugin unloads on a private session bus in a GTK3 child.
+        subprocess.run(["dbus-run-session", "--", sys.executable, "-c", """
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import GLib
+from terminator_plugins.linuxutilities_live import LinuxUtilitiesLive
+
+for _ in range(2):
+    plugin = LinuxUtilitiesLive()
+    plugin.unload()
+    loop = GLib.MainLoop()
+    GLib.idle_add(loop.quit)
+    loop.run()
+"""], check=True, cwd=ROOT, timeout=15)
+
+
 class Delivery(unittest.TestCase):
     def test_one_command_only(self):
         # Use a subprocess to avoid mixing Terminator's GTK3 with GTK4 test modules.
-        import subprocess
         subprocess.run([sys.executable, "-c", """
 from types import SimpleNamespace
 from unittest.mock import Mock
