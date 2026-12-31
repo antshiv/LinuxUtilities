@@ -7807,18 +7807,10 @@ static GtkWidget *gtk4_build_accessibility_tab(Gtk4State *state) {
     return page;
 }
 
-static GtkWidget *gtk4_panel_tab(const char *label, const char *icon_name) {
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-    GtkWidget *icon = gtk_image_new_from_icon_name(icon_name);
-    gtk_image_set_pixel_size(GTK_IMAGE(icon), 19);
-    gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
-    g_object_set_data_full(G_OBJECT(box), "panel-name", g_strdup(label), g_free);
-    gtk_widget_set_halign(icon, GTK_ALIGN_CENTER);
-    gtk_box_append(GTK_BOX(box), icon);
-    gtk_box_append(GTK_BOX(box), gtk_label_new(label));
-    return box;
-}
-
+#ifdef HAVE_FONTCONFIG
+#include <fontconfig/fontconfig.h>
+#endif
+#include "control_sidebar.h"
 #include "awesome_layout.h"
 #include "studio_displays.h"
 #include "printer_panel.h"
@@ -7827,7 +7819,6 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     static const char *themes[] = { "Dark", "Light", NULL };
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-    GtkWidget *title = gtk_label_new("LinuxUtilities   /   Control Center");
     GtkWidget *spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     GtkWidget *theme_label = gtk_label_new("Theme");
     GtkWidget *theme_dd = gtk_drop_down_new_from_strings(themes);
@@ -7844,13 +7835,11 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     GtkWidget *tab_shortcuts = gtk4_build_shortcuts_tab(state);
     GtkWidget *tab_screens = gtk4_build_screenshots_tab(state);
 
-    gtk_widget_add_css_class(root, "lcu-root");
     gtk_widget_add_css_class(notebook, "lcu-navigation");
     gtk_widget_add_css_class(header, "lcu-header");
-    gtk_widget_add_css_class(title, "lcu-title");
-    gtk_label_set_xalign(GTK_LABEL(title), 0.0f);
     gtk_label_set_xalign(GTK_LABEL(theme_label), 1.0f);
     gtk_label_set_xalign(GTK_LABEL(global_status), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(global_status), PANGO_ELLIPSIZE_END);
     gtk_widget_set_margin_start(global_status, 12);
     gtk_widget_set_margin_end(global_status, 12);
     gtk_widget_set_margin_top(global_status, 6);
@@ -7859,17 +7848,14 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     gtk_widget_set_hexpand(spacer, TRUE);
     gtk_widget_set_halign(theme_dd, GTK_ALIGN_END);
 
-    GtkWidget *app_icon = gtk_image_new_from_icon_name("preferences-system-symbolic");
-    gtk_image_set_pixel_size(GTK_IMAGE(app_icon), 26);
-    gtk_box_append(GTK_BOX(header), app_icon);
-    gtk_box_append(GTK_BOX(header), title);
-    gtk_box_append(GTK_BOX(header), spacer);
     gtk_box_append(GTK_BOX(header), surface_button(state, "AI Lab", "lab"));
     gtk_box_append(GTK_BOX(header), surface_button(state, "Compute", "wireguard"));
     gtk_box_append(GTK_BOX(header), surface_button(state, "Workspace", "center"));
+    gtk_box_append(GTK_BOX(header), spacer);
     GtkWidget *hide_tabs = gtk_toggle_button_new_with_label("Focus");
-    g_object_bind_property(hide_tabs, "active", notebook, "show-tabs",
-                           G_BINDING_SYNC_CREATE | G_BINDING_INVERT_BOOLEAN);
+    GtkListBox *rows = NULL;
+    GtkWidget *sidebar = sidebar_new(state, notebook, hide_tabs, theme_dd, &rows);
+    gtk_widget_set_tooltip_text(hide_tabs, "Hide or show the settings sidebar");
     gtk_box_append(GTK_BOX(header), hide_tabs);
     gtk_box_append(GTK_BOX(header), break_indicator(state));
     const char *sizes[] = {"90%", "100%", "110%", "125%", "140%", "150%", NULL};
@@ -7882,45 +7868,55 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     gtk_box_append(GTK_BOX(header), theme_label);
     gtk_box_append(GTK_BOX(header), theme_dd);
 
-    gtk_notebook_set_tab_pos(GTK_NOTEBOOK(notebook), GTK_POS_LEFT);
+    gtk_notebook_set_show_tabs(GTK_NOTEBOOK(notebook), FALSE);
+    gtk_notebook_set_show_border(GTK_NOTEBOOK(notebook), FALSE);
     /* Keep launch routes and sidebar order together. The first page is the default. */
     struct {
-        const char *id, *label, *icon;
+        const char *group, *id, *label, *icon;
         GtkWidget *page;
         gint *index;
     } panels[] = {
-        {"night-light","Night Light","weather-clear-night-symbolic",tab_night,NULL},
-        {"prompter","Prompter","media-playback-start-symbolic",settings_wrap(studio_page(state),"sky",TRUE),NULL},
-        {"displays","Displays","video-display-symbolic",settings_wrap(studio_displays_page(state),"sky",TRUE),NULL},
-        {"audio","Audio","audio-volume-high-symbolic",settings_wrap(tab_audio,"ocean",TRUE),&state->audio_page},
-        {"connectivity","Connectivity","network-wireless-symbolic",settings_wrap(tab_connectivity,"sky",TRUE),&state->connectivity_page},
-        {"system","System","power-profile-performance-symbolic",settings_wrap(system_page(state),"sky",TRUE),NULL},
-        {"defaults","Default Apps","preferences-system-symbolic",settings_wrap(defaults_page(state),"sky",TRUE),NULL},
-        {"printers","Printers","printer-symbolic",settings_wrap(printer_page(state),"sky",TRUE),NULL},
-        {"layout","Awesome Layout","preferences-desktop-workspaces-symbolic",settings_wrap(desk_page(state),"sky",TRUE),NULL},
-        {"calendar","Calendar","x-office-calendar-symbolic",settings_wrap(calendar_page(state),"sky",TRUE),NULL},
-        {"folders","Folders","folder-symbolic",settings_wrap(folders_page(state),"forest",TRUE),NULL},
-        {"drives","Drives","drive-harddisk-symbolic",settings_wrap(tab_storage,"forest",TRUE),NULL},
-        {"accessibility","Accessibility","preferences-desktop-accessibility-symbolic",tab_accessibility,&state->accessibility_page},
-        {"utilities","Utilities","applications-utilities-symbolic",settings_wrap(tab_utils,"sky",FALSE),NULL},
-        {"commands","Commands","utilities-terminal-symbolic",settings_wrap(tab_commands,"sky",FALSE),NULL},
-        {"shortcuts","Shortcuts","input-keyboard-symbolic",settings_wrap(tab_shortcuts,"sun",FALSE),NULL},
-        {"screenshots","Screenshots","camera-photo-symbolic",tab_screens,&state->screenshots_page},
-        {"dependencies","Dependencies","system-software-install-symbolic",settings_wrap(tab_deps,"sky",TRUE),NULL}
+        {"HARDWARE & SYSTEM","night-light","Night Light","weather-clear-night-symbolic",tab_night,NULL},
+        {"HARDWARE & SYSTEM","prompter","Prompter","media-playback-start-symbolic",settings_wrap(studio_page(state),"sky",TRUE),NULL},
+        {"HARDWARE & SYSTEM","displays","Displays","video-display-symbolic",settings_wrap(studio_displays_page(state),"sky",TRUE),NULL},
+        {"HARDWARE & SYSTEM","audio","Audio","audio-volume-high-symbolic",settings_wrap(tab_audio,"ocean",TRUE),&state->audio_page},
+        {"HARDWARE & SYSTEM","system","System","power-profile-performance-symbolic",settings_wrap(system_page(state),"sky",TRUE),NULL},
+        {"CONNECTIVITY","connectivity","Connectivity","network-wireless-symbolic",settings_wrap(tab_connectivity,"sky",TRUE),&state->connectivity_page},
+        {"CONNECTIVITY","printers","Printers","printer-symbolic",settings_wrap(printer_page(state),"sky",TRUE),NULL},
+        {"WORKSPACE & FILES","layout","Awesome Layout","view-dual-symbolic",settings_wrap(desk_page(state),"sky",TRUE),NULL},
+        {"WORKSPACE & FILES","folders","Folders","folder-symbolic",settings_wrap(folders_page(state),"forest",TRUE),NULL},
+        {"WORKSPACE & FILES","drives","Drives","drive-harddisk-symbolic",settings_wrap(tab_storage,"forest",TRUE),NULL},
+        {"WORKSPACE & FILES","calendar","Calendar","x-office-calendar-symbolic",settings_wrap(calendar_page(state),"sky",TRUE),NULL},
+        {"TOOLS & AUTOMATION","defaults","Default Apps","view-grid-symbolic",settings_wrap(defaults_page(state),"sky",TRUE),NULL},
+        {"TOOLS & AUTOMATION","commands","Commands","utilities-terminal-symbolic",settings_wrap(tab_commands,"sky",FALSE),NULL},
+        {"TOOLS & AUTOMATION","shortcuts","Shortcuts","input-keyboard-symbolic",settings_wrap(tab_shortcuts,"sun",FALSE),NULL},
+        {"TOOLS & AUTOMATION","accessibility","Accessibility","preferences-desktop-accessibility-symbolic",tab_accessibility,&state->accessibility_page},
+        {"TOOLS & AUTOMATION","utilities","Utilities","applications-utilities-symbolic",settings_wrap(tab_utils,"sky",FALSE),NULL},
+        {"TOOLS & AUTOMATION","screenshots","Screenshots","camera-photo-symbolic",tab_screens,&state->screenshots_page},
+        {"TOOLS & AUTOMATION","dependencies","Dependencies","system-software-install-symbolic",settings_wrap(tab_deps,"sky",TRUE),NULL},
     };
     const char *route = state->initial_panel;
     if (!g_strcmp0(route,"voice")) route = "accessibility";
     if (!g_strcmp0(route,"lan") || !g_strcmp0(route,"network") || !g_strcmp0(route,"bluetooth") || !g_strcmp0(route,"wifi")) route = "connectivity";
     gint selected = 0;
     for (guint i=0; i<G_N_ELEMENTS(panels); ++i) {
-        int index = gtk_notebook_append_page(GTK_NOTEBOOK(notebook),panels[i].page,
-                                            gtk4_panel_tab(panels[i].label,panels[i].icon));
+        GtkWidget *tab = gtk_label_new(panels[i].label);
+        g_object_set_data(G_OBJECT(tab), "panel-name", (gpointer)panels[i].label);
+        /* A wide tool should only scroll its own page, never the entire notebook. */
+        GtkWidget *page = panels[i].page;
+        if (!GTK_IS_SCROLLED_WINDOW(page)) {
+            GtkWidget *scroll = gtk_scrolled_window_new();
+            gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), page);
+            page = scroll;
+        }
+        int index = gtk_notebook_append_page(GTK_NOTEBOOK(notebook), page, tab);
+        sidebar_add(rows, state, panels[i].group, panels[i].id, panels[i].label, panels[i].icon);
         g_object_set_data(G_OBJECT(notebook),panels[i].id,GINT_TO_POINTER(index+1));
         if (panels[i].index) *panels[i].index = index;
         if (!g_strcmp0(route,panels[i].id)) selected = index;
     }
     gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook),selected);
-    gtk_notebook_set_scrollable(GTK_NOTEBOOK(notebook), TRUE);
+    gtk_list_box_select_row(rows, gtk_list_box_get_row_at_index(rows, selected));
     gtk_widget_set_hexpand(notebook, TRUE);
     gtk_widget_set_vexpand(notebook, TRUE);
     state->notebook = notebook;
@@ -7930,10 +7926,15 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     g_signal_connect(theme_dd, "notify::selected", G_CALLBACK(gtk4_on_theme_selected), state);
     g_signal_connect(notebook, "switch-page", G_CALLBACK(gtk4_on_notebook_switch_page), state);
 
+    GtkWidget *body = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_add_css_class(body, "lcu-root");
+    gtk_box_append(GTK_BOX(body), sidebar);
+    gtk_box_append(GTK_BOX(body), root);
     gtk_box_append(GTK_BOX(root), header);
+    gtk_widget_set_hexpand(root, TRUE);
     gtk_box_append(GTK_BOX(root), notebook);
     gtk_box_append(GTK_BOX(root), global_status);
-    return root;
+    return body;
 }
 
 static gboolean gtk4_post_activate_idle(gpointer data) {
@@ -8046,6 +8047,10 @@ static void gtk4_on_activate(GtkApplication *app, gpointer user_data) {
     gtk4_apply_theme(TRUE);
     gtk4_apply_css(state);
 
+#ifdef HAVE_FONTCONFIG
+    g_autofree char *font = g_build_filename(state->launch_dir, "assets", "antshiv", "oswald_bold.ttf", NULL);
+    FcConfigAppFontAddFile(NULL, (const FcChar8 *)font);
+#endif
     root = gtk4_build_ui(state);
     gtk_window_set_child(GTK_WINDOW(state->window), root);
     g_signal_connect(state->window, "close-request", G_CALLBACK(gtk4_on_window_close_request), state);

@@ -9,6 +9,7 @@ import math
 import os
 import shutil
 import signal
+import socket
 import subprocess as sp
 import sys
 import time
@@ -31,7 +32,7 @@ from gi.repository import Atspi, Gdk, GdkX11, GLib, Gtk, Pango, PangoCairo
 from voice_agent import recording_level
 from voice_picker import choices, whisper_available
 from voice_ryzen import MODELS
-from voice_split import OtherApplication, active_origin
+from voice_split import OtherApplication, active_origin, overlay_socket
 from voice_terminator_targets import (
     discover_terminals,
     foreground_prompt,
@@ -166,6 +167,17 @@ class Destination:
 
     def current(self):
         return xdo("getactivewindow") == self.xid and xdo("getwindowpid", self.xid) == self.pid
+
+    def bring_back(self):
+        """Best effort only. Delivery still validates the original pane, agent or caret."""
+        if self.window.is_destroyed() or xdo("getwindowpid", self.xid) != self.pid:
+            return
+        if not self.current():
+            sp.run(["xdotool", "windowactivate", "--sync", str(self.xid)],
+                   timeout=2, check=True)
+        if self.pane and self.current():
+            from voice_send_pane import live_api
+            live_api(self.pid).Action(self.pane, "focus", self.xid, "", timeout=1)
 
     def deliver(self, path, *, tts=False):
         if not self.current():
@@ -389,7 +401,11 @@ def paint(c, label, status, phrase, action, bars, panel):
             c.set_source(spectrum(0.85))
             c.fill()
     else:
-        text(34, 86, label, 20, 500 if show_tts else 690)
+        text(34, 86, label, 18, 295)
+        box(c, 340, 78, 196, 34, 10)
+        c.set_source_rgba(0.16, 0.77, 0.97, 0.23)
+        c.fill()
+        text(353, 85, "Start + V   Minimize", 15, 180, bold=True)
         c.set_line_cap(cairo.LINE_CAP_ROUND)
         for width, alpha in ((17, 0.055), (10, 0.13), (4.5, 1)):
             c.set_source(spectrum(alpha))
@@ -445,6 +461,20 @@ class Overlay:
         self.display = Gdk.Display.get_default()
         self.seat = self.display.get_default_seat()
         self.windows = []
+        self.compact = False
+        self.drag = None
+        self.minimize_key = None
+        self.badge = Gtk.Window(type=Gtk.WindowType.POPUP)
+        self.badge.set_title("Antshiv Voice • recording bar")
+        self.badge.set_accept_focus(False)
+        self.badge.set_keep_above(True)
+        self.badge.set_default_size(320, 50)
+        self.badge.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
+                              | Gdk.EventMask.BUTTON1_MOTION_MASK)
+        self.badge.connect("draw", self.draw_badge)
+        self.badge.connect("button-press-event", self.move_badge)
+        self.badge.connect("motion-notify-event", self.move_badge)
+        self.badge.connect("button-release-event", self.move_badge)
         self.bars = deque([0.0] * 96, maxlen=96)
         self.status = "Preparing" if target else "Preview"
         self.phrase = "Starting the local microphone…" if target else DEMO
@@ -458,6 +488,8 @@ class Overlay:
             if target
             else self.display.get_primary_monitor() or self.display.get_monitor(0)
         )
+        area = monitor.get_workarea()
+        self.badge.move(area.x + area.width - 338, area.y + area.height - 68)
         screen = Gdk.Screen.get_default()
         alpha = screen.is_composited() and screen.get_rgba_visual()
         for i in range(self.display.get_n_monitors()):
@@ -478,18 +510,111 @@ class Overlay:
             w.connect("draw", self.draw, main)
             w.connect("key-press-event", self.key)
             w.connect("key-release-event", self.key)
-            w.connect("grab-broken-event", lambda *_: self.cancel())
+            w.connect("grab-broken-event", self.grab_broken)
             if main:
                 self.card = w
+                w.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+                w.connect("button-press-event", self.card_click)
             self.windows.append(w)
             w.show_all()
+        self.grab_keyboard()
+        GLib.timeout_add(33, self.tick)
+
+    def grab_keyboard(self):
         self.display.sync()
         result = self.seat.grab(
             self.card.get_window(), Gdk.SeatCapabilities.KEYBOARD, False, None, None, None, None
         )
         if result != Gdk.GrabStatus.SUCCESS:
             raise RuntimeError("Keyboard busy. Try again after releasing Super.")
-        GLib.timeout_add(33, self.tick)
+
+    def grab_broken(self, window, event):
+        if event.keyboard and not self.compact:
+            self.cancel()
+        return False
+
+    def card_click(self, window, event):
+        a = window.get_allocation()
+        scale = min(1.12, a.width / 820, a.height / 460)
+        x = (event.x - a.width / 2) / scale + 380
+        y = (event.y - a.height / 2) / scale + 200
+        if event.button == 1 and 340 <= x <= 536 and 78 <= y <= 112:
+            self.minimize()
+        return True
+
+    def draw_badge(self, window, c):
+        c.set_source_rgb(.04, .09, .16)
+        c.paint()
+        c.set_source_rgb(.35, .93, .83)
+        for x in (13, 19):
+            for y in (19, 25, 31):
+                c.arc(x, y, 1.6, 0, math.tau)
+                c.fill()
+        elapsed = int(time.monotonic() - self.started)
+        label = "REC" if self.status == "Listening" else self.status
+        c.select_font_face("DejaVu Sans", 0, 1)
+        c.set_font_size(15)
+        c.move_to(33, 31)
+        c.show_text(f"REC {elapsed//60:02}:{elapsed%60:02}" if label == "REC" else label)
+        c.set_source_rgb(.95, .98, 1)
+        c.move_to(156, 31)
+        c.show_text("Start + V  Restore")
+        return True
+
+    def move_badge(self, window, event):
+        if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 1:
+            self.drag = (event.x_root, event.y_root, *window.get_position())
+            self.moved = False
+        elif self.drag:
+            x, y, left, top = self.drag
+            dx, dy = int(event.x_root - x), int(event.y_root - y)
+            if max(abs(dx), abs(dy)) >= 4:
+                self.moved = True
+                area = self.display.get_monitor_at_point(int(event.x_root), int(event.y_root)).get_workarea()
+                window.move(max(area.x, min(left + dx, area.x + area.width - 320)),
+                            max(area.y, min(top + dy, area.y + area.height - 50)))
+            if event.type == Gdk.EventType.BUTTON_RELEASE:
+                self.drag = None
+                if not self.moved:
+                    self.restore()
+        return True
+
+    def minimize(self):
+        if self.compact or self.status not in ("Preparing", "Listening", "Preview"):
+            return
+        # Start before releasing focus, even if the first timer tick hasn't run.
+        if self.target and self.worker is None:
+            self.tick()
+            if self.cancelled:
+                return
+        self.compact = True
+        self.minimize_key = None
+        self.held = False
+        self.seat.ungrab()
+        for w in self.windows:
+            w.hide()
+        self.badge.show_all()
+
+    def restore(self):
+        if not self.compact or self.cancelled:
+            return
+        if self.target:
+            # A missing bridge or closed window must never lose a recording.
+            with contextlib.suppress(Exception):
+                self.target.bring_back()
+        for w in self.windows:
+            w.show_all()
+        try:
+            self.grab_keyboard()
+        except RuntimeError:
+            for w in self.windows:
+                w.hide()
+            notify("Release the keys and click the voice bar to restore your take.")
+            return
+        self.badge.hide()
+        self.drag = None
+        self.compact = False
+        self.card.queue_draw()
 
     def draw(self, window, c, main):
         c.set_operator(cairo.OPERATOR_SOURCE)
@@ -547,6 +672,17 @@ class Overlay:
     def key(self, window, event):
         pressed = event.type == Gdk.EventType.KEY_PRESS
         key = event.keyval
+        if getattr(self, "compact", False):
+            return True
+        if pressed and (key == Gdk.KEY_F4 or (
+            key in (Gdk.KEY_v, Gdk.KEY_V) and event.state & (Gdk.ModifierType.MOD4_MASK | Gdk.ModifierType.SUPER_MASK)
+        )):
+            self.minimize_key = key
+            return True
+        if not pressed and key == getattr(self, "minimize_key", None):
+            self.minimize_key = None
+            self.minimize()
+            return True
         enter = key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter)
         if key == Gdk.KEY_F3 and self.tts_available and self.status in (
             "Preparing", "Listening", "Review", "Preview"
@@ -611,19 +747,22 @@ class Overlay:
         if enter or key == Gdk.KEY_Tab:
             self.held = pressed
             if self.held and self.status == "Listening":
-                self.review = key == Gdk.KEY_Tab
-                self.status = "Finishing"
-                now = time.monotonic()
-                # A long full-file decode can outlast the old fixed cutoff.
-                self.deadline = now + max(180, 3 * (now - self.started) + 150)
-                try:
-                    self.worker.stdin.write(b"\n")
-                    self.worker.stdin.close()
-                except OSError:
-                    self.cancel()
+                self.finish_recording(review=key == Gdk.KEY_Tab)
             elif not self.held and self.status == "Preview":
                 self.cancel()
         return True
+
+    def finish_recording(self, *, review):
+        self.review = review
+        self.status = "Finishing"
+        now = time.monotonic()
+        # A long full-file decode can outlast the old fixed cutoff.
+        self.deadline = now + max(180, 3 * (now - self.started) + 150)
+        try:
+            self.worker.stdin.write(b"\n")
+            self.worker.stdin.close()
+        except OSError:
+            self.cancel()
 
     def cancel(self):
         self.cancelled = True
@@ -650,6 +789,12 @@ class Overlay:
             else:
                 if self.worker is None:
                     self.start()
+                if self.status == "Listening" and now - self.started >= 900:
+                    # A long reading may reach the recorder limit while hidden.
+                    # Finalize for review only, without stealing focus or sending.
+                    self.finish_recording(review=True)
+                    if self.cancelled:
+                        return False
                 exit_code = self.worker.poll()
                 if exit_code is not None:
                     if exit_code or self.status != "Finishing":
@@ -664,6 +809,9 @@ class Overlay:
                             self.status = "Review"
                             self.started = now
                             self.card.queue_draw()
+                            if getattr(self, "compact", False):
+                                self.badge.queue_draw()
+                                notify("Recording limit reached. Start + V to review. Nothing sent.")
                             return True
                         self.result = self.folder / "transcript.txt"
                         Gtk.main_quit()
@@ -689,14 +837,21 @@ class Overlay:
                                 self.phrase = ("…" if len(words) > 142 else "") + words[-142:]
                         except (OSError, ValueError, KeyError):
                             pass
-            self.card.queue_draw()
+            if getattr(self, "compact", False):
+                if now >= getattr(self, "next_badge", 0):
+                    self.next_badge = now + .5
+                    self.badge.queue_draw()
+            else:
+                self.card.queue_draw()
             return True
         except Exception as exc:
             self.error = str(exc)
             return self.cancel()
 
     def close(self):
-        self.seat.ungrab()
+        if not self.compact:
+            self.seat.ungrab()
+        self.badge.destroy()
         for w in self.windows:
             w.destroy()
         self.display.sync()
@@ -736,7 +891,12 @@ def main():
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            return 0
+            # A break timer may hold a shared lock for a moment while polling.
+            time.sleep(0.01)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return 0
         target = None
         if args.mode == "overlay":
             if not whisper_available() and not any(key not in MODELS for key, _, _ in asr_choices()):
@@ -748,13 +908,36 @@ def main():
         overlay = Overlay(target)
         for sig in (signal.SIGTERM, signal.SIGINT):
             GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, overlay.cancel)
-        try:
-            Gtk.main()
-        finally:
-            overlay.close()
+        # Only the instance holding the overlay lock owns the restore endpoint.
+        endpoint = Path(overlay_socket())
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as listener:
+            def request_restore(*_):
+                if listener.recv(32) == b"restore":
+                    overlay.restore()
+                return True
+
+            endpoint.unlink(missing_ok=True)
+            try:
+                listener.bind(str(endpoint))
+                watch = GLib.io_add_watch(listener.fileno(), GLib.PRIORITY_DEFAULT,
+                                          GLib.IO_IN, request_restore)
+                try:
+                    Gtk.main()
+                finally:
+                    GLib.source_remove(watch)
+            finally:
+                endpoint.unlink(missing_ok=True)
+                overlay.close()
         path = overlay.result
         if getattr(overlay, "error", None):
             raise RuntimeError(overlay.error)
+        # Keep the overlay lock through the focus-sensitive transcript handoff.
+        if path:
+            try:
+                target.deliver(path, tts=overlay.tts)
+            except Exception:
+                notify(f"Check the destination before retrying. Saved transcript in {path}")
+                return 1
     if getattr(overlay, "classic", False) and target.current():
         os.execv(
             sys.executable,
@@ -766,12 +949,6 @@ def main():
                 str(target.xid),
             ],
         )
-    if path:
-        try:
-            target.deliver(path, tts=overlay.tts)
-        except Exception:
-            notify(f"Check the destination before retrying. Saved transcript in {path}")
-            return 1
     return 0
 
 

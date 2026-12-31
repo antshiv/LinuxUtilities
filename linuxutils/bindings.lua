@@ -248,6 +248,10 @@ local function build_global_keys(opts)
             { description = "read selected text aloud", group = "LinuxUtilities / voice" }),
         awful.key({ modkey, "Mod1" }, "x", function() reader(true) end,
             { description = "stop voice reader", group = "LinuxUtilities / voice" }),
+        awful.key({ modkey, "Shift" }, "o", function()
+            local dir = os.getenv("LINUXUTILITIES_DIR") or os.getenv("HOME") .. "/Workspace/LinuxUtilities"
+            awful.spawn({ "/usr/bin/python3", dir .. "/scripts/screen_ocr.py" }, false)
+        end, { description = "copy screen text with CKE OCR", group = "LinuxUtilities / desktop" }),
         awful.key({ modkey }, "v", function()
             local c = client_global.focus
             if c then

@@ -17,6 +17,29 @@ from gi.repository import Gtk
 from train_voice_intents import evaluate, tokens
 
 
+def supports_intent_training(path):
+    """Check the three required kernel exports outside the GUI process."""
+    if not path.is_file():
+        return False
+    probe = (
+        "import ctypes, sys; lib = ctypes.CDLL(sys.argv[1]); "
+        "lib.gemm_nn_simd, lib.softmax_cross_entropy_loss, lib.adamw_update_f32"
+    )
+    try:
+        return (
+            subprocess.run(
+                [sys.executable, "-I", "-c", probe, str(path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+                check=False,
+            ).returncode
+            == 0
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def read_model(path):
     if not path.exists():
         return None

@@ -16,6 +16,22 @@ cd "$app"
 test -f "$tmp/test path/usr/share/applications/linuxutilities-android.desktop"
 PYTHONPATH="$app/scripts" /usr/bin/python3 -c 'import android_release; assert android_release.bundled()'
 ./install-desktop --deploy
+test -d "$HOME/Workspace"
+test -d "$HOME/Software"
+test -d "$HOME/Programs/bin"
+echo keep > "$HOME/Workspace/project"
+echo keep > "$HOME/Programs/bin/local-tool"
+rmdir "$HOME/Software"
+echo keep > "$HOME/Software"
+if "$HOME/.local/bin/linuxutilities" folders init; then
+    echo 'Folder initialization accepted a conflicting file' >&2
+    exit 1
+fi
+grep -qx keep "$HOME/Software"
+mv "$HOME/Software" "$HOME/example-source"
+"$HOME/.local/bin/linuxutilities" folders init
+test -d "$HOME/Software"
+mv "$HOME/example-source" "$HOME/Software/source"
 grep -qx original "$XDG_CONFIG_HOME"/awesome.backup-*/rc.lua
 grep -Fq "$app" "$XDG_CONFIG_HOME/awesome/rc.lua"
 test -x "$HOME/.local/bin/desk-start"
@@ -34,6 +50,9 @@ test -f "$app/icons/LinuxUtilitiesStatus/index.theme"
 test ! -e "$XDG_CONFIG_HOME/linuxutilities/workday.json"
 echo 'second install' > "$XDG_CONFIG_HOME/awesome/local.txt"
 ./install-desktop --deploy
+for file in Workspace/project Software/source Programs/bin/local-tool; do
+    grep -qx keep "$HOME/$file"
+done
 test "$(grep -c '^alias i=' "$HOME/.bash_aliases")" = 1
 test -f "$XDG_CONFIG_HOME/terminator/plugins/linuxutilities_live.py"
 test "$(grep -o LinuxUtilitiesLive "$XDG_CONFIG_HOME/terminator/config" | wc -l)" = 1

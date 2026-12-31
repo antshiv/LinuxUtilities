@@ -15,7 +15,7 @@ def apply(window):
     fc.FcConfigAppFontAddFile.argtypes = (ctypes.c_void_p, ctypes.c_char_p)
     for font in ("oswald.ttf", "oswald_bold.ttf"):
         fc.FcConfigAppFontAddFile(None, os.fsencode(BRAND / font))
-    window.set_icon_from_file(str(BRAND / "launcher.svg"))
+    window.set_icon_from_file(str(BRAND / "antshiv-robotics-icon-on-dark.svg"))
     window.set_name("compute")
     css = Gtk.CssProvider()
     css.load_from_data(b"""
@@ -43,11 +43,12 @@ def header(parent, title):
 
     mark = Gtk.Image.new_from_pixbuf(
         GdkPixbuf.Pixbuf.new_from_file_at_scale(
-            str(BRAND / "antshiv-white.png"), 78, 53, True
+            str(BRAND / "antshiv-robotics-on-dark.svg"), 224, 36, True
         )
     )
     mark.get_accessible().set_name("Antshiv Robotics")
     bar.pack_start(mark, False, False, 0)
+    bar.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
     text = Gtk.Label(label=title, xalign=0)
     text.get_style_context().add_class("title")
     bar.pack_start(text, True, True, 0)

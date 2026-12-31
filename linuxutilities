@@ -9,6 +9,23 @@ if [[ -f "$kit/ready" ]]; then
     export LINUXUTILS_WHISPER_RUN_DIR="${LINUXUTILS_WHISPER_RUN_DIR:-$kit/run}"
 fi
 case ${1:-} in
+    folders)
+        case "${2:-}" in
+            "") exec "$root/build/bin/linux_control_center" "$root" --panel folders ;;
+            init)
+                [[ $# == 2 ]] || { echo 'Usage: linuxutilities folders [init]' >&2; exit 2; }
+                (( EUID != 0 )) || { echo 'Run as the desktop user.' >&2; exit 1; }
+                umask 077
+                mkdir -p -- "$HOME/Workspace" "$HOME/Software" "$HOME/Programs/bin"
+                echo 'Ready. ~/Workspace for projects, ~/Software for source, ~/Programs for local installs.'
+                case ":${PATH}:" in
+                    *":$HOME/Programs/bin:"*) ;;
+                    *) echo 'To run local tools by name, add this line to ~/.profile and sign in again'
+                       echo 'export PATH="$PATH:$HOME/Programs/bin"' ;;
+                esac
+                exit 0 ;;
+            *) echo 'Usage: linuxutilities folders [init]' >&2; exit 2 ;;
+        esac ;;
     setup) shift; exec "$root/install-desktop" --install "$@" ;;
     update) shift; exec "$root/install-desktop" --update "$@" ;;
     timezone) shift; exec /usr/bin/python3 "$root/scripts/timezone_rules.py" "$@" ;;
@@ -26,6 +43,6 @@ case ${1:-} in
     notes) shift; exec /usr/bin/python3 "$root/scripts/day_notes.py" "$@" ;;
     hands-free) exec /usr/bin/python3 "$root/scripts/voice_desktop.py" --hands-free ;;
     doctor) exec /usr/bin/python3 "$root/scripts/voice_overlay.py" doctor ;;
-    -h|--help) echo 'Usage: linuxutilities [setup | update | timezone [check|update] [--zone REGION] | i [--history] | camera | displays | prompter [edit|toggle|play|reset] | breaks [status|settings|start|test|rest|restart] | lab | network | install android | android-qr | devices | wireguard [status|auto|lan|vpn|off|ssh NODE|tunnel NODE] | center [--comfort | --rest | --breaks | --speak] | doctor | notes [YYYY-MM-DD] | hands-free | --panel defaults|calendar|printers|layout|shortcuts]'; exit ;;
+    -h|--help) echo 'Usage: linuxutilities [setup | update | folders [init] | timezone [check|update] [--zone REGION] | i [--history] | camera | displays | prompter [edit|toggle|play|reset] | breaks [status|settings|start|test|rest|restart] | lab | network | install android | android-qr | devices | wireguard [status|auto|lan|vpn|off|ssh NODE|tunnel NODE] | center [--comfort | --rest | --breaks | --speak] | doctor | notes [YYYY-MM-DD] | hands-free | --panel defaults|calendar|printers|layout|shortcuts]'; exit ;;
 esac
 exec "$root/build/bin/linux_control_center" "$root" "$@"

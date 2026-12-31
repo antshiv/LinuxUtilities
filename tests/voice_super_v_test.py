@@ -11,6 +11,13 @@ import voice_split
 
 
 class DesktopTest(unittest.TestCase):
+    def test_existing_take_precedes_notes_or_center(self):
+        with patch.object(sys, "argv", ["split", "--active-window", "35"]), \
+                patch.object(voice_split, "restore_overlay", return_value=True), \
+                patch.object(voice_split, "notes_action") as notes:
+            self.assertEqual(voice_split.main(), 0)
+            notes.assert_not_called()
+
     def test_note_split_never_selects_an_agent(self):
         with patch.object(sys, "argv", ["split", "--note", "--record-for", "origin",
                                        "--port", "13345", "--server-model", "parakeet"]), \

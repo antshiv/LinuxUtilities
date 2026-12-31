@@ -47,6 +47,67 @@ class OverlayTests(unittest.TestCase):
     def press(self, key, kind=v.Gdk.EventType.KEY_PRESS):
         self.overlay.key(None, SimpleNamespace(keyval=key, type=kind))
 
+    def test_minimize_releases_keys_and_keeps_the_take(self):
+        o = self.overlay
+        o.compact = False
+        o.windows = [o.card, Mock()]
+        o.badge, o.seat = Mock(), Mock()
+        o.tts = True
+        worker, target = o.worker, o.target
+        o.key(None, SimpleNamespace(keyval=v.Gdk.KEY_v, type=v.Gdk.EventType.KEY_PRESS,
+                                    state=v.Gdk.ModifierType.MOD4_MASK))
+        self.press(v.Gdk.KEY_v, v.Gdk.EventType.KEY_RELEASE)
+        self.assertTrue(o.compact)
+        o.seat.ungrab.assert_called_once()
+        for w in o.windows:
+            w.hide.assert_called_once()
+        self.press(v.Gdk.KEY_Return)
+        self.press(v.Gdk.KEY_Escape)
+        self.assertFalse(o.cancelled)
+        worker.stdin.write.assert_not_called()
+        with patch.object(o, "grab_keyboard") as grab:
+            o.restore()
+            o.restore()
+            grab.assert_called_once()
+        target.bring_back.assert_called_once()
+        self.assertIs(o.target, target)
+        self.assertIs(o.worker, worker)
+        self.assertTrue(o.tts)
+        self.assertFalse(o.compact)
+        self.assertEqual(o.status, "Listening")
+
+    def test_busy_keyboard_leaves_bar_and_recording_available(self):
+        o = self.overlay
+        o.compact = True
+        o.windows = [o.card]
+        o.badge = Mock()
+        with patch.object(o, "grab_keyboard", side_effect=RuntimeError), patch.object(v, "notify"):
+            o.restore()
+        self.assertTrue(o.compact)
+        o.card.hide.assert_called_once()
+        o.badge.hide.assert_not_called()
+        o.worker.send_signal.assert_not_called()
+
+    def test_limit_while_minimized_requires_review(self):
+        o = self.overlay
+        o.compact, o.badge = True, Mock()
+        o.started -= 901
+        o.worker.poll.return_value = 0
+        with patch.object(v, "notify"):
+            self.assertTrue(o.tick())
+        self.assertEqual(o.status, "Review")
+        self.assertIsNone(o.result)
+        self.assertTrue(o.compact)
+        o.target.deliver.assert_not_called()
+
+    def test_return_never_activates_reused_window(self):
+        d = self.destination
+        d.window = Mock()
+        d.window.is_destroyed.return_value = False
+        with patch.object(v, "xdo", return_value=999), patch.object(v.sp, "run") as activate:
+            d.bring_back()
+            activate.assert_not_called()
+
     def test_enter_burst_waits_for_release(self):
         for _ in range(8):
             self.press(v.Gdk.KEY_Return)

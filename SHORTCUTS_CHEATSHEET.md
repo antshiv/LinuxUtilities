@@ -34,7 +34,8 @@ Reference for the current setup in this repo (`rc.lua`, `workspace_shortcuts.sh`
 
 | Shortcut | Action |
 | --- | --- |
-| `Start+V` | Start speech-to-text in the focused app or agent pane |
+| `Start+V` | Start dictation, minimize a live take or restore the recording bar |
+| `F4` | Minimize the listening overlay. Drag the bar to move it or click it to return |
 | `F1` | In the dictation overlay, choose the recognition model |
 | `F2` | In Terminator only, switch to the classic command line |
 | `Tab / Enter / Esc` | Review, deliver or cancel dictation |
@@ -178,6 +179,7 @@ Spotlight process:
 | --- | --- |
 | `F8` | Open Flameshot capture |
 | `Print` | Open Flameshot capture |
+| `Start+Shift+O` | Drag to copy text with local CKE v8 Qwen3-VL OCR. Esc cancels. |
 
 ### Teleprompter (local window)
 

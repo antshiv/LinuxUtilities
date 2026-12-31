@@ -3,6 +3,9 @@
 from pathlib import Path
 import sys
 import unittest
+import tempfile
+import json
+from unittest.mock import Mock
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -28,6 +31,36 @@ LINK = dict(
 
 
 class TestCompute(unittest.TestCase):
+    def test_bootstrap_and_preservation(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(nodes, "PROFILE", Path(tmp)/"compute.json"):
+            detected = dict(PROFILE, nodes={})
+            with patch.object(nodes, "discover", return_value=detected) as discover:
+                self.assertEqual(nodes.profile(), detected)
+                self.assertEqual(nodes.PROFILE.stat().st_mode & 0o777, 0o600)
+                with self.assertRaises(FileExistsError):
+                    nodes.save_profile(PROFILE)
+                nodes.save_profile(PROFILE, replace=True)
+                self.assertEqual(nodes.profile(), PROFILE)
+                nodes.PROFILE.write_text("{broken")
+                with self.assertRaises(ValueError):
+                    nodes.profile()
+                self.assertEqual(nodes.PROFILE.read_text(), "{broken")
+                discover.assert_called_once()
+
+    def test_only_dedicated_helper_route(self):
+        state = Mock()
+        state.stat.return_value.st_uid = 0
+        state.read_text.return_value = json.dumps({"interface": "testwg"})
+        links = '[{"ifname":"testwg","flags":["UP"]}]'
+        with patch.object(nodes, "STATE", state), patch.object(nodes.sp, "check_output") as output:
+            for routes in ("[]", '[{"dst":"10.20.0.0/24"}]', '[{"dst":"10.20.0.1"},{"dst":"10.20.0.2"}]'):
+                output.side_effect = [links, routes]
+                self.assertIsNone(nodes.discover())
+            output.side_effect = [links, '[{"dst":"10.20.0.1"}]', '[{"dev":"testwg"}]']
+            self.assertEqual(nodes.discover(), dict(PROFILE, nodes={}))
+            state.stat.return_value.st_uid = 1000
+            self.assertIsNone(nodes.discover())
+
     def test_validation(self):
         link.validate(LINK)
         for k, v in (

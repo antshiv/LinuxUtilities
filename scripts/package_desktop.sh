@@ -46,7 +46,7 @@ cat >"$root/usr/share/applications/linuxutilities-android.desktop" <<'ENTRY'
 Type=Application
 Name=Install on Android
 Exec=/usr/bin/linuxutilities android-qr
-Icon=phone
+Icon=/usr/lib/linuxutilities/assets/antshiv/antshiv-robotics-icon-on-dark.svg
 Categories=Utility;
 ENTRY
 chmod -R go-w "$root"

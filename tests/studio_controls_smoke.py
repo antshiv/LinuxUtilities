@@ -54,4 +54,21 @@ with tempfile.TemporaryDirectory() as tmp:
     r.toggle()
     assert not json.loads(studio.path.read_text())["reader_visible"]
     assert not r.screen.get_visible() and not r.playing and r.pos == 0
+    script = "Résumé 🎥 " * 25 + "\n\nSecond paragraph\nLast line"
+    send("text", script)
+    send("seek", "2")
+    assert r.cue() == 2 and r.pos > 0 and r.text() == script
+    assert r.bridge.get_state().unpack()["cue"] == "2"
+    assert r.pos == r.layout.index_to_pos(len(script.split("Second")[0].encode())).y / studio.Pango.SCALE
+    send("size", "32")
+    assert r.cue() == 2
+    send("seek", "1")
+    assert r.cue() == 2  # Blank lines aren't cues.
+    r.action("play")
+    send("seek", "3")
+    assert r.playing and r.cue() == 3
+    r.action("reset")
+    assert r.cue() == 0 and not r.playing
+    send("text", "")
+    assert r.cue() == -1
     print("Studio controls passed")

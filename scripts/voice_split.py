@@ -5,6 +5,7 @@ import fcntl
 import os
 from pathlib import Path
 import shlex
+import socket
 import subprocess
 import sys
 
@@ -16,6 +17,24 @@ from voice_send_pane import DeliveryError, _api_for, resolve_pane_id
 from voice_terminator_targets import discover_terminals, focused_window_rows, foreground_ssh_panes, local_agent_panes, local_agent_workspace
 
 HERE = Path(__file__).resolve()
+
+
+def overlay_socket():
+    from gi.repository import GLib
+    return str(Path(GLib.get_user_runtime_dir()) / "cke-voice-restore.sock")
+
+
+def restore_overlay():
+    """A running take owns Start+V even if a notes window now has focus."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
+        client.setblocking(False)
+        try:
+            client.sendto(b"restore", overlay_socket())
+        except (FileNotFoundError, ConnectionRefusedError):
+            return False
+        except BlockingIOError:
+            pass  # A restore is already queued.
+    return True
 
 
 class OtherApplication(DeliveryError):
@@ -147,6 +166,10 @@ def main():
     mode.add_argument("--record-for", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
+        if (args.active_window and not any((args.note, args.summary, args.server,
+                                           args.server_model, args.classic))
+                and restore_overlay()):
+            return 0
         if args.active_window and not args.note and not args.server_model and not args.classic and not args.server and notes_action(args.active_window, args.summary):
             return 0
         # Opt in without changing the installed AwesomeWM key map. Leave the

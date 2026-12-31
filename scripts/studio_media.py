@@ -3,7 +3,9 @@
 import math
 import os
 import re
+import shutil
 import subprocess as sp
+import sysconfig
 import time
 import wave
 from pathlib import Path
@@ -37,9 +39,47 @@ def render_page(pdf, number, folder):
     return result
 
 
+DEMO_INVOICE = Path(__file__).resolve().parents[1] / "assets/examples/ocr-invoice.png"
+
+
+def tesseract():
+    """Prefer the desktop package, with an optional app-local Ubuntu install."""
+    system = shutil.which("tesseract")
+    if system:
+        return system, None
+    root = Path.home() / ".local/lib/linuxutilities/ocr/usr"
+    binary = root / "bin/tesseract"
+    if binary.is_file():
+        return str(binary), dict(
+            os.environ,
+            LD_LIBRARY_PATH=str(root / "lib" / sysconfig.get_config_var("MULTIARCH")),
+            TESSDATA_PREFIX=str(root / "share/tesseract-ocr/5/tessdata"),
+        )
+    return None, None
+
+
+def field_words(boxes, value):
+    """Find a contiguous sequence of OCR words for a suggested field."""
+    words = value.casefold().split()
+    if not words:
+        return range(0)
+    for start, box in enumerate(boxes):
+        if box[-1].casefold().lstrip("#") != words[0]:
+            continue
+        if [b[-1].casefold() for b in boxes[start + 1 : start + len(words)]] == words[
+            1:
+        ]:
+            return range(start, start + len(words))
+    return range(0)
+
+
 def read_words(path):
+    binary, env = tesseract()
     result = sp.check_output(
-        ["tesseract", str(path), "stdout", "tsv"], text=True, timeout=90
+        [binary or "tesseract", str(path), "stdout", "tsv"],
+        text=True,
+        timeout=90,
+        env=env,
     )
     lines = {}
     boxes = []

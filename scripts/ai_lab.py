@@ -46,6 +46,7 @@ textview text {font-size:17px}
 textview text selection,entry selection {background:#315f8a}
 scrolledwindow {border-radius:10px;border:1px solid #304360;background:#0a1424}
 list,row,menu,menuitem,popover,dialog box {background:#142237}
+messagedialog.background, messagedialog .dialog-vbox, messagedialog .message-area, messagedialog .message-area label {background:#142237;color:#eaf2ff}
 row:selected,menuitem:hover {background:#2c4861}
 progressbar trough {min-width:100px;background:#0b1528;min-height:6px;border:none}
 progressbar progress {background:linear-gradient(90deg,#46d1c8,#93ffe1);min-height:6px;border:none}
@@ -102,6 +103,20 @@ progressbar progress {background:linear-gradient(90deg,#46d1c8,#93ffe1);min-heig
 .studio .worse {color:#ffac92}
 .studio .active {color:#71f3ef;font-weight:bold}
 .studio .value {font-size:13px}
+.studio .collection {padding:8px 11px;border-left-width:3px}
+.studio .collection button {padding:2px 7px}
+.studio .collection .badge {padding:3px 8px}
+.studio .collection.intent {background:linear-gradient(110deg,#103342,#131f2f);border-left-color:#46d8ed}
+.studio .collection.dictation {background:linear-gradient(110deg,#142a4a,#131e2d);border-left-color:#599aff}
+.studio .collection.ocr {background:linear-gradient(110deg,#282044,#191b30);border-left-color:#b590ff}
+.studio .collection.voice {background:linear-gradient(110deg,#113433,#12212c);border-left-color:#3fdfad}
+.studio .collection.intent image,.studio .collection.intent .badge {color:#68eaff;background:#153847}
+.studio .collection.dictation image,.studio .collection.dictation .badge {color:#90baff;background:#1c3351}
+.studio .collection.ocr image,.studio .collection.ocr .badge {color:#d3bfff;background:#352952}
+.studio .collection.selected {border-color:#65d9ea}
+.studio .collection .open {background:transparent;border-color:transparent}
+.studio .collection .open:hover {background:#26374d}
+.studio .empty-preview {background:linear-gradient(110deg,#101a29,#101624);padding:9px}
 .studio button.launch {background:linear-gradient(115deg,#345da9,#6947c0);border-color:#848bff}
 .studio button.launch:disabled {background:#1d2b42;border-color:#435269}
 .studio button.launch:disabled label {color:#93a4bc}
@@ -429,6 +444,8 @@ class Lab(Gtk.Window):
                 self.safe(self.media_counts)
             else:
                 card.hide()
+        if name == "OCR images" and not self.image:
+            self.safe(self.demo_invoice)
         if name == "Train":
             self.training_info.set_no_show_all(False)
             self.training_info.show_all()
@@ -455,7 +472,8 @@ class Lab(Gtk.Window):
             self.dataset_panel.set_no_show_all(True)
             if (
                 self.datasets_ui.mapped_source is None
-                and self.datasets_ui.provider.get_active() == 0
+                and self.datasets_ui.provider.get_visible_child_name()
+                == "Personal datasets"
             ):
                 self.safe(lambda: self.datasets_ui.local(self.datasets_ui.kind))
             self.safe(self.datasets_ui.update)
@@ -966,7 +984,7 @@ class Lab(Gtk.Window):
 
     def refresh_matrix(self):
         self.engine_state.set_text(
-            "●  CKE library found" if self.has_engine else "CKE library missing"
+            "●  CKE library found" if self.has_engine else "CKE training unavailable"
         )
         for key, w in self.counts.items():
             count = (
@@ -1299,7 +1317,7 @@ class Lab(Gtk.Window):
         right = box(True, 8, "tile")
         split.pack1(left, True, False)
         split.pack2(right, True, False)
-        label(left, "Document preview", "goal")
+        preview_heading = label(left, "Document preview", "goal")
         controls = put(left, box(False, 5))
         sc = put(left, Gtk.ScrolledWindow(), True)
         sc.set_min_content_width(230)
@@ -1310,6 +1328,9 @@ class Lab(Gtk.Window):
         self.extracted = ""
         self.ocr_boxes = []
         pix = None
+        demo = False
+        baseline = None
+        suggestions = {}
         zoom = 1
         label(right, "Extracted text & labels", "goal")
         category = combo(
@@ -1326,6 +1347,7 @@ class Lab(Gtk.Window):
             label(cell, key, "small")
             w = entry(cell, key)
             w.set_width_chars(10)
+            w.connect("notify::has-focus", lambda *_: canvas.queue_draw())
             inputs[key] = w
         fields.set_no_show_all(True)
 
@@ -1365,13 +1387,19 @@ class Lab(Gtk.Window):
             Gdk.cairo_set_source_pixbuf(cr, pix, 0, 0)
             cr.paint()
             if boxes.get_active():
-                for x, y, width, height, conf, _ in self.ocr_boxes:
+                focus = next((k for k, w in inputs.items() if w.has_focus()), None)
+                marks = media.field_words(self.ocr_boxes, suggestions.get(focus, ""))
+                for i, (x, y, width, height, conf, _) in enumerate(self.ocr_boxes):
                     color = (1, 0.6, 0.03) if conf < 80 else (0.03, 0.62, 0.72)
+                    if i in marks:
+                        color = (0.47, 0.19, 0.96)
                     cr.rectangle(x, y, width, height)
-                    cr.set_source_rgba(*color, 0.24 if conf < 80 else 0.08)
+                    cr.set_source_rgba(
+                        *color, 0.35 if i in marks else 0.24 if conf < 80 else 0.08
+                    )
                     cr.fill_preserve()
                     cr.set_source_rgba(*color, 0.9)
-                    cr.set_line_width(0.8 / scale)
+                    cr.set_line_width((2 if i in marks else 0.8) / scale)
                     cr.stroke()
 
         canvas.connect("draw", draw)
@@ -1406,23 +1434,42 @@ class Lab(Gtk.Window):
         boxes.set_active(True)
         boxes.connect("toggled", lambda *_: canvas.queue_draw())
 
+        def review_state():
+            return (
+                read(text),
+                category.get_active(),
+                tuple(w.get_text() for w in inputs.values()),
+            )
+
+        def confirm_replace(message):
+            dialog = Gtk.MessageDialog(
+                transient_for=self,
+                modal=True,
+                message_type=Gtk.MessageType.QUESTION,
+                buttons=Gtk.ButtonsType.OK_CANCEL,
+                text=message,
+            )
+            response = dialog.run()
+            dialog.destroy()
+            return response == Gtk.ResponseType.OK
+
         def load_file(path):
-            nonlocal pix
+            nonlocal pix, demo, baseline
             new = GdkPixbuf.Pixbuf.new_from_file(str(path))
-            if self.image and (
-                read(text) or any(w.get_text() for w in inputs.values())
-            ):
-                d = Gtk.MessageDialog(
-                    transient_for=self,
-                    modal=True,
-                    message_type=Gtk.MessageType.QUESTION,
-                    buttons=Gtk.ButtonsType.OK_CANCEL,
-                    text="Replace this review? Unsaved edits will be cleared.",
+            if (
+                self.image
+                and review_state() != baseline
+                and not confirm_replace(
+                    "Replace this review? Unsaved edits will be cleared."
                 )
-                response = d.run()
-                d.destroy()
-                if response != Gtk.ResponseType.OK:
-                    return
+            ):
+                return False
+            demo = path == media.DEMO_INVOICE
+            suggestions.clear()
+            preview_heading.set_text(
+                "Demo invoice  ·  Sample data" if demo else "Document preview"
+            )
+            left.show()
             pix = new
             self.image = path
             self.extracted = ""
@@ -1431,11 +1478,13 @@ class Lab(Gtk.Window):
                 item.set_text("")
             category.set_active(0)
             text.set_text("")
+            baseline = review_state()
             notice.set_text("Read text locally or type a verified transcription.")
             self.document_info.set_text(
                 f"{pix.get_width()} × {pix.get_height()} px\nReady for review"
             )
             resize(1)
+            return True
 
         def load():
             path = self.chooser(
@@ -1481,10 +1530,14 @@ class Lab(Gtk.Window):
             if not self.image:
                 raise ValueError("Choose an image first.")
             path = self.image
-            before = read(text)
+            before = review_state()
+            if before[0] != self.extracted and not confirm_replace(
+                "Run OCR again? The extracted text will replace your edited transcript."
+            ):
+                return
 
             def run():
-                if shutil.which("tesseract"):
+                if media.tesseract()[0]:
                     return (*media.read_words(path), "Tesseract")
                 if not (HERE / "screen_ocr.py").exists():
                     raise ValueError("Install tesseract-ocr or enter text manually.")
@@ -1506,18 +1559,24 @@ class Lab(Gtk.Window):
                         return screen_ocr.recognize(sample)[0], [], "Local CKE"
 
             def done(result):
-                if self.image == path and read(text) == before:
+                nonlocal baseline
+                if self.image == path and review_state() == before:
                     raw, self.ocr_boxes, engine = result
                     self.extracted = raw.strip()
                     text.set_text(self.extracted)
                     if re.search(r"\binvoice\b", self.extracted, re.IGNORECASE):
                         category.set_active(1)
+                    suggestions.update(media.invoice(self.extracted))
                     show_fields()
+                    if before == baseline:
+                        baseline = review_state()
                     canvas.queue_draw()
                     low = [word for *_, conf, word in self.ocr_boxes if conf < 80]
                     notice.set_text(
                         ("Review flagged words: " + ", ".join(low[:5]))
                         if low
+                        else "Select a label to highlight its source. Edit before approval."
+                        if self.ocr_boxes and category.get_active() in (1, 2)
                         else "Check the text and fields before approval."
                     )
                     details = (
@@ -1535,10 +1594,26 @@ class Lab(Gtk.Window):
             started = time.monotonic()
             self.background(run, done, "Reading image locally…")
 
+        def demo_invoice():
+            if self.busy and self.image:
+                raise ValueError(
+                    "Let the current task finish before restarting the demo."
+                )
+            if load_file(media.DEMO_INVOICE):
+                if media.tesseract()[0] and not self.busy:
+                    recognize()
+                else:
+                    notice.set_text(
+                        "Demo invoice · Choose Read text for local OCR or select Invoice to label manually."
+                    )
+
+        self.demo_invoice = demo_invoice
+        self.button(heading, "Try demo", demo_invoice)
         self.button(actions, "Read text", recognize, True)
 
         def metadata():
             return {
+                **({"sample": "demo-invoice"} if demo else {}),
                 "category": category.get_active_text(),
                 "fields": {
                     k: w.get_text().strip()
@@ -1862,7 +1937,13 @@ class Lab(Gtk.Window):
         self.load_take(self.clip)
 
     def training(self, page):
-        from studio_metrics import Plot, predict, read_model, run_training
+        from studio_metrics import (
+            Plot,
+            predict,
+            read_model,
+            run_training,
+            supports_intent_training,
+        )
         from train_voice_intents import EXAMPLES
 
         kit = Path(
@@ -1878,7 +1959,7 @@ class Lab(Gtk.Window):
             kit / "run/encoder/libckernel_engine.so",
             Path.home() / ".local/share/voice-cke/current/encoder/libckernel_engine.so",
         ]
-        library = next((p for p in engines if p.is_file()), None)
+        library = next((p for p in engines if supports_intent_training(p)), None)
         self.has_engine = bool(library)
         current = data.ROOT / "intent.npz"
         candidate = data.ROOT / "intent-candidate.npz"
@@ -2097,7 +2178,7 @@ class Lab(Gtk.Window):
                 detail.set_text(
                     "Run training to measure loss and accuracy."
                     if library
-                    else "Local CKE library missing."
+                    else "Local CKE training unavailable."
                 )
             for w, v in zip(metrics, values):
                 w.set_text(v)
@@ -2128,7 +2209,7 @@ class Lab(Gtk.Window):
                 if new
                 else "Run local CKE training"
                 if library
-                else "Install the CKE CPU library first."
+                else "Install a CKE library with GEMM, softmax loss and AdamW kernels."
             )
             state.set_text(
                 "Candidate ready"

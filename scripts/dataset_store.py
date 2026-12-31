@@ -47,15 +47,20 @@ def parse_file(name, raw):
     suffix = Path(name).suffix.lower()
     if suffix == ".csv":
         rows = csv.DictReader(io.StringIO(text))
+        names = rows.fieldnames or []
+        if not all(k.strip() for k in names) or len(set(names)) != len(names):
+            raise ValueError("CSV columns must have distinct, nonempty names.")
     elif suffix == ".jsonl":
         rows = (json.loads(line) for line in text.splitlines() if line.strip())
     elif suffix == ".json":
         rows = json.loads(text)
+        if not isinstance(rows, list):
+            raise ValueError("Expected a JSON array of records.")
     else:
         raise ValueError("Choose CSV, JSONL or a JSON array.")
     result = []
     for row in rows:
-        if not isinstance(row, dict) or None in row:
+        if not isinstance(row, dict) or not row or None in row:
             raise ValueError("Expected records with named columns.")
         result.append(row)
         if len(result) > MAX_ROWS:
@@ -71,8 +76,8 @@ def mapped(rows, text, label):
     return [
         {
             "kind": "intent",
-            "text": str(r.get(text) or ""),
-            "original": str(r.get(label) or ""),
+            "text": r[text] if isinstance(r.get(text), str) else "",
+            "original": r[label] if isinstance(r.get(label), str) else "",
             "media": "",
         }
         for r in rows
@@ -199,36 +204,213 @@ def training_rows(path):
     return [(r["text"], r["original"]) for r in rows]
 
 
-def fetch(url, raw=False):
+def fetch(url, raw=False, *, headers=None):
     with urllib.request.urlopen(
         urllib.request.Request(url, headers={"User-Agent": "LinuxUtilities/1.0"}),
         timeout=15,
     ) as response:
+        if headers is not None:
+            headers["link"] = response.headers.get("Link", "")
         payload = response.read(LIMIT + 1)
     if len(payload) > LIMIT:
         raise ValueError("Preview exceeds 8 MiB. Select a smaller dataset.")
     return payload if raw else json.loads(payload)
 
 
-def search(provider, query, page=1):
-    if not query.strip():
-        raise ValueError("Enter a public dataset name or keyword.")
-    q = urllib.parse.quote(query.strip(), safe="")
+# Goal -> HF task, fallback search term, input guide, applicable methods.
+# Methods describe the intended run. Only the desktop classifier has a runner.
+GOALS = {
+    "All tasks": (
+        "",
+        "",
+        "Choose a goal to check training requirements",
+        ("Any method",),
+    ),
+    "Decision · commands": (
+        "text-classification",
+        "intent",
+        "Phrase + one of nine desktop actions",
+        ("CKE FP32",),
+    ),
+    "Tabular decisions": (
+        "tabular-classification",
+        "classification",
+        "Feature columns + target class",
+        ("Classifier",),
+    ),
+    "Fine-tune an LLM": (
+        "",
+        "instruct",
+        "Messages or instruction + response",
+        ("LoRA", "QLoRA", "Full fine-tune"),
+    ),
+    "Preference tuning": ("", "preference", "Prompt + chosen + rejected", ("DPO",)),
+    "Speech recognition": (
+        "automatic-speech-recognition",
+        "speech",
+        "Audio + transcript",
+        ("ASR",),
+    ),
+    "Voice synthesis": ("text-to-speech", "text to speech", "Audio + script", ("TTS",)),
+    "Document OCR": ("", "ocr", "Page image + text", ("OCR",)),
+    "Image classification": (
+        "image-classification",
+        "image classification",
+        "Image + class label",
+        ("Vision",),
+    ),
+}
+SORTS = {
+    "Popular": ("downloads", "hottest"),
+    "Most liked": ("likes", "votes"),
+    "Recently updated": ("lastModified", "updated"),
+}
+
+
+def training_plan(provider, ref, goal, method, engine, rows=None):
+    _, _, guide, methods = GOALS[goal]
+    if method not in methods:
+        raise ValueError("Choose a method for the selected goal.")
+    samples = rows or []
+    fields = sorted({str(key) for row in samples[:100] for key in row})
+    state = "Planning only · no connected trainer"
+    if method == "Any method":
+        state = "Select a goal"
+    elif method == "CKE FP32":
+        state = "CKE training unavailable"
+        guide += " (" + ", ".join(EXAMPLES) + ")"
+        if engine:
+            state = "CKE detected · map and validate before training"
+            if samples:
+                phrase = next(
+                    (k for k in ("utterance", "text", "phrase") if k in fields), None
+                )
+                action = next(
+                    (
+                        k
+                        for k in ("intent", "action", "label", "original")
+                        if k in fields
+                    ),
+                    None,
+                )
+                if phrase and action:
+                    ready = sum(
+                        s == "Ready" for _, s in review(mapped(samples, phrase, action))
+                    )
+                    state = f"{ready}/{len(samples)} eligible with {phrase} + {action} · verify snapshot before training"
+    return {
+        "version": 1,
+        "provider": provider,
+        "dataset": ref,
+        "goal": goal,
+        "method": method,
+        "requirements": guide,
+        "sample_columns": fields,
+        "assessment": state,
+    }
+
+
+def save_plan(plan):
+    folder = data.ROOT / "training-plans"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        mode="w", prefix="plan-", suffix=".json", dir=folder, delete=False
+    ) as out:
+        json.dump(plan, out, indent=2)
+    return Path(out.name)
+
+
+def search(provider, query="", page=None, goal="All tasks", order="Popular"):
+    """Return public metadata and an opaque continuation, never dataset files."""
+    task, keyword, _, _ = GOALS[goal]
+    hf_sort, kaggle_sort = SORTS[order]
+    q = query.strip()
+    if provider == "Kaggle":
+        keyword = {"preference": "rlhf", "text to speech": "tts"}.get(keyword, keyword)
+    if provider == "Kaggle" or not task or keyword == "intent":
+        q = (
+            " ".join(filter(None, (keyword, q)))
+            if keyword.lower() not in q.lower()
+            else q
+        )
+    params = {"search": q} if q else {}
     if provider == "Hugging Face":
-        results = fetch(f"https://huggingface.co/api/datasets?search={q}&limit=30")
-        return [
-            (
-                r["id"],
-                "Gated" if r.get("gated") else f"{r.get('downloads', 0):,} downloads",
+        if task:
+            params["filter"] = "task_categories:" + task
+        params.update(limit=30, sort=hf_sort, direction=-1)
+        if page:
+            params["cursor"] = page
+        headers = {}
+        results = fetch(
+            "https://huggingface.co/api/datasets?" + urllib.parse.urlencode(params),
+            headers=headers,
+        )
+        link = re.search(r'<([^>]+)>;\s*rel="next"', headers["link"])
+        more = (
+            urllib.parse.parse_qs(urllib.parse.urlsplit(link[1]).query).get(
+                "cursor", [None]
+            )[0]
+            if link
+            else None
+        )
+    elif provider == "Kaggle":
+        params.update(
+            page=page or 1,
+            sortBy="relevance" if q and order == "Popular" else kaggle_sort,
+        )
+        results = fetch(
+            "https://api.kaggle.com/v1/datasets/list?" + urllib.parse.urlencode(params)
+        )
+        more = (page or 1) + 1 if len(results) >= 20 else None
+    else:
+        raise ValueError("Unknown dataset provider.")
+    if not isinstance(results, list):
+        raise TypeError("Provider did not return a catalog. Try again.")
+    rows = []
+    for r in results:
+        if provider == "Hugging Face":
+            tags = r.get("tags") or []
+            license_name = next(
+                (t[8:] for t in tags if t.startswith("license:")), "Check terms"
             )
-            for r in results
-        ]
-    results = fetch(f"https://api.kaggle.com/v1/datasets/list?search={q}&page={page}")
-    return [(r["ref"], r.get("licenseName") or "Check terms") for r in results]
+            details = [
+                t.split(":", 1)[1]
+                for t in tags
+                if t.startswith(
+                    ("task_categories:", "size_categories:", "language:", "format:")
+                )
+            ]
+            if r.get("gated"):
+                details.insert(0, "Gated")
+            ref = r["id"]
+            title = ref
+            downloads, updated = r.get("downloads"), r.get("lastModified")
+        else:
+            ref = r["ref"]
+            title = r.get("title") or ref
+            license_name = r.get("licenseName") or "Check terms"
+            details = [r["subtitle"]] if r.get("subtitle") else []
+            if r.get("totalBytes"):
+                details.insert(0, f"{r['totalBytes'] / 1024**2:,.2f} MiB")
+            downloads, updated = r.get("downloadCount"), r.get("lastUpdated")
+        rows.append(
+            {
+                "ref": ref,
+                "title": title,
+                "license": license_name,
+                "downloads": f"{downloads:,}" if downloads is not None else "—",
+                "updated": (updated or "—")[:10],
+                "details": " · ".join(details[:6]),
+            }
+        )
+    return rows, more
 
 
 def remote_preview(provider, ref):
-    if not re.fullmatch(r"[\w.-]+/[\w.-]+", ref) or ".." in ref:
+    pattern = (
+        r"[\w.-]+(?:/[\w.-]+)?" if provider == "Hugging Face" else r"[\w.-]+/[\w.-]+"
+    )
+    if not re.fullmatch(pattern, ref) or ".." in ref:
         raise ValueError("Expected owner/dataset.")
     if provider == "Hugging Face":
         endpoint = "https://datasets-server.huggingface.co/"
