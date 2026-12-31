@@ -7862,6 +7862,7 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     gtk_box_append(GTK_BOX(header), title);
     gtk_box_append(GTK_BOX(header), spacer);
     gtk_box_append(GTK_BOX(header), surface_button(state, "AI Lab", "lab"));
+    gtk_box_append(GTK_BOX(header), surface_button(state, "Compute", "wireguard"));
     gtk_box_append(GTK_BOX(header), surface_button(state, "Workspace", "center"));
     GtkWidget *hide_tabs = gtk_toggle_button_new_with_label("Focus");
     g_object_bind_property(hide_tabs, "active", notebook, "show-tabs",

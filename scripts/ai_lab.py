@@ -338,6 +338,7 @@ class Lab(Gtk.Window):
         self.status.set_width_chars(12)
         self.focus_state = None
         self.button(bottom, "Home", lambda: self.jump_surface("--home"))
+        self.button(bottom, "Compute", lambda: self.jump_surface("wireguard"))
         self.button(bottom, "Workspace", lambda: self.jump_surface("center"))
         self.button(
             bottom,
