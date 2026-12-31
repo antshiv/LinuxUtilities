@@ -223,6 +223,13 @@ def gui(data):
     win.add(root)
     title = box(root)
     label(title, "Compute nodes", "title", True)
+    button(
+        title,
+        "VPN devices",
+        lambda: sp.Popen(
+            ["/usr/bin/python3", str(Path(__file__).with_name("vpn_devices.py"))]
+        ),
+    )
     button(title, "Refresh", lambda: refresh())
     link = label(root, status(data), "ready")
     modes = box(root)
