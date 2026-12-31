@@ -23,6 +23,12 @@ This repository is best understood as three connected pieces rather than a gener
 
 The primary objective is to streamline daily tasks, automate repetitive actions, and keep those workflows documented and reproducible.
 
+## Copy screenshots into a project
+
+After desktop setup or `make linuxutils-install`, open a new Bash terminal in a project and run `i`. It copies new `Screenshot*.png` files from Downloads, Pictures, Pictures/Screenshots, ~/Screenshots and the Flameshot save directory into the project's `Screenshots/`. Originals stay in place. Identical imports are skipped and conflicting names get a suffix. The command prints an analysis prompt with absolute paths and copies it to the clipboard. Nothing is submitted.
+
+Use `i --history` to list the five most recent copies or `linuxutilities i` if you already have a different `i` alias. The original `./import_screenshots.sh` still moves files by default.
+
 ## Accessible voice workspace
 
 ### Talk to your terminal

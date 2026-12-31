@@ -94,6 +94,7 @@ fi
 install -m755 build/bin/linux_control_center "$HOME/Programs/bin/linux_control_center"
 ln -sfn "$root/linuxutilities" "$HOME/.local/bin/linuxutilities"
 ln -sfn "$root/scripts/monitor-sync" "$HOME/.local/bin/monitor-sync"
+bash "$root/scripts/install_screenshot_alias.sh"
 ln -sfn "$root/scripts/workday.py" "$HOME/.local/bin/desk-start"
 if [[ "$mode" == --install ]]; then
     if (( voice )); then

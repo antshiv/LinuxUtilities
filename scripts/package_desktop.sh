@@ -11,7 +11,7 @@ mkdir -p "$root"/{DEBIAN,usr/bin,usr/share/applications} "$app/build/bin"
 git ls-files -z -- scripts linuxutils assets icons config packaging/voice terminator_plugins \
     rc.lua install-desktop install-voice linuxutilities voice SHORTCUTS_CHEATSHEET.md \
     ':(top,glob)*.html' ':(top,glob)launch*.sh' ':(top,glob)presenter*.sh' \
-    install_gromit_profile.sh manim_tools.sh workspace_browse.sh | \
+    import_screenshots.sh install_gromit_profile.sh manim_tools.sh workspace_browse.sh | \
     tar -cf - --null --no-recursion -T - | tar -xf - -C "$app"
 install -m755 build/bin/linux_control_center "$app/build/bin/"
 strip --strip-debug "$app/build/bin/linux_control_center"

@@ -10,6 +10,7 @@ FLAMESHOT_FALLBACK_DIR="${HOME}/Screenshots"
 DEFAULT_DEST_DIR="Screenshots"
 SCREENSHOT_PATTERN="Screenshot*.png"
 PHONE_PATTERN="PXL_*.jp*g"
+COPY_SHOTS=0
 HISTORY_LIMIT=5
 RECENT_PROMPT_LIMIT=20
 
@@ -30,6 +31,7 @@ Default behavior (no options):
   - If no new files are found, offers interactive selection from recent files
 
 Options:
+  --copy                 Copy screenshots instead of moving them. Skip identical imports.
   --photo, --pxl [dest]  Import new phone photos (PXL_*.jpg) to ~/Pictures/Phone
                          [dest] can be a folder path or '.' for current directory.
   --clean                Delete all .png files in ./Screenshots after confirmation.
@@ -176,11 +178,14 @@ unique_target_path() {
     local candidate="$dest_dir/$filename"
     local base ext idx
 
-    if [[ ! -e "$candidate" ]]; then
+    if [[ ! -e "$candidate" && ! -L "$candidate" ]]; then
         printf '%s\n' "$candidate"
         return 0
     fi
 
+    if (( COPY_SHOTS )) && [[ -f "$candidate" ]] && cmp -s -- "$candidate" "$3"; then
+        return 0
+    fi
     base="${filename%.*}"
     ext="${filename##*.}"
     if [[ "$base" == "$filename" ]]; then
@@ -194,8 +199,11 @@ unique_target_path() {
         else
             candidate="$dest_dir/${base}_$idx"
         fi
-        if [[ ! -e "$candidate" ]]; then
+        if [[ ! -e "$candidate" && ! -L "$candidate" ]]; then
             printf '%s\n' "$candidate"
+            return 0
+        fi
+        if (( COPY_SHOTS )) && [[ -f "$candidate" ]] && cmp -s -- "$candidate" "$3"; then
             return 0
         fi
         idx=$((idx + 1))
@@ -222,7 +230,7 @@ import_matching_files() {
     local mode_name="$3"
     shift 3
     local source_dirs=("$@")
-    local moved_count=0
+    local imported_count=0
     local prompt_body=""
     local abs_dest_dir abs_source_dir source_dir file_path file_name target_path target_name
     local seen
@@ -261,18 +269,22 @@ import_matching_files() {
     for source_dir in "${active_sources[@]}"; do
         while IFS= read -r -d '' file_path; do
             file_name="$(basename "$file_path")"
-            target_path="$(unique_target_path "$dest_dir" "$file_name")"
+            target_path="$(unique_target_path "$dest_dir" "$file_name" "$file_path")"
+            [[ -n "$target_path" ]] || continue
             target_name="$(basename "$target_path")"
 
-            echo "  -> Moving '$file_name' -> '$target_name'"
-            mv -- "$file_path" "$target_path"
+            if (( COPY_SHOTS )); then
+                cp --update=none -- "$file_path" "$target_path" || exit 1
+            else
+                mv -- "$file_path" "$target_path" || exit 1
+            fi
             prompt_body+=$'\n'" @$abs_dest_dir/$target_name"
-            moved_count=$((moved_count + 1))
+            imported_count=$((imported_count + 1))
         done < <(find "$source_dir" -maxdepth 1 -type f -name "$pattern" -print0)
     done
 
-    if (( moved_count > 0 )); then
-        echo "Moved $moved_count file(s)."
+    if (( imported_count > 0 )); then
+        echo "Imported $imported_count file(s)."
         output_prompt "$prompt_body"
         return 0
     fi
@@ -352,6 +364,7 @@ case "${1:-}" in
         import_matching_files "$photo_dest_dir" "$PHONE_PATTERN" "Importing phone photos" "$DOWNLOADS_DIR"
         exit 0
         ;;
+    --copy) COPY_SHOTS=1 ;;
     --history|-l)
         echo "--- Most Recent 5 Files in '$DEFAULT_DEST_DIR' ---"
         mapfile -t history_files < <(list_recent_pngs "$DEFAULT_DEST_DIR" "$HISTORY_LIMIT")
@@ -391,11 +404,16 @@ esac
 # Default screenshot import mode
 FLAMESHOT_SAVE_DIR="$(detect_flameshot_save_dir)"
 mkdir -p "$DEFAULT_DEST_DIR"
-if import_matching_files "$DEFAULT_DEST_DIR" "$SCREENSHOT_PATTERN" "Importing screenshots" "$DOWNLOADS_DIR" "$PICTURES_DIR" "$FLAMESHOT_SAVE_DIR"; then
+sources=("$DOWNLOADS_DIR" "$PICTURES_DIR" "$FLAMESHOT_SAVE_DIR")
+if (( COPY_SHOTS )); then
+    sources+=("$PICTURES_DIR/Screenshots" "$FLAMESHOT_FALLBACK_DIR")
+fi
+if import_matching_files "$DEFAULT_DEST_DIR" "$SCREENSHOT_PATTERN" "Importing screenshots" "${sources[@]}"; then
     exit 0
 fi
 
 echo
+[[ -t 0 ]] || exit 0
 read -r -p "Generate a prompt from recent screenshots instead? (y/n) " confirm
 if [[ "$confirm" =~ ^[Yy]$ ]]; then
     prompt_from_recent_screenshots "$DEFAULT_DEST_DIR"

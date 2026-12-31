@@ -5,6 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 cd "$ROOT_DIR"
 
+bash tests/import_screenshot_copy.sh
 echo "[fast] Bash syntax checks"
 for script in \
     build_linux_control_center.sh \

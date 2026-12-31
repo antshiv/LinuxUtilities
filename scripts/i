@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -eu
+root="$(dirname "$(dirname "$(realpath "$0")")")"
+if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+    echo 'i copies Screenshot*.png into ./Screenshots and puts the paths on the clipboard.'
+    echo 'Use i --history to list recent imports.'
+    exit 0
+fi
+if (( $# == 0 )); then set -- --copy; fi
+exec "$root/import_screenshots.sh" "$@"
