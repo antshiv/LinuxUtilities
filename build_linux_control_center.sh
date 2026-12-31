@@ -45,7 +45,7 @@ if ! command -v pkg-config >/dev/null 2>&1; then
     exit 1
 fi
 
-if ! pkg-config --exists gtk4 xrandr x11; then
+if ! pkg-config --exists gtk4 xrandr x11 fontconfig; then
     echo "Error: GTK 4 and XRandR development headers are missing."
     echo "Install with: sudo apt install libgtk-4-dev libxrandr-dev"
     exit 1
@@ -53,9 +53,9 @@ fi
 
 mkdir -p "${BUILD_DIR}"
 
-cc -O2 -g -Wall -Wextra -Wpedantic \
+cc -DHAVE_FONTCONFIG -O2 -g -Wall -Wextra -Wpedantic \
    -o "${OUT}" "${SRC}" \
-   $(pkg-config --cflags --libs gtk4 xrandr x11) \
+   $(pkg-config --cflags --libs gtk4 xrandr x11 fontconfig) \
    -lm
 
 if [[ "${INSTALL_BIN}" -eq 1 ]]; then

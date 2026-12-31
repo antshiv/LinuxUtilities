@@ -78,9 +78,13 @@ static GtkWidget *studio_displays_page(Gtk4State *s) {
 typedef struct {
     Gtk4State *state;
     GActionGroup *group;
-    GtkWidget *body, *status, *toggle, *play;
+    GtkWidget *body, *status, *toggle, *play, *text, *gutter;
+    GtkWidget *sections;
+    int cue, first, last, drop, clicked;
+    double drag_x, drag_y;
+    gboolean moving, extending, editing, dirty;
     GHashTable *fields;
-    GVariant *last;
+    GVariant *last_state;
     gboolean syncing;
 } StudioPanel;
 
@@ -88,7 +92,7 @@ static void studio_free(gpointer data) {
     StudioPanel *p = data;
     g_signal_handlers_disconnect_by_data(p->group,p);
     g_clear_object(&p->group);
-    g_clear_pointer(&p->last,g_variant_unref);
+    g_clear_pointer(&p->last_state,g_variant_unref);
     g_hash_table_unref(p->fields);
     g_free(p);
 }
@@ -98,12 +102,279 @@ static void studio_send(StudioPanel *p, const char *key, const char *value) {
         g_action_group_activate_action(p->group,"studio",g_variant_new("(ss)",key,value));
 }
 
+/* Use the editor's measured logical lines so wrapping and scrolling never
+ * separate a cue from the paragraph it controls. */
+static void studio_markers(StudioPanel *p, cairo_t *cr, int width, int height) {
+    GtkTextView *view = GTK_TEXT_VIEW(p->text);
+    GdkRectangle visible;
+    gtk_text_view_get_visible_rect(view,&visible);
+    GtkTextIter it;
+    gtk_text_view_get_line_at_y(view,&it,visible.y,NULL);
+    do {
+        int y,h;
+        gtk_text_view_get_line_yrange(view,&it,&y,&h);
+        y -= visible.y;
+        if (y >= height) break;
+        GtkTextIter end = it;
+        if (gtk_text_iter_ends_line(&end)) continue;
+        gtk_text_iter_forward_to_line_end(&end);
+        g_autofree char *line = gtk_text_iter_get_text(&it,&end);
+        if (!*g_strstrip(line)) continue;
+        int n = gtk_text_iter_get_line(&it);
+        if (n == p->cue) cairo_set_source_rgb(cr,.08,.35,.99);
+        else cairo_set_source_rgb(cr,.32,.37,.44);
+        cairo_rectangle(cr,2,y+1,width-4,h-2);
+        cairo_fill(cr);
+        double x = width/2., mid = y+h/2.;
+        cairo_set_source_rgb(cr,.96,.98,1);
+        cairo_set_line_width(cr,1.6);
+        cairo_arc(cr,x-6,mid-5,2.5,0,2*G_PI);
+        cairo_stroke(cr);
+        for (int i=0;i<3;i++) {
+            cairo_move_to(cr,x+(i ? -8 : 0),mid-5+i*5);
+            cairo_line_to(cr,x+(i==2 ? 3 : 8),mid-5+i*5);
+        }
+        cairo_stroke(cr);
+    } while (gtk_text_iter_forward_line(&it));
+}
+
+static void studio_paint(GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer data) {
+    (void)area;
+    StudioPanel *p=data;
+    studio_markers(p,cr,w,h);
+    if (p->moving && p->drop>=0) {
+        GtkTextView *view=GTK_TEXT_VIEW(p->text);
+        GtkTextBuffer *buf=gtk_text_view_get_buffer(view);
+        GtkTextIter it;
+        GdkRectangle visible;
+        int y,height,count=gtk_text_buffer_get_line_count(buf);
+        gtk_text_view_get_visible_rect(view,&visible);
+        gtk_text_buffer_get_iter_at_line(buf,&it,MIN(count-1,p->drop));
+        gtk_text_view_get_line_yrange(view,&it,&y,&height);
+        cairo_set_source_rgb(cr,.24,1,.87);
+        cairo_rectangle(cr,0,y-visible.y+(p->drop>=count ? height : 0)-2,w,4);
+        cairo_fill(cr);
+    }
+}
+
+static GtkTextBuffer *script_buffer(StudioPanel *p) {
+    return gtk_text_view_get_buffer(GTK_TEXT_VIEW(p->text));
+}
+
+static gboolean script_blank(GtkTextBuffer *buf, int line) {
+    GtkTextIter a,b;
+    gtk_text_buffer_get_iter_at_line(buf,&a,line);
+    b=a;
+    if (gtk_text_iter_ends_line(&a)) return TRUE;
+    gtk_text_iter_forward_to_line_end(&b);
+    g_autofree char *s = gtk_text_iter_get_text(&a,&b);
+    return !*g_strstrip(s);
+}
+
+static void script_range(GtkTextBuffer *buf,int first,int last,GtkTextIter *a,GtkTextIter *b) {
+    gtk_text_buffer_get_iter_at_line(buf,a,first);
+    gtk_text_buffer_get_iter_at_line(buf,b,last);
+    if (!gtk_text_iter_ends_line(b)) gtk_text_iter_forward_to_line_end(b);
+}
+
+static void script_select(StudioPanel *p, int first, int last) {
+    GtkTextIter a,b;
+    script_range(script_buffer(p),first,last,&a,&b);
+    gtk_text_buffer_select_range(script_buffer(p),&b,&a);
+    gtk_widget_grab_focus(p->text);
+}
+
+static void script_seek(StudioPanel *p, int line) {
+    g_autofree char *number = g_strdup_printf("%d",line);
+    studio_send(p,"seek",number);
+}
+
+static void script_expand(StudioPanel *p,int *first,int *last) {
+    if (!gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(p->sections))) return;
+    GtkTextBuffer *buf=script_buffer(p);
+    while (*first>0 && !script_blank(buf,*first-1)) --*first;
+    while (*last+1<gtk_text_buffer_get_line_count(buf) && !script_blank(buf,*last+1)) ++*last;
+}
+
+/* Rotate the selected lines and the intervening text. Keep section breaks
+ * between sections and leave everything outside this range untouched. */
+static void script_move(StudioPanel *p) {
+    int first=p->first, last=p->last, drop=p->drop;
+    if (drop>=first && drop<=last+1) return;
+    GtkTextBuffer *buf=script_buffer(p);
+    gboolean down=drop>last;
+    int lo=MIN(first,drop), hi=MAX(last,drop-1);
+    GtkTextIter a,b,from,to;
+    script_range(buf,lo,hi,&a,&b);
+    script_range(buf,first,last,&from,&to);
+    g_autofree char *block=gtk_text_iter_get_text(&from,&to);
+    int left=down ? last+1 : drop, right=down ? drop-1 : first-1;
+    gboolean sections=gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(p->sections));
+    int gaps=0;
+    if (sections) {
+        while (left<=right && script_blank(buf,down ? left : right)) {
+            if (down) left++; else right--;
+            gaps++;
+        }
+    }
+    if (left>right) return;
+    script_range(buf,left,right,&from,&to);
+    g_autofree char *other=gtk_text_iter_get_text(&from,&to);
+    g_autofree char *gap=g_strnfill(1+gaps,'\n');
+    g_autofree char *result=down ? g_strconcat(other,gap,block,NULL) : g_strconcat(block,gap,other,NULL);
+    gtk_text_buffer_begin_user_action(buf);
+    gtk_text_buffer_delete(buf,&a,&b);
+    gtk_text_buffer_insert(buf,&a,result,-1);
+    gtk_text_buffer_end_user_action(buf);
+    int dest=down ? drop-(last-first+1) : drop;
+    script_select(p,dest,dest+last-first);
+    script_seek(p,dest);
+}
+
+static int script_hit(StudioPanel *p,double y,gboolean *after) {
+    GtkTextView *view=GTK_TEXT_VIEW(p->text);
+    GdkRectangle visible;
+    gtk_text_view_get_visible_rect(view,&visible);
+    GtkTextIter it;
+    gtk_text_view_get_line_at_y(view,&it,visible.y+(int)y,NULL);
+    int top,h;
+    gtk_text_view_get_line_yrange(view,&it,&top,&h);
+    *after=visible.y+y>=top+h/2.;
+    return gtk_text_iter_get_line(&it);
+}
+
+static void script_begin(GtkGestureDrag *gesture,double x,double y,gpointer data) {
+    StudioPanel *p=data;
+    GtkTextBuffer *buf=script_buffer(p);
+    gboolean after;
+    int line=script_hit(p,y,&after);
+    p->first=-1;
+    p->drop=-1;
+    p->moving=FALSE;
+    if (script_blank(buf,line)) return;
+    p->extending=(gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(gesture)) & GDK_SHIFT_MASK)!=0;
+    int first=line,last=line;
+    GtkTextIter a,b;
+    if (gtk_text_buffer_get_selection_bounds(buf,&a,&b)) {
+        int l=gtk_text_iter_get_line(&a),r=gtk_text_iter_get_line(&b);
+        if (p->extending) {
+            first=MIN(l,line);
+            last=MAX(r,line);
+        } else if (line>=l && line<=r && gtk_text_iter_starts_line(&a) && gtk_text_iter_ends_line(&b)) {
+            first=l;
+            last=r;
+        }
+    }
+    script_expand(p,&first,&last);
+    p->first=first;
+    p->last=last;
+    p->drag_y=y;
+    p->drag_x=x;
+    p->clicked=line;
+    gtk_gesture_set_state(GTK_GESTURE(gesture),GTK_EVENT_SEQUENCE_CLAIMED);
+    script_select(p,first,last);
+}
+
+static void script_drag(GtkGestureDrag *gesture,double dx,double dy,gpointer data) {
+    (void)gesture;
+    StudioPanel *p=data;
+    if (p->first<0 || (!p->moving && fabs(dy)<5)) return;
+    p->moving=TRUE;
+    double y=p->drag_y+dy;
+    int h=gtk_widget_get_height(p->gutter);
+    if (y<18 || y>h-18) {
+        GtkAdjustment *v=gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(p->text));
+        gtk_adjustment_set_value(v,gtk_adjustment_get_value(v)+(y<18 ? -15 : 15));
+    }
+    gboolean after;
+    int first=script_hit(p,y,&after),last=first;
+    if (script_blank(script_buffer(p),first)) {
+        after=TRUE;
+    } else script_expand(p,&first,&last);
+    p->drop=after ? last+1 : first;
+    if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(p->sections)) &&
+        script_blank(script_buffer(p),first)) {
+        p->drop=first>p->last ? first : first+1;
+    }
+    if (p->drag_x+dx < -10 || p->drag_x+dx > gtk_widget_get_width(p->text))
+        p->drop=-1;
+    gtk_widget_set_cursor_from_name(p->gutter,"grabbing");
+    gtk_widget_queue_draw(p->gutter);
+}
+
+static void script_end(GtkGestureDrag *gesture,double dx,double dy,gpointer data) {
+    (void)gesture; (void)dx; (void)dy;
+    StudioPanel *p=data;
+    if (p->first<0) return;
+    if (p->moving) {
+        if (p->drop>=0) script_move(p);
+    } else {
+        int first=p->clicked,last=first;
+        script_expand(p,&first,&last);
+        if (!p->extending) script_select(p,first,last);
+        script_seek(p,first);
+    }
+    p->first=p->drop=-1;
+    p->moving=FALSE;
+    gtk_widget_set_cursor_from_name(p->gutter,"grab");
+    gtk_widget_queue_draw(p->gutter);
+}
+
+static void script_delete(GtkButton *button,gpointer data) {
+    (void)button;
+    StudioPanel *p=data;
+    GtkTextBuffer *buf=script_buffer(p);
+    GtkTextIter a,b;
+    if (!gtk_text_buffer_get_selection_bounds(buf,&a,&b)) return;
+    if (gtk_text_iter_starts_line(&a) && gtk_text_iter_ends_line(&b)) {
+        int first=gtk_text_iter_get_line(&a),last=gtk_text_iter_get_line(&b);
+        int count=gtk_text_buffer_get_line_count(buf);
+        gboolean whole=(first==0 || script_blank(buf,first-1)) &&
+            (last+1==count || script_blank(buf,last+1));
+        if (last+1<count) {
+            gtk_text_iter_forward_line(&b);
+            if (whole) gtk_text_iter_forward_line(&b);
+        } else if (first>0) {
+            gtk_text_iter_backward_char(&a);
+            if (whole) gtk_text_iter_backward_char(&a);
+        }
+    }
+    gtk_text_buffer_begin_user_action(buf);
+    gtk_text_buffer_delete(buf,&a,&b);
+    gtk_text_buffer_end_user_action(buf);
+    gtk_widget_grab_focus(p->text);
+}
+
+static void script_undo(GtkButton *button,gpointer data) {
+    (void)button;
+    StudioPanel *p=data;
+    gtk_text_buffer_undo(script_buffer(p));
+    gtk_widget_grab_focus(p->text);
+}
+
+static void studio_split(GtkButton *button, gpointer data) {
+    StudioPanel *p = data;
+    GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(p->text));
+    GtkTextIter a,b;
+    if (gtk_text_buffer_get_selection_bounds(buf,&a,&b)) gtk_text_buffer_place_cursor(buf,&b);
+    gtk_text_buffer_insert_at_cursor(buf,g_object_get_data(G_OBJECT(button),"split"),-1);
+    gtk_widget_grab_focus(p->text);
+    gtk_text_view_scroll_mark_onscreen(GTK_TEXT_VIEW(p->text),gtk_text_buffer_get_insert(buf));
+}
+
 static void studio_command(GtkButton *button, gpointer data) {
     studio_send(data,"command",g_object_get_data(G_OBJECT(button),"command"));
 }
 
 static void studio_edit(GObject *field, gpointer data) {
     StudioPanel *p = data;
+    if (GTK_IS_TEXT_BUFFER(field)) {
+        gtk_widget_queue_draw(p->gutter);
+        if (p->editing) {
+            p->dirty=TRUE;
+            return;
+        }
+    }
     if (p->syncing) return;
     const char *key = g_object_get_data(field,"field");
     g_autofree char *value = NULL;
@@ -125,6 +396,21 @@ static void studio_edit(GObject *field, gpointer data) {
     studio_send(p,key,value);
 }
 
+/* Do not publish the temporary deletion in the middle of a move. */
+static void script_action_begin(GtkTextBuffer *buf, gpointer data) {
+    (void)buf;
+    StudioPanel *p=data;
+    p->editing=TRUE;
+    p->dirty=FALSE;
+}
+
+static void script_action_end(GtkTextBuffer *buf, gpointer data) {
+    StudioPanel *p=data;
+    p->editing=FALSE;
+    if (p->dirty) studio_edit(G_OBJECT(buf),p);
+    p->dirty=FALSE;
+}
+
 static void studio_sync(GActionGroup *group, const char *name, GVariant *values, gpointer data) {
     (void)group;
     StudioPanel *p = data;
@@ -135,7 +421,7 @@ static void studio_sync(GActionGroup *group, const char *name, GVariant *values,
     g_variant_iter_init(&iter,values);
     while (g_variant_iter_next(&iter,"{&s&s}",&key,&value)) {
         const char *old = NULL;
-        if (p->last && g_variant_lookup(p->last,key,"&s",&old) && !strcmp(old,value)) continue;
+        if (p->last_state && g_variant_lookup(p->last_state,key,"&s",&old) && !strcmp(old,value)) continue;
         gpointer field = g_hash_table_lookup(p->fields,key);
         if (!field) continue;
         if (GTK_IS_TEXT_BUFFER(field)) {
@@ -154,19 +440,24 @@ static void studio_sync(GActionGroup *group, const char *name, GVariant *values,
             if (gdk_rgba_parse(&color,value)) gtk_color_chooser_set_rgba(field,&color);
         }
     }
+    const char *cue = NULL;
+    if (g_variant_lookup(values,"cue","&s",&cue)) {
+        p->cue = (int)g_ascii_strtoll(cue,NULL,10);
+        gtk_widget_queue_draw(p->gutter);
+    }
     const char *active="", *playing="", *attached="";
     g_variant_lookup(values,"active","&s",&active);
     g_variant_lookup(values,"playing","&s",&playing);
     g_variant_lookup(values,"attached","&s",&attached);
     gboolean visible = !strcmp(active,"True");
     gtk_label_set_text(GTK_LABEL(p->status),strcmp(attached,"True") ?
-        "Preview only   •   Extend the 1024 × 600 display in Displays" :
+        "Prompter   ·   Preview only" :
         visible ? "Elgato Prompter   •   Reader on" : "Elgato Prompter   •   Desktop");
     gtk_button_set_label(GTK_BUTTON(p->toggle),visible ? "Show desktop" : "Show reader");
     gtk_button_set_label(GTK_BUTTON(p->play),!strcmp(playing,"True") ? "Pause" : "Play");
     gtk_widget_set_sensitive(p->body,TRUE);
-    g_clear_pointer(&p->last,g_variant_unref);
-    p->last = g_variant_ref(values);
+    g_clear_pointer(&p->last_state,g_variant_unref);
+    p->last_state = g_variant_ref(values);
     p->syncing = FALSE;
 }
 
@@ -229,7 +520,13 @@ static GtkWidget *studio_page(Gtk4State *s) {
     GtkWidget *grid = gtk_grid_new();
     gtk_grid_set_column_spacing(GTK_GRID(grid),10);
     gtk_grid_set_row_spacing(GTK_GRID(grid),5);
-    gtk_box_append(GTK_BOX(row),grid);
+    GtkWidget *settings=gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(settings),GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(settings),grid);
+    gtk_widget_set_vexpand(row,TRUE);
+    gtk_widget_set_vexpand(p->body,TRUE);
+    gtk_widget_set_size_request(row,-1,300);
+    gtk_box_append(GTK_BOX(row),settings);
     const struct {const char *label,*key; int low,high;} controls[] = {
         {"Brightness %","brightness",5,100},{"Font","font",0,0},{"Size","size",24,100},
         {"Margin","margin",0,300},{"Line spacing","spacing",0,80},{"Text","color",0,0},
@@ -270,14 +567,63 @@ static GtkWidget *studio_page(Gtk4State *s) {
     gtk_widget_set_hexpand(scroller,TRUE);
     gtk_widget_set_vexpand(scroller,TRUE);
     gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(scroller),TRUE);
-    GtkWidget *text=gtk_text_view_new();
+    GtkWidget *column = gtk_box_new(GTK_ORIENTATION_VERTICAL,8);
+    gtk_box_append(GTK_BOX(row),column);
+    GtkWidget *tools = gtk_box_new(GTK_ORIENTATION_HORIZONTAL,8);
+    gtk_box_append(GTK_BOX(column),tools);
+    GtkWidget *hint=gtk_label_new("Click to select and jump   ·   Shift-click for a range   ·   Drag to move");
+    gtk_label_set_wrap(GTK_LABEL(hint),TRUE);
+    gtk_label_set_xalign(GTK_LABEL(hint),0);
+    gtk_widget_add_css_class(hint,"dim-label");
+    gtk_box_append(GTK_BOX(column),hint);
+    for (int i=0;i<2;i++) {
+        GtkWidget *b = gtk_button_new_with_label(i ? "+ Section" : "+ Paragraph");
+        g_object_set_data(G_OBJECT(b),"split",i ? "\n\n" : "\n");
+        gtk_widget_set_tooltip_text(b,i ? "Insert a blank line at the cursor" : "Split at the cursor");
+        g_signal_connect(b,"clicked",G_CALLBACK(studio_split),p);
+        gtk_box_append(GTK_BOX(tools),b);
+    }
+    p->sections=gtk_toggle_button_new_with_label("Move sections");
+    gtk_widget_set_tooltip_text(p->sections,"Select and drag whole sections separated by blank lines");
+    gtk_box_append(GTK_BOX(tools),p->sections);
+    GtkWidget *remove=gtk_button_new_with_label("Delete");
+    GtkWidget *undo=gtk_button_new_with_label("Undo");
+    g_signal_connect(remove,"clicked",G_CALLBACK(script_delete),p);
+    g_signal_connect(undo,"clicked",G_CALLBACK(script_undo),p);
+    gtk_box_append(GTK_BOX(tools),remove);
+    gtk_box_append(GTK_BOX(tools),undo);
+    GtkWidget *text=p->text=gtk_text_view_new();
+    GtkTextBuffer *buf=script_buffer(p);
+    gtk_text_buffer_set_enable_undo(buf,TRUE);
+    g_signal_connect(buf,"begin-user-action",G_CALLBACK(script_action_begin),p);
+    g_signal_connect(buf,"end-user-action",G_CALLBACK(script_action_end),p);
+    g_object_bind_property(buf,"has-selection",remove,"sensitive",G_BINDING_SYNC_CREATE);
+    g_object_bind_property(buf,"can-undo",undo,"sensitive",G_BINDING_SYNC_CREATE);
+    gtk_widget_add_css_class(text,"studio-script");
+    gtk_widget_set_tooltip_text(p->toggle,"Extend a 1024 × 600 Prompter in Displays to read on a separate screen");
+    p->gutter=gtk_drawing_area_new();
+    gtk_widget_set_size_request(p->gutter,38,-1);
+    gtk_widget_set_cursor_from_name(p->gutter,"grab");
+    gtk_widget_set_tooltip_text(p->gutter,"Click to select and jump · Shift-click for a range · Drag to reorder");
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(p->gutter),studio_paint,p,NULL);
+    gtk_text_view_set_gutter(GTK_TEXT_VIEW(text),GTK_TEXT_WINDOW_LEFT,p->gutter);
+    GtkGesture *drag=gtk_gesture_drag_new();
+    g_signal_connect(drag,"drag-begin",G_CALLBACK(script_begin),p);
+    g_signal_connect(drag,"drag-update",G_CALLBACK(script_drag),p);
+    g_signal_connect(drag,"drag-end",G_CALLBACK(script_end),p);
+    gtk_widget_add_controller(p->gutter,GTK_EVENT_CONTROLLER(drag));
+    g_signal_connect_object(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroller)),
+        "value-changed",G_CALLBACK(gtk_widget_queue_draw),p->gutter,G_CONNECT_SWAPPED);
+    g_signal_connect_object(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroller)),
+        "changed",G_CALLBACK(gtk_widget_queue_draw),p->gutter,G_CONNECT_SWAPPED);
+    gtk_text_view_set_pixels_above_lines(GTK_TEXT_VIEW(text),7);
     gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(text),GTK_WRAP_WORD_CHAR);
     gtk_text_view_set_left_margin(GTK_TEXT_VIEW(text),14);
     gtk_text_view_set_right_margin(GTK_TEXT_VIEW(text),14);
     gtk_text_view_set_top_margin(GTK_TEXT_VIEW(text),14);
     gtk_text_view_set_pixels_below_lines(GTK_TEXT_VIEW(text),5);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroller),text);
-    gtk_box_append(GTK_BOX(row),scroller);
+    gtk_box_append(GTK_BOX(column),scroller);
     studio_field(p,gtk_text_view_get_buffer(GTK_TEXT_VIEW(text)),"text","changed");
     gtk_box_append(GTK_BOX(page),gtk_label_new("Pedal     Left  − speed      •      Center  play / pause      •      Right  + speed"));
     return page;

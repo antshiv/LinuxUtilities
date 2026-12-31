@@ -19,9 +19,10 @@ management /32. Assign each worker its own tunnel address and key. Configure the
 a separate /32 per worker. Configure SSH HostName with each tunnel IP, ProxyJump with the
 hub alias for workers, and verified host keys. Test each login with <code>ssh -o BatchMode=yes worker</code>.
 Keep private keys on their originating machines. The interface never imports keys.</p>
-<p>Create <code>~/.config/linuxutilities/compute.json</code>. Replace the example addresses and
-aliases with yours. Names must match your SSH aliases.</p>
-<pre><code>{"interface":"wg0","hub":"10.20.0.1","nodes":{"hub":"10.20.0.1","worker":"10.20.0.2"}}</code></pre>
+<p>Open <strong>Compute</strong> or run <code>linuxutilities compute</code>. With the LinuxUtilities WireGuard helper and one dedicated private /32 route, the first launch creates a private profile automatically. Otherwise, select the active WireGuard interface and confirm its hub address. Local CPU and memory information is available offline.</p>
+<p>The hub directory lists devices without granting SSH access. Select <strong>Link SSH</strong> on a trusted device and confirm its existing SSH alias and tunnel IP to enable periodic checks. The alias must resolve to that address. Host key checks remain enabled. Existing profiles are preserved.</p>
+<h3>Prompter script navigation</h3>
+<p>In <strong>Prompter</strong>, use <strong>+ Paragraph</strong> for a line break or <strong>+ Section</strong> for a blank line. Type or paste your text. Click a marker to select a paragraph and jump to it. Shift-click to extend the selection. Drag the marker to reorder paragraphs or enable <strong>Move sections</strong> to drag a whole section. Delete removes the selection. Undo restores the last edit. Blue follows playback. Wrapped lines stay in the same paragraph. The script remains plain text.</p>
 <h3>Optional automatic endpoint switching on a client</h3>
 <p>Create a local file outside the checkout such as <code>~/roam.json</code>. Use the hub's
 public WireGuard key, its private Ethernet address, its public IPv4 address and its UDP port.
@@ -222,9 +223,7 @@ If the host firewall filters this interface, allow that port from enrolled peers
 the VPN interface only. Keep this port off the public router. Devices on the VPN can
 see names, addresses and last handshake times. No SSH credentials or peer keys are served.
 A privileged timer checks the saved and running peer lists every 30 seconds.</p>
-<p>On the administration laptop, set up compute.json as above. Create
-<code>~/.config/linuxutilities/enrollment.json</code> with the hub's public key and endpoints.</p>
-<pre><code>{"network":"10.20.0.0/24","peer":"HUB_PUBLIC_KEY","lan":"192.168.1.7","vpn":"PUBLIC_IPV4","port":51820}</code></pre>
+<p>On the administration laptop, link the hub SSH host in Compute. On first enrollment, the form asks for the VPN network, trusted hub public key, LAN and public IPv4 endpoints and UDP port. These are saved locally for later enrollments.</p>
 <p>Choose Compute → VPN devices or run <code>linuxutilities devices</code>. Enter a new name,
 click Add device and authenticate to the hub. In the Android WireGuard app scan the private QR
 code. Do not share the code. The enrollment window holds the client private key in memory.

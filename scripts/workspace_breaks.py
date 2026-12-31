@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """One session-wide break clock, shared by both Linux Utilities windows."""
+import fcntl
 import math
 import os
 import sys
@@ -21,15 +22,70 @@ TIPS = ("Take a sip of water.", "Stand up and stretch.", "Take a short walk.",
 PREFS = Path(GLib.get_user_config_dir()) / "linuxutilities/breaks.json"
 
 
+MODES = {"continuous": "Continuous", "active": "Active only", "adaptive": "Adaptive"}
+DELAYS = (1, 2, 5, 10, 15, 20, 30)
+
+
+VOICE_LOCK = Path(GLib.get_user_runtime_dir()) / "cke-voice-overlay.lock"
+
+
+def voice_active():
+    # The lock file remains after exit. Only a live exclusive owner counts.
+    try:
+        with VOICE_LOCK.open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
+class IdleMonitor:
+    """Read only the X server's idle duration, at most once per second."""
+    def __init__(self):
+        self.display = None
+        self.next_check = 0
+        self.seconds = None
+
+    def read(self, now):
+        if now >= self.next_check:
+            try:
+                if self.display is None:
+                    from Xlib.display import Display
+                    self.display = Display()
+                self.seconds = self.display.screen().root.screensaver_query_info().idle / 1000
+                self.next_check = now + 1
+            except Exception as error:
+                # Missing extension or disconnected display. Keep reminders running.
+                print(f"Idle detection unavailable: {error}", file=sys.stderr)
+                self.display = self.seconds = None
+                self.next_check = now + 60
+        return self.seconds
+
+
 class Clock:
     def __init__(self, now):
         self.last = now
         self.elapsed = 0
         self.snooze = 0
 
-    def tick(self, now, minutes):
+        self.away = False
+
+    def tick(self, now, minutes, mode="continuous", idle=None, threshold=600):
         delta, self.last = now-self.last, now
-        # Monotonic time counts reading and video, excludes system suspend.
+        # Count through the grace period, then freeze until input resumes.
+        was_away = self.away
+        self.away = bool(minutes and mode != "continuous" and idle is not None and idle >= threshold)
+        if self.away:
+            if mode == "adaptive":
+                self.elapsed = self.snooze = 0
+            elif not was_away:
+                self.elapsed += max(0, delta - (idle - threshold))
+            return False
+        if was_away:
+            return False
+        # Monotonic time excludes system suspend.
         if minutes and delta > 0:
             self.elapsed += delta
         return minutes and self.elapsed >= (self.snooze or minutes*60)
@@ -43,7 +99,12 @@ class Breaks:
         self.last_status = ""
         self.last_publish = 0
         self.testing = False
+        self.last_voice = -math.inf
+        self.pending = False
+        self.obscured = False
         self.clock = Clock(time.monotonic())
+        self.mode, self.delay = "continuous", 10
+        self.monitor = IdleMonitor()
         self.popup = None
         self.covers = []
         self.index = 0
@@ -54,6 +115,10 @@ class Breaks:
                 self.minutes = settings["minutes"]
             self.dark = settings["dark"] is True
             self.voice = settings["voice"] is True
+            if settings.get("mode") in tuple(MODES):
+                self.mode = settings["mode"]
+            if type(settings.get("delay")) is int and settings["delay"] in DELAYS:
+                self.delay = settings["delay"]
         except (OSError, ValueError, TypeError, KeyError):
             pass
         self.tick()
@@ -83,15 +148,60 @@ class Breaks:
         for n in (0,10,15,20,30,45,60):
             interval.append(str(n), f"Remind every {n} min" if n else "Reminders off")
         interval.set_active_id(str(self.minutes))
-        box.add(interval)
+        row = Gtk.Box(spacing=12)
+        row.add(Gtk.Label(label="Reminder interval"))
+        row.pack_end(interval, False, False, 0)
+        box.add(row)
+        box.add(Gtk.Separator())
+        modes = Gtk.Box(homogeneous=True)
+        modes.get_style_context().add_class("linked")
+        buttons = {}
+        for key, title in MODES.items():
+            button = Gtk.RadioButton.new_with_label_from_widget(buttons.get("continuous"), title)
+            button.set_mode(False)
+            modes.add(button)
+            buttons[key] = button
+        buttons[self.mode].set_active(True)
+        box.add(modes)
+        hint = Gtk.Label(xalign=0)
+        hint.set_line_wrap(True)
+        hint.set_max_width_chars(48)
+        box.add(hint)
+        idle_row = Gtk.Box(spacing=12)
+        idle_row.add(Gtk.Label(label="No keyboard or mouse input for"))
+        delay = Gtk.ComboBoxText()
+        for n in DELAYS:
+            delay.append(str(n), f"{n} min")
+        delay.set_active_id(str(self.delay))
+        idle_row.pack_end(delay, False, False, 0)
+        box.add(idle_row)
+
+        def selected():
+            return next(key for key, button in buttons.items() if button.get_active())
+
+        def preview(*_):
+            key = selected()
+            enabled = interval.get_active_id() != "0"
+            modes.set_sensitive(enabled)
+            idle_row.set_sensitive(enabled and key != "continuous")
+            hint.set_text({
+                "continuous": "Keep counting while you read, watch a video or step away.",
+                "active": "Pause after the idle time below. Resume where you left off on your next input.",
+                "adaptive": "Count a long pause as a break. Start a full interval on your next input.",
+            }[key] if enabled else "Choose a reminder interval to enable breaks.")
+
+        for button in buttons.values():
+            button.connect("toggled", preview)
+        interval.connect("changed", preview)
+        preview()
+        box.add(Gtk.Separator())
         dark = Gtk.CheckButton(label="After a 10-second warning, darken screens for 20 seconds")
         dark.set_active(self.dark)
         voice = Gtk.CheckButton(label="Speak reminders through the current audio output")
         voice.set_active(self.voice)
         box.add(dark)
         box.add(voice)
-        box.add(Gtk.Label(label="Runs across workspaces, even with both control windows closed."))
-        box.add(Gtk.Label(label="Reading counts. System sleep pauses the timer."))
+        box.add(Gtk.Label(label="All workspaces  ·  System sleep pauses the timer"))
         if self.comfort:
             box.add(Gtk.Label(label="Eye Comfort temporarily enables spoken reminders."))
         dialog.show_all()
@@ -99,13 +209,15 @@ class Breaks:
         if dialog.run() == Gtk.ResponseType.OK:
             old = self.minutes
             self.minutes = int(interval.get_active_id())
+            self.mode, self.delay = selected(), int(delay.get_active_id())
+            self.monitor.next_check = 0
             self.dark, self.voice = dark.get_active(), voice.get_active()
             if self.minutes != old:
                 self.finish()
             try:
                 PREFS.parent.mkdir(parents=True,exist_ok=True)
                 GLib.file_set_contents(str(PREFS), json.dumps(dict(minutes=self.minutes,
-                    dark=self.dark,voice=self.voice)).encode())
+                    dark=self.dark, voice=self.voice, mode=self.mode, delay=self.delay)).encode())
             except (OSError,GLib.Error) as exc:
                 print(f"Cannot save break settings: {exc}", file=sys.stderr)
         dialog.destroy()
@@ -122,12 +234,20 @@ class Breaks:
     def status_text(self, now):
         if self.testing:
             return "Test reminder"
+        if self.pending:
+            return "Break pending"
         if self.covers or self.popup:
             left = max(0,math.ceil(self.until-now))
             return f"Resting · {left}s" if self.covers else f"Break due · {left}s"
         if not self.minutes:
             return "Breaks off"
         seconds = max(0,math.ceil((self.clock.snooze or self.interval()*60)-self.clock.elapsed))
+        if self.clock.away:
+            if self.mode == "adaptive":
+                return "Ready · Awaiting input"
+            return f"Paused · {seconds//60:02}:{seconds%60:02}"
+        if self.mode != "continuous" and self.monitor.seconds is None:
+            return f"No idle data · {seconds//60:02}:{seconds%60:02}"
         label = "Snoozed" if self.clock.snooze else "Break in"
         return f"{label} {seconds//60:02}:{seconds%60:02}"
 
@@ -136,7 +256,29 @@ class Breaks:
 
     def tick(self):
         now = time.monotonic()
-        due = self.clock.tick(now, self.interval())
+        idle = self.monitor.read(now) if self.minutes and self.mode != "continuous" else None
+        if voice_active():
+            self.last_voice = now
+        # Dictation counts as activity, even without keyboard or mouse input.
+        if idle is not None:
+            idle = min(idle, now - self.last_voice)
+        due = self.clock.tick(now, self.interval(), self.mode, idle, self.delay * 60)
+        blocked = now - self.last_voice < 2 or bool(Gtk.grab_get_current())
+        if self.popup and not self.testing and (blocked or self.clock.away):
+            # Destroy only the warning. finish() would consume the reminder.
+            self.popup.destroy()
+            self.popup = None
+        was_pending = self.pending
+        self.pending = bool(due and blocked and not self.covers and not self.testing)
+        if self.popup and not self.testing and (
+                self.obscured or not self.popup.get_mapped()
+                or (self.auto_dark and not self.popup.is_active())):
+            self.pending = True
+            self.until = now + (10 if self.auto_dark else 30)
+            if self.auto_dark:
+                self.warning.set_text("Waiting for focus  ·  Click to resume")
+        elif self.popup and was_pending:
+            self.until = now + (10 if self.auto_dark else 30)
         text = self.status_text(now)
         if text != self.last_status or now-self.last_publish >= 1:
             self.last_status = text
@@ -147,25 +289,38 @@ class Breaks:
         if self.covers:
             if now >= self.until:
                 self.finish()
+        elif self.pending:
+            return True
         elif self.popup:
             left = self.until-now
             if left <= 0:
                 # A hidden or missed warning must never trigger a surprise blackout.
-                if self.auto_dark and self.popup.is_active() and left > -2:
-                    self.blank()
+                if self.auto_dark:
+                    if left <= -2:
+                        self.until = now + 10
+                    else:
+                        self.blank()
                 else:
                     self.finish()
             elif self.auto_dark:
-                self.warning.set_text(f"Screens darken in {int(left)+1} seconds  ·  Esc skips")
-        elif due and not Gtk.grab_get_current():
+                self.warning.set_text(f"Screens darken in {math.ceil(left)} seconds  ·  Esc skips")
+        elif due and not blocked:
             self.remind()
         return True
 
+    def visibility(self, popup, event):
+        if popup is self.popup:
+            self.obscured = event.state == Gdk.VisibilityState.FULLY_OBSCURED
+        return False
+
     def remind(self, test=False):
+        self.pending = self.obscured = False
         self.testing = test
         self.auto_dark = self.dark and not test
         self.until = time.monotonic() + (10 if self.auto_dark else 30)
         popup = self.popup = Gtk.Window()
+        popup.add_events(Gdk.EventMask.VISIBILITY_NOTIFY_MASK)
+        popup.connect("visibility-notify-event", self.visibility)
         popup.set_title("Linux Utilities · Eye break")
         popup.set_keep_above(True)
         popup.set_skip_taskbar_hint(True)
@@ -205,6 +360,7 @@ class Breaks:
                 self.warning.set_text("Speech unavailable. Check the speech dispatcher.")
 
     def finish(self, snooze=0):
+        self.pending = False
         screens, self.covers = self.covers, []
         if self.popup:
             self.popup.destroy()
@@ -214,6 +370,7 @@ class Breaks:
         if self.testing:
             self.testing = False
             return True
+        self.clock.away = False
         self.clock.last = time.monotonic()
         self.clock.elapsed = 0
         self.clock.snooze = snooze
@@ -323,6 +480,13 @@ def main(action):
             label {font-size:13pt; color:#dce9fa}
             #break-countdown {font-size:23pt; font-weight:bold; color:#67e3df}
             button {padding:8px; border-radius:8px; background:#213956; border:1px solid #416384; text-shadow:none}
+            combobox, combobox *, menuitem * {color:#ecf5ff; font-size:13pt}
+            combobox:disabled * {color:#92a7bf}
+            button:checked {background:#116060; border-color:#67e3df}
+            button:checked label {color:#aafff4; font-weight:bold}
+            button:disabled label, label:disabled {color:#92a7bf}
+            menu, menuitem {background:#213956}
+            menuitem:hover {background:#13676e}
             button:hover, button.suggested-action {background:#13676e}
             checkbutton {padding:4px}
         """)

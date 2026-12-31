@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """View the VPN inventory or enroll and revoke a peer via a trusted hub."""
 
+import base64
 import ipaddress
 import json
 import os
@@ -11,7 +12,7 @@ import sys
 import time
 from pathlib import Path
 from urllib.request import build_opener, ProxyHandler
-from compute_nodes import PROFILE, profile, ssh, terminal, route
+from compute_nodes import PROFILE, profile, ssh, terminal, route, save_settings, setup
 from vpn_directory import NAME
 
 ADMIN = "/usr/local/libexec/linuxutilities-vpn-directory"
@@ -31,10 +32,63 @@ def devices(d):
 
 
 def admin(d, *args):
-    hub = next(name for name, ip in d["nodes"].items() if ip == d["hub"])
+    hub = next((name for name, ip in d["nodes"].items() if ip == d["hub"]), None)
+    if not hub:
+        raise ValueError("Open Compute and link the hub SSH host first.")
     subprocess.run(
         [*ssh(d, hub), "-tt", hub, shlex.join(["sudo", ADMIN, *args])], check=True
     )
+
+
+def enrollment_values(d, cfg):
+    net = ipaddress.IPv4Network(cfg["network"])
+    if net.prefixlen < 16 or ipaddress.IPv4Address(d["hub"]) not in net:
+        raise ValueError("Invalid VPN network")
+    pub = cfg["peer"]
+    if not re.fullmatch(r"[A-Za-z0-9+/]{43}=", pub):
+        raise ValueError("Invalid hub key")
+    port = int(cfg["port"])
+    if not 1 <= port <= 65535:
+        raise ValueError("Invalid port")
+    endpoints = [str(ipaddress.IPv4Address(cfg[k])) for k in ("vpn", "lan")]
+    if len(base64.b64decode(pub, validate=True)) != 32:
+        raise ValueError("Expected the WireGuard hub public key")
+    return net, pub, port, endpoints
+
+
+def enrollment_setup(win, data):
+    from gi.repository import Gtk
+    path = PROFILE.with_name("enrollment.json")
+    dialog = Gtk.Dialog(title="Device enrollment settings", transient_for=win, modal=True)
+    dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+    dialog.add_button("Save settings", Gtk.ResponseType.OK)
+    body = dialog.get_content_area()
+    body.set_border_width(16)
+    body.set_spacing(8)
+    body.add(Gtk.Label(label="Use the trusted hub’s public settings. Never enter a private key."))
+    entries = {}
+    for key, label in (("network", "VPN network (CIDR)"), ("peer", "Hub public key"),
+                       ("lan", "Home LAN IPv4"), ("vpn", "Public IPv4"), ("port", "UDP port")):
+        body.add(Gtk.Label(label=label, xalign=0))
+        entries[key] = Gtk.Entry()
+        body.add(entries[key])
+    entries["port"].set_text("51820")
+    note = Gtk.Label(wrap=True)
+    body.add(note)
+    dialog.show_all()
+    try:
+        while dialog.run() == Gtk.ResponseType.OK:
+            cfg = {k: w.get_text().strip() for k, w in entries.items()}
+            try:
+                enrollment_values(data, cfg)
+                cfg["port"] = int(cfg["port"])
+                save_settings(path, cfg)
+                return True
+            except (ValueError, OSError) as exc:
+                note.set_text(str(exc))
+        return False
+    finally:
+        dialog.destroy()
 
 
 def enroll(d, name):
@@ -47,16 +101,7 @@ def enroll(d, name):
     if not re.fullmatch(NAME, name):
         raise ValueError("Use letters, digits, dashes or underscores")
     cfg = json.loads(PROFILE.with_name("enrollment.json").read_text())
-    net = ipaddress.IPv4Network(cfg["network"])
-    if net.prefixlen < 16 or ipaddress.IPv4Address(d["hub"]) not in net:
-        raise ValueError("Invalid VPN network")
-    pub = cfg["peer"]
-    if not re.fullmatch(r"[A-Za-z0-9+/]{43}=", pub):
-        raise ValueError("Invalid hub key")
-    port = int(cfg["port"])
-    if not 1 <= port <= 65535:
-        raise ValueError("Invalid port")
-    endpoints = [str(ipaddress.IPv4Address(cfg[k])) for k in ("vpn", "lan")]
+    net, pub, port, endpoints = enrollment_values(d, cfg)
     rows = devices(d)
     used = {r["ip"] for r in rows}
     if name.lower() in [r["name"].lower() for r in rows]:
@@ -156,6 +201,11 @@ def manage(d):
                 "Enter a device name with letters, digits, dashes or underscores."
             )
             return
+        if d["hub"] not in d["nodes"].values():
+            note.set_text("Link the hub SSH host in Compute before adding a device.")
+            return
+        if not PROFILE.with_name("enrollment.json").exists() and not enrollment_setup(win, d):
+            return
         launch("add", name)
 
     def remove(_, name, ip):
@@ -222,8 +272,15 @@ def manage(d):
 
 if __name__ == "__main__":
     try:
-        data = profile()
         args = sys.argv[1:]
+        try:
+            data = profile()
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            if args:
+                raise
+            data = setup(exc)
+            if not data:
+                sys.exit(0)
         if not args:
             manage(data)
         elif len(args) == 2 and args[0] == "add":

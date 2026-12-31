@@ -170,22 +170,30 @@ static GtkWidget *folders_page(Gtk4State *app) {
     gtk_grid_set_row_spacing(GTK_GRID(grid),12);
     gtk_box_append(GTK_BOX(page),grid);
     g_autofree char *workspace = g_build_filename(g_get_home_dir(),"Workspace",NULL);
-    const char *paths[] = {g_get_home_dir(),workspace,g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD),
-        g_get_user_special_dir(G_USER_DIRECTORY_DOCUMENTS),g_get_user_special_dir(G_USER_DIRECTORY_PICTURES),
-        g_get_user_special_dir(G_USER_DIRECTORY_VIDEOS),app->launch_dir,app->shots_dir};
-    const char *names[] = {"Home","Workspace","Downloads","Documents","Pictures","Videos","LinuxUtilities","Screenshots"};
-    for (guint i=0; i<G_N_ELEMENTS(paths); ++i) {
-        const char *path = paths[i];
+    g_autofree char *software = g_build_filename(g_get_home_dir(),"Software",NULL);
+    g_autofree char *programs = g_build_filename(g_get_home_dir(),"Programs",NULL);
+    const struct { const char *name, *path, *icon, *hint; } folders[] = {
+        {"Home",g_get_home_dir(),"user-home-symbolic",NULL},
+        {"Workspace",workspace,"folder-symbolic","Your projects and active repositories"},
+        {"Software",software,"text-x-generic-symbolic","Third-party source code and builds"},
+        {"Programs",programs,"application-x-executable-symbolic","Local installations and executable tools in bin"},
+        {"Downloads",g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD),"folder-download-symbolic",NULL},
+        {"Documents",g_get_user_special_dir(G_USER_DIRECTORY_DOCUMENTS),"folder-documents-symbolic",NULL},
+        {"Pictures",g_get_user_special_dir(G_USER_DIRECTORY_PICTURES),"folder-pictures-symbolic",NULL},
+        {"Videos",g_get_user_special_dir(G_USER_DIRECTORY_VIDEOS),"folder-videos-symbolic",NULL},
+        {"LinuxUtilities",app->launch_dir,"applications-utilities-symbolic",NULL},
+        {"Screenshots",app->shots_dir,"camera-photo-symbolic",NULL},
+    };
+    for (guint i=0; i<G_N_ELEMENTS(folders); ++i) {
+        const char *path = folders[i].path;
         gboolean exists = path && g_file_test(path,G_FILE_TEST_IS_DIR);
         g_autofree char *quoted = g_shell_quote(path ? path : "");
         g_autofree char *command = g_strdup_printf("xdg-open %s",quoted);
         g_autofree char *label = g_filename_display_name(path ? path : "Folder unavailable");
-        GtkWidget *button = gtk4_make_utility_button(app,names[i],label,command,"Opening folder…");
-        const char *icons[] = {"user-home-symbolic","folder-symbolic","folder-download-symbolic",
-            "folder-documents-symbolic","folder-pictures-symbolic","folder-videos-symbolic",
-            "applications-utilities-symbolic","camera-photo-symbolic"};
+        GtkWidget *button = gtk4_make_utility_button(app,folders[i].name,label,command,"Opening folder…");
+        if (folders[i].hint) gtk_widget_set_tooltip_text(button,folders[i].hint);
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL,16);
-        GtkWidget *icon = gtk_image_new_from_icon_name(icons[i]);
+        GtkWidget *icon = gtk_image_new_from_icon_name(folders[i].icon);
         gtk_image_set_pixel_size(GTK_IMAGE(icon),26);
         gtk_widget_add_css_class(icon,"folder-icon");
         gtk_box_append(GTK_BOX(row),icon);

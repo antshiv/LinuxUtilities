@@ -1,10 +1,6 @@
 .lcu-root { background: #10182a; color: #e9f1ff; }
-.lcu-header { background: #10182a; border-bottom: 1px solid #27364e; padding: 14px 22px; }
+.lcu-header { background: #10182a; border-bottom: 1px solid #27364e; padding: 14px 16px; }
 .lcu-title { font-size: 19px; }
-.lcu-navigation > header.left { background: #101b2f; border-right: 1px solid #27364e; padding: 12px 9px; }
-.lcu-navigation > header.left tab { margin: 2px; padding: 12px 14px; border: none; border-radius: 10px; color: #bdcce2; font-weight: 600; }
-.lcu-navigation > header.left tab:hover { background: #213451; }
-.lcu-root .lcu-navigation > header.left tab:checked { color: #a1f3e5; background: #204055; box-shadow: none; }
 .lcu-root .settings-hero { color: white; background-size: 100% 850%; background-color: #1c3656; border-radius: 15px; padding: 30px 0; font-weight: 800; font-size: 27px; text-shadow: 0 1px 6px #071227; }
 .settings-hero.sky { background-position: center 7.5%; }
 .settings-hero.ocean { background-position: center 36%; }
@@ -155,7 +151,6 @@
 .lcu-root .studio .studio-inspector button.ink:not(.suggested-action):not(.lcu-primary-action) { min-height: 26px; min-width: 26px; padding: 0; }
 
 /* Device, calendar and launcher views */
-.lcu-root .lcu-navigation > header.left tab:checked { background:linear-gradient(to right,#164451,#1b3247); color:#9ef5f1; box-shadow:inset 3px 0 #57e6eb; }
 .lcu-root .radio-tab { background:linear-gradient(120deg,#19283b,#172436); padding:18px; }
 .lcu-root .radio-tab:checked { background:linear-gradient(120deg,#133d4e,#192d40); border-color:#59dfef; }
 .lcu-root .radio-tab .online { color:#96f3ed; }
@@ -194,3 +189,45 @@
 .lcu-root .desk-editor button.desk-active, .lcu-root .desk-editor .lcu-panel button.desk-pane.desk-active:not(.suggested-action) { background:linear-gradient(120deg,#144655,#1b384e); border:1px solid #56e1ee; }
 .lcu-root .desk-editor .desk-active .desk-number { background:#74e6dd; color:#092e39; }
 .lcu-root .desk-editor .desk-empty { color:#aac6de; font-size:18px; }
+
+/* The settings rail has independent scroll and fixed search / device controls. */
+.control-sidebar { background:linear-gradient(168deg,#101b2d,#0a1220 70%); border-right:1px solid #263951; color:#e9f3ff; }
+.control-sidebar .nav-brand { padding:17px 17px 16px; border-bottom:1px solid #24354c; }
+.control-sidebar .nav-brand image { color:#70eafa; -gtk-icon-shadow:2px 3px 1px #8075fa,0 0 13px #388bae; }
+.control-sidebar .nav-title { font-size:17px; font-weight:800; letter-spacing:-0.5px; color:#f4f9ff; }
+.control-sidebar .nav-sub { font-size:10px; color:#9eb4cf; font-weight:600; letter-spacing:1.2px; }
+.control-sidebar .nav-search { margin:13px 13px 9px; background:#18263a; border-radius:11px; border:1px solid #30465f; padding:3px 8px 3px 4px; }
+.control-sidebar .nav-search:focus-within { border-color:#64dce9; box-shadow:0 0 6px rgba(82,208,245,.18); }
+.lcu-root .control-sidebar .nav-entry { font-size:13px; padding:4px; min-width:0; border:none; background:transparent; box-shadow:none; outline:none; }
+.control-sidebar .nav-entry placeholder { color:#9fb1c7; }
+.control-sidebar .nav-key { padding:3px 6px; border-radius:6px; background:#213047; color:#bed1e7; border:1px solid #354963; font-size:10px; font-weight:600; }
+.control-sidebar .nav-search .nav-key { margin:4px 0; }
+.control-sidebar list { background:transparent; padding:0 6px 12px 10px; color:#e2ecfb; }
+.control-sidebar .nav-section { font-size:10px; font-weight:700; letter-spacing:.85px; color:#92a8c2; margin:19px 6px 8px; }
+.control-sidebar row { padding:10px 10px; margin:2px 0; border-radius:10px; border:1px solid transparent; color:#e1ebfa; background:transparent; transition:background-color 120ms ease-out; }
+.control-sidebar row .nav-label { font-size:14px; font-weight:600; }
+.control-sidebar row image { color:#a2bbd8; }
+.control-sidebar row.night-light image { color:#ffd383; -gtk-icon-shadow:0 0 7px #b87834; }
+.control-sidebar row.night-light .nav-key { background:#372d22; border-color:#6e5131; color:#ffd993; }
+.control-sidebar row .online { background:#12382f; border-color:#215646; color:#81ebc0; }
+.control-sidebar row:hover { background:#192a41; border-color:#27425d; }
+.control-sidebar row:selected { background:linear-gradient(108deg,#123b50,#233657 55%,#322a58); border-color:#5d65a1; border-left-color:#69f7fc; color:#f5fbff; box-shadow:inset 3px 0 #5aebfb,0 0 7px rgba(105,127,255,.22); }
+.control-sidebar row:selected image { color:#60f0ff; -gtk-icon-shadow:0 0 8px #379cac; }
+.control-sidebar row:selected .nav-key:not(.online) { color:#e1dbff; background:#403e69; border-color:#686396; }
+.control-sidebar row:focus-visible { outline:2px solid #83e5ff; outline-offset:-2px; }
+.control-sidebar scrollbar.vertical { background:transparent; border:none; padding:0; }
+.control-sidebar scrollbar.vertical slider { min-width:5px; min-height:40px; border-radius:6px; background:#465d79; border:1px solid transparent; }
+.control-sidebar scrollbar.vertical slider:hover { background:#79ddef; }
+.control-sidebar .nav-empty { margin:20px 12px; color:#aec4df; }
+.lcu-root button.nav-node { background:#1b2535; color:#eef6ff; padding:11px 12px; margin:12px; border:1px solid #32465f; border-radius:13px; }
+.lcu-root button.nav-node:hover { background:#213451; border-color:#6dabc8; }
+.nav-node .nav-owner { font-family:"Oswald",sans-serif; font-size:14px; font-weight:700; letter-spacing:.35px; }
+.nav-node .nav-local { color:#3bd39a; }
+.nav-node .nav-host { font-size:10px; color:#a9c2dc; }
+.lcu-root button.nav-node.nav-light { background:#f1f6ff; color:#0b1423; border-color:#cfdded; }
+.lcu-root button.nav-node.nav-light:hover { background:#deebfc; border-color:#90badc; }
+.nav-node.nav-light .nav-owner { color:#0b1423; }
+.nav-node.nav-light .nav-host { color:#425773; }
+.nav-node.nav-light .nav-local { color:#087854; }
+.lcu-root textview.studio-script, .lcu-root textview.studio-script text { background:#161e2c; color:#edf4ff; font-size:15px; }
+.lcu-root textview.studio-script text selection { background:#2865c8; color:white; }

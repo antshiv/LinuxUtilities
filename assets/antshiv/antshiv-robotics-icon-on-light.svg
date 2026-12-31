@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" role="img" aria-label="Antshiv Robotics">
+  <circle cx="24" cy="24" r="24" fill="#0b1423"/>
+  <path fill="none" stroke="#f1f6ff" stroke-width="3.2" stroke-linejoin="round"
+        d="M9 34 18.5 14 28 34 M13 27H24 M24 15H32A5 5 0 0 1 32 25H29L36 34"/>
+</svg>

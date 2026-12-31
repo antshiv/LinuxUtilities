@@ -9,7 +9,7 @@ packages=(tzdata python3-qrcode python3-pil wireguard-tools openssh-client iprou
           gir1.2-gtksource-4 gir1.2-atspi-2.0 libnotify-bin cups cups-client cups-ipp-utils
           python3-cups system-config-printer ipp-usb simple-scan sane-airscan sane-utils
           speech-dispatcher pulseaudio-utils pipewire-bin wireplumber)
-build=(build-essential pkg-config libgtk-4-dev libxrandr-dev libx11-dev)
+build=(build-essential pkg-config libgtk-4-dev libxrandr-dev libx11-dev libfontconfig1-dev)
 mode=${1:---help}
 case "$mode" in
     --check|--install|--update|--deploy|--build-deb) ;;
@@ -62,7 +62,8 @@ test -x build/bin/linux_control_center || { echo 'Build Control Center before de
 awesome -k -c "$root/rc.lua"
 # Stage and validate first. Preserve user files and replace only managed paths.
 umask 077
-mkdir -p "$config" "$settings" "$HOME/.local/bin" "$HOME/Programs/bin"
+./linuxutilities folders init
+mkdir -p "$config" "$settings" "$HOME/.local/bin"
 stage=$(mktemp -d "$config/.linuxutilities.XXXXXXXX")
 trap 'rm -r -- "$stage"' EXIT
 mkdir "$stage/awesome"

@@ -5,7 +5,9 @@ The full desktop targets Ubuntu 24.04 and Linux Mint 22 on X11. Run as your norm
 ## First install
 
 ```bash
-git clone https://github.com/antshiv/LinuxUtilities.git && ./LinuxUtilities/install-desktop --install
+mkdir -p "$HOME/Workspace" &&
+git clone https://github.com/antshiv/LinuxUtilities.git "$HOME/Workspace/LinuxUtilities" &&
+"$HOME/Workspace/LinuxUtilities/install-desktop" --install
 ```
 
 If already cloned, run `./install-desktop --install` from that directory. To simulate the APT plans first, run `./install-desktop --check`. For just the desktop use `./install-desktop --install --without-voice`. This skips the speech package and model setup and preserves an existing speech installation.
@@ -28,6 +30,26 @@ Choose Awesome at login. In an existing Awesome session, press **Start+Ctrl+R** 
 
 If the shell has not picked up the new PATH, use the full path under `~/.local/bin`. Your documents, passwords, SSH keys, profiles, printer pairings and remote agent accounts stay on their own machine. Set up the new laptop's destinations in Awesome Layout and Printers. No personal startup profile is enabled by default.
 
+## Building software locally
+
+Desktop setup and deployment create these folders in your home directory. Keep an existing checkout in its current location. To create just the folders without installing packages or configuring Awesome, run `linuxutilities folders init` (or `./linuxutilities folders init` from a checkout). Repeat it to restore missing directories. Open the shortcuts with `linuxutilities folders`.
+
+| Folder | Use |
+| --- | --- |
+| `~/Workspace` | Projects you actively develop, including LinuxUtilities |
+| `~/Software` | Third-party source trees and build directories |
+| `~/Programs` | User installation prefix for binaries, libraries and shared files |
+
+APT continues to manage system packages. For a trusted CMake project, download or clone its source under `~/Software`, enter that project directory and run the following commands with CMake and the project dependencies installed.
+
+```bash
+cmake -S . -B build -DCMAKE_INSTALL_PREFIX="$HOME/Programs"
+cmake --build build
+cmake --install build
+```
+
+For an Autotools project use `./configure --prefix="$HOME/Programs"` before `make` and `make install`. These user installs need no sudo. Check each project's installation instructions. Setup leaves your shell profile unchanged. If the installer reports a missing PATH entry, add `export PATH="$PATH:$HOME/Programs/bin"` to `~/.profile` and sign in again.
+
 ## Inspect running workspaces
 
 Press **Start+C** from any workspace to open or return to the center, even after **Focus and stay**. You can also open **Awesome Layout → Workspace Command Center** or run `linuxutilities center`. W1–W9 show each window on its first Awesome tag. The numbers after S identify screens. Terminator windows come first in each workspace, ordered by screen and X11 window ID. Pane numbering follows the split tree within each tab. The live tree is independent of the saved startup layout.
@@ -38,6 +60,12 @@ Press **Start+C** from any workspace to open or return to the center, even after
 - Existing Terminator processes use desktop accessibility where the process and title match one window uniquely. The default **Ctrl+Shift+X** binding isolates a split. A custom zoom binding requires manual zoom. If the match is ambiguous, only the application window is shown.
 - Setup installs **LinuxUtilitiesLive** in the user Terminator plugins directory, backing up the config before enabling it. Use **+ Terminal** to start a separate process with the plugin without closing existing sessions. It uses the local session bus, even though this process skips Terminator’s shared window service. The plugin adds individual split zoom, foreground process group IDs and one-shot command delivery. Disable it in Terminator preferences to opt out.
 - **Live preview** reads up to 12 lines of the selected visible terminal buffer. It starts off, can include sensitive output, and is not written to disk. A foreground shell does not establish that a prompt is empty. At an empty local prompt, right-click and enable **Allow one command**, select the pane in the center, review the command and confirm. Permission expires after 90 seconds or one send. The plugin sends one printable line to that pane through VTE. A delivery acknowledgement does not imply success. Exit codes appear only for observed terminal child exits when the profile holds the pane open.
+
+## Read a script while recording
+
+Start dictation from your destination with **Start+V**. Once listening, press **Start+V** again, press **F4**, or click **Minimize**. A small recording bar stays visible. Drag it out of the way and use your mouse, keyboard and workspace shortcuts normally. The microphone keeps recording. Enter and Escape now go to the app you are reading.
+
+Press **Start+V** with a window focused or click the bar to restore the same take. The overlay tries to return to the original window and Terminator pane. **Tab** stops for review, **Enter** confirms delivery and **Esc** cancels. If the destination changes, delivery checks still apply. The 15-minute limit ends recording for review without automatically sending. For longer scripts, record in sections.
 
 ## Dictate to a selected pane
 
@@ -51,9 +79,17 @@ The **Text** selector in Control Center and Workspace Command Center defaults to
 
 **Snapshots** reads up to seven recent lines per pane across the current view, including inactive tabs. Choose **All** first to include every workspace. Click a card's heading to select that pane. Terminal output can include private information. The snapshot is discarded when you close the dialog.
 
-One Linux Utilities timer runs in your desktop session. Awesome starts it at login. Opening Control Center or Workspace Command Center also starts it if needed. Both show the same countdown, which continues after you close them. Reading and video count even without keyboard activity. System suspend pauses the timer. Turning reminders off is saved across logins.
+One Linux Utilities timer runs in your desktop session. Awesome starts it at login. Opening Control Center or Workspace Command Center also starts it if needed. Both show the same countdown, which continues after you close them. Click the countdown to choose a mode and press **Save**.
+
+- **Continuous** (default) counts reading, video and time away.
+- **Active only** pauses after the selected time without keyboard or pointer input. The next input resumes the remaining time.
+- **Adaptive** treats that much inactivity as a completed break, clears snoozes and waits for input before starting a full interval.
+
+Both idle modes count the first few quiet minutes. Set the threshold from 1 to 30 minutes (default 10). Reading without input can look like time away. If X11 idle data is unavailable, the countdown displays **No idle data** and continues. Only elapsed idle time is queried. No key contents are collected. System suspend pauses the timer. Turning reminders off is saved across logins.
 
 Click the countdown in either window or use **Accessibility → Break settings**. Select an interval, or turn reminders off. **Test reminder** shows a sample without resetting the clock or darkening the screen. **Restart interval** begins a fresh interval. Each normal reminder can be skipped or snoozed for five minutes. Spoken prompts and automatic darkening are opt-in. A ten-second warning offers Escape to cancel. **Rest now** covers the screens for up to 20 seconds. Click or press a key to resume. The cover is not a screen lock.
+
+During **Start+V** overlay dictation, the countdown keeps running. A due or interrupted reminder shows **Break pending** in the dashboard. The warning returns with its full countdown about two seconds after the overlay releases the keyboard and finishes sending the transcript. Dictation counts as activity in both idle modes. Fully covered or unmapped warnings wait for visibility. With automatic darkening enabled, click the warning to restore focus if needed.
 
 Use `linuxutilities breaks status` to check the live timer, `linuxutilities breaks settings` to change it, `linuxutilities breaks test` to preview a reminder or `linuxutilities breaks start` to start an offline service. Repeated starts leave the running timer alone. On systemd desktops, `systemctl --user status linuxutilities-breaks.service` reports process health. The service runs in the current desktop session and is started again at the next Awesome login.
 

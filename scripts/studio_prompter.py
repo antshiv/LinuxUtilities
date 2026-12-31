@@ -3,6 +3,7 @@
 
 import gi, json, os, sys, time, cairo
 from pathlib import Path
+from bisect import bisect_right
 
 gi.require_version("PangoCairo", "1.0")
 gi.require_version("Gtk", "3.0")
@@ -361,6 +362,7 @@ class Reader(Gtk.Application):
             active=self.screen.get_visible(),
             playing=self.playing,
             attached=self.target() is not None,
+            cue=self.cue(),
         )
         return GLib.Variant("a{ss}", {k: str(v) for k, v in values.items()})
 
@@ -376,6 +378,12 @@ class Reader(Gtk.Application):
                 if not self.screen.get_visible():
                     return
             self.action(value)
+            return
+        if key == "seek":
+            try:
+                self.seek(int(value))
+            except ValueError:
+                pass
             return
         if key == "text":
             self.buf.set_text(value)
@@ -419,7 +427,16 @@ class Reader(Gtk.Application):
             self.pos = 0
             self.playing = False
             self.play.set_label("Play")
+        line = self.cue() if self.layout and widget != self.buf else -1
+        if line >= 0:
+            old_bounds = self.bounds(line)
         self.layout = None
+        if line >= 0:
+            self.ensure_layout()
+            # Keep progress within the current paragraph on reflow.
+            old_top, old_end = old_bounds
+            top, end = self.bounds(line)
+            self.pos = top + (self.pos - old_top) * (end - top) / max(1, old_end - old_top)
         self.draw()
         if self.pending:
             GLib.source_remove(self.pending)
@@ -429,6 +446,54 @@ class Reader(Gtk.Application):
         self.save()
         self.panel.hide()
         return True
+
+    def ensure_layout(self):
+        if self.layout is not None:
+            return
+        v = self.settings
+        margin = v["margin"]
+        text = self.text()
+        self.layout = self.screen.create_pango_layout(text)
+        font = Pango.FontDescription(v["font"])
+        font.set_absolute_size(self.size.get_value() * Pango.SCALE)
+        self.layout.set_font_description(font)
+        self.layout.set_width(int((1024 - 2 * margin) * Pango.SCALE))
+        self.layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+        self.layout.set_alignment(getattr(Pango.Alignment, v["align"].upper()))
+        self.layout.set_spacing(int(v["spacing"] * Pango.SCALE))
+        pad = v["padding"]
+        y = max(pad + 5, min(600 - pad - 5, 6 * v["height"]))
+        self.limit = max(1, self.layout.get_pixel_size()[1] + y - self.size.get_value() * 0.6 - pad)
+        # Pango indices are UTF-8 bytes. Both editors address logical lines.
+        self.cues = []
+        offset = 0
+        for line, paragraph in enumerate(text.split("\n")):
+            if paragraph.strip():
+                top = self.layout.index_to_pos(offset).y / Pango.SCALE
+                self.cues.append((top, line))
+            offset += len(paragraph.encode("utf-8")) + 1
+
+    def cue(self):
+        self.ensure_layout()
+        if not self.cues:
+            return -1
+        index = bisect_right(self.cues, (self.pos, float("inf"))) - 1
+        return self.cues[max(0, index)][1]
+
+    def bounds(self, line):
+        for i, (top, number) in enumerate(self.cues):
+            if line == number:
+                end = self.cues[i+1][0] if i+1 < len(self.cues) else self.layout.get_pixel_size()[1]
+                return top, end
+
+    def seek(self, line):
+        self.ensure_layout()
+        for top, number in self.cues:
+            if number == line:
+                self.pos = top
+                self.draw()
+                self.save()
+                return
 
     def paint(self, widget, cr):
         v = self.settings
@@ -469,17 +534,8 @@ class Reader(Gtk.Application):
             cr.scale(-1, 1)
         margin, pad = v["margin"], v["padding"]
         y = max(pad + 5, min(600 - pad - 5, 6 * v["height"]))
-        if self.layout is None:
-            self.layout = self.screen.create_pango_layout(self.text())
-            font = Pango.FontDescription(v["font"])
-            font.set_absolute_size(self.size.get_value() * Pango.SCALE)
-            self.layout.set_font_description(font)
-            self.layout.set_width(int((1024 - 2 * margin) * Pango.SCALE))
-            self.layout.set_wrap(Pango.WrapMode.WORD_CHAR)
-            self.layout.set_alignment(getattr(Pango.Alignment, v["align"].upper()))
-            self.layout.set_spacing(int(v["spacing"] * Pango.SCALE))
+        self.ensure_layout()
         start = y - self.size.get_value() * 0.6
-        self.limit = max(1, self.layout.get_pixel_size()[1] + start - pad)
         self.pos = min(self.limit, self.pos)
         cr.rectangle(0, pad, 1024, 600 - 2 * pad)
         cr.clip()
@@ -515,6 +571,7 @@ class Reader(Gtk.Application):
         ):
             return True
         now = time.monotonic()
+        previous = self.cue()
         if now >= self.start_at and self.layout:
             self.pos += min(0.12, max(0, now - self.last)) * self.speed.get_value()
             if self.pos >= self.limit:
@@ -522,6 +579,8 @@ class Reader(Gtk.Application):
                     self.pos = 0
                 else:
                     self.pause()
+        if self.cue() != previous:
+            self.publish()
         self.last = now
         if now - self.checkpoint >= 5:
             self.checkpoint = now
@@ -534,6 +593,7 @@ class Reader(Gtk.Application):
             0, self.pos + (75 if event.direction == Gdk.ScrollDirection.DOWN else -75)
         )
         self.draw()
+        self.publish()
         return True
 
     def key(self, _, event):

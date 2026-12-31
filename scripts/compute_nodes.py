@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess as sp
 import sys
+import tempfile
 import threading
 import time
 
@@ -43,25 +44,169 @@ OPTIONS = [
 ]
 
 
-def profile():
-    data = json.loads(PROFILE.read_text())
-    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,15}", data["interface"]):
-        raise ValueError("Invalid interface")
-    ipaddress.IPv4Address(data["hub"])
-    if not isinstance(data["nodes"], dict) or not data["nodes"]:
-        raise ValueError("Add at least one SSH alias")
-    for alias, addr in data["nodes"].items():
+def validate_profile(data):
+    if not isinstance(data, dict) or not isinstance(data.get("interface"), str) or not re.fullmatch(
+        r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,14}", data["interface"]
+    ):
+        raise ValueError("Invalid WireGuard interface")
+    if not isinstance(data.get("nodes"), dict):
+        raise ValueError("Missing SSH node list")
+    for alias in data["nodes"]:
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}", alias):
             raise ValueError("Invalid SSH alias")
-        ipaddress.IPv4Address(addr)
+    for address in [data.get("hub"), *data["nodes"].values()]:
+        if not isinstance(address, str):
+            raise ValueError("Expected a tunnel IPv4 address")
+        ip = ipaddress.IPv4Address(address)
+        if ip.is_loopback or ip.is_unspecified or ip.is_multicast:
+            raise ValueError("Expected a tunnel IPv4 address")
     return data
+
+
+def save_profile(data, *, replace=False):
+    save_settings(PROFILE, validate_profile(data), replace=replace)
+
+
+def save_settings(path, data, *, replace=False):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            json.dump(data, f, indent=2)
+            f.flush()
+            if replace:
+                tmp.replace(path)
+            else:
+                os.link(tmp, path)  # Never overwrite a concurrent first-run setup.
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def interfaces():
+    rows = json.loads(sp.check_output(
+        ["ip", "-j", "link", "show", "type", "wireguard"], timeout=3
+    ))
+    return [r["ifname"] for r in rows if "UP" in r.get("flags", [])]
+
+
+def single_hub(interface):
+    routes = json.loads(sp.check_output(
+        ["ip", "-j", "-4", "route", "show", "dev", interface], timeout=3
+    ))
+    if len(routes) == 1 and not routes[0].get("gateway"):
+        net = ipaddress.IPv4Network(routes[0]["dst"])
+        if net.prefixlen == 32 and net.network_address.is_private:
+            return str(net.network_address)
+    return ""
+
+
+def discover():
+    # Only bootstrap automatically from our installed WireGuard helper.
+    # A generic VPN or a default route does not identify a management hub.
+    if not STATE.exists() or STATE.stat().st_uid != 0:
+        return None
+    state = json.loads(STATE.read_text())
+    interface = state.get("interface") if isinstance(state, dict) else None
+    if not interface or interface not in interfaces():
+        return None
+    hub = single_hub(interface)
+    if not hub:
+        return None
+    data = validate_profile(dict(interface=interface, hub=hub, nodes={}))
+    route(data)
+    return data
+
+
+def profile():
+    if not PROFILE.exists():
+        data = discover()
+        if not data:
+            raise ValueError("No dedicated WireGuard hub detected. Open Compute to connect.")
+        try:
+            save_profile(data)
+        except FileExistsError:
+            pass
+    return validate_profile(json.loads(PROFILE.read_text()))
+
+
+def local_info():
+    return f"{os.uname().nodename}   ·   {os.cpu_count()} CPU threads   ·   {os.sysconf('SC_PHYS_PAGES') * os.sysconf('SC_PAGE_SIZE') / 2**30:.1f} GiB RAM"
+
+
+def setup(reason):
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    import network_brand
+
+    dialog = Gtk.Dialog(title="LinuxUtilities • Compute")
+    network_brand.apply(dialog)
+    dialog.set_default_size(640, 360)
+    dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+    dialog.add_button("Detect again", Gtk.ResponseType.APPLY)
+    repair = PROFILE.exists()
+    connect = dialog.add_button("Back up and repair" if repair else "Connect hub", Gtk.ResponseType.OK)
+    body = dialog.get_content_area()
+    body.set_spacing(12)
+    body.set_border_width(20)
+    network_brand.header(body, "COMPUTE")
+    body.add(Gtk.Label(label="This computer   ·   " + local_info(), xalign=0))
+    body.add(Gtk.Label(label="Remote nodes are optional. Connect WireGuard, then select Detect again.", xalign=0))
+    interface = Gtk.ComboBoxText()
+    hub = Gtk.Entry(placeholder_text="WireGuard hub IPv4 address")
+    note = Gtk.Label(label=str(reason), xalign=0, wrap=True)
+    def detect(*_):
+        try:
+            hub.set_text(single_hub(interface.get_active_text()) if interface.get_active_text() else "")
+        except (ValueError, KeyError, OSError, sp.SubprocessError) as exc:
+            note.set_text(str(exc))
+    interface.connect("changed", detect)
+    for widget in (interface, hub, note):
+        body.add(widget)
+    dialog.show_all()
+    response = Gtk.ResponseType.APPLY
+    while True:
+        try:
+            if response == Gtk.ResponseType.APPLY:
+                interface.remove_all()
+                for name in interfaces():
+                    interface.append_text(name)
+                interface.set_active(0)
+                connect.set_sensitive(interface.get_active_text() is not None)
+                if not interface.get_active_text():
+                    note.set_text("No active WireGuard interfaces. Local tools are available offline.")
+            else:
+                data = validate_profile(dict(interface=interface.get_active_text(), hub=hub.get_text().strip(), nodes={}))
+                route(data)
+                if repair and PROFILE.exists():
+                    # Repair only after explicit confirmation and preserve the original.
+                    try:
+                        return_data = validate_profile(json.loads(PROFILE.read_text()))
+                    except ValueError:
+                        pass
+                    else:
+                        dialog.destroy()
+                        return return_data
+                    backup = PROFILE.with_suffix(f".backup-{time.time_ns()}.json")
+                    os.link(PROFILE, backup)
+                    save_profile(data, replace=True)
+                else:
+                    save_profile(data)
+                dialog.destroy()
+                return data
+        except (ValueError, KeyError, OSError, sp.SubprocessError) as exc:
+            note.set_text(str(exc))
+        response = dialog.run()
+        if response not in (Gtk.ResponseType.OK, Gtk.ResponseType.APPLY):
+            dialog.destroy()
+            return None
 
 
 def route(data):
     routes = json.loads(
         sp.check_output(["ip", "-j", "-4", "route", "get", data["hub"]], timeout=3)
     )
-    if routes[0].get("dev") != data["interface"]:
+    if not routes or routes[0].get("dev") != data["interface"]:
         raise ValueError("WireGuard route unavailable")
 
 
@@ -171,7 +316,7 @@ def gui(data):
     from vpn_devices import devices
 
     win = Gtk.Window(title="Antshiv Network • LinuxUtilities")
-    win.set_default_size(920, 820)
+    win.set_default_size(920, 700)
     import network_brand
 
     network_brand.apply(win)
@@ -227,6 +372,7 @@ def gui(data):
         ),
     )
     button(title, "Refresh", lambda: refresh())
+    label(root, "This computer   ·   " + local_info())
     link = label(root, status(data), "ready")
     modes = box(root)
 
@@ -318,6 +464,8 @@ def gui(data):
                     if alias in metrics:
                         display_metrics(alias, metrics[alias])
                 button(card, "Copy IP", lambda ip=addr: copy_ip(ip))
+                if not alias and not self_node:
+                    button(card, "Link SSH", lambda ip=addr: add_ssh(ip))
                 if alias and not self_node:
                     button(
                         card,
@@ -397,9 +545,10 @@ def gui(data):
     )
     row = box(root)
     picker = Gtk.ComboBoxText()
-    for alias in labels:
+    for alias in data["nodes"]:
         picker.append_text(alias)
-    picker.set_active(0)
+    if labels:
+        picker.set_active(0)
     row.add(picker)
 
     def port(text, value, low):
@@ -448,6 +597,56 @@ def gui(data):
     note = label(
         root, "Start a service on the node first. Closing this window stops the tunnel."
     )
+
+    def add_ssh(ip=None):
+        nonlocal layout, by_ip, configured
+        dialog = Gtk.Dialog(title="Link an existing SSH host", transient_for=win, modal=True)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Link host", Gtk.ResponseType.OK)
+        body = dialog.get_content_area()
+        body.set_border_width(18)
+        body.set_spacing(10)
+        alias = Gtk.Entry(placeholder_text="SSH alias or tunnel IPv4 address")
+        address = Gtk.Entry(text=ip or data["hub"], placeholder_text="Pinned tunnel IPv4 address")
+        body.add(Gtk.Label(label="Use an existing SSH host with a verified key. Linking enables periodic SSH checks."))
+        body.add(alias)
+        body.add(address)
+        if ip:
+            alias.set_text(ip)
+        error = Gtk.Label(xalign=0, wrap=True)
+        body.add(error)
+        dialog.show_all()
+        while dialog.run() == Gtk.ResponseType.OK:
+            name = alias.get_text().strip()
+            addr = address.get_text().strip()
+            try:
+                if name in data["nodes"] or addr in by_ip:
+                    raise ValueError("This name or address is already linked.")
+                updated = validate_profile(dict(data, nodes={**data["nodes"], name: addr}))
+                ssh(updated, name)  # Resolve and verify the route before saving.
+                if profile() != data:
+                    raise ValueError("Settings changed. Reopen Compute before linking.")
+                save_profile(updated, replace=True)
+            except (ValueError, OSError, sp.SubprocessError) as exc:
+                error.set_text(str(exc))
+                continue
+            data.update(updated)
+            by_ip[addr] = name
+            configured.append(dict(name=name, ip=addr))
+            picker.append_text(name)
+            if not tunnel:
+                picker.set_active(len(data["nodes"])-1)
+            toggle.set_sensitive(True)
+            layout = None
+            populate(configured, set())
+            refresh()
+            break
+        dialog.destroy()
+
+    button(modes, "Link SSH host", add_ssh)
+    toggle.set_sensitive(bool(data["nodes"]))
+    if not data["nodes"]:
+        note.set_text("Link an SSH host to enable terminal access and private tunnels.")
 
     def poll():
         if tunnel and tunnel.poll() is not None:
@@ -502,27 +701,22 @@ def main():
         if not HELPER.exists():
             parser.error("Install the WireGuard helper first")
         os.execvp("sudo", ["sudo", str(HELPER), args.action])
-    if not PROFILE.exists():
-        message = f"Create {PROFILE} with interface, hub and nodes. See the Control Center guide."
-        if args.action == "gui":
-            import gi
-
-            gi.require_version("Gtk", "3.0")
-            from gi.repository import Gtk
-
-            dialog = Gtk.MessageDialog(
-                message_type=Gtk.MessageType.INFO,
-                buttons=Gtk.ButtonsType.CLOSE,
-                text=message,
-            )
-            dialog.run()
-            dialog.destroy()
+    try:
+        data = profile()
+    except (ValueError, KeyError, OSError, sp.SubprocessError) as exc:
+        if args.action == "status":
+            print(local_info())
+            print(exc)
+            return 1
+        if args.action != "gui":
+            parser.error(str(exc))
+        data = setup(exc)
+        if not data:
             return
-        parser.error(message)
-    data = profile()
     if args.action == "gui":
         gui(data)
     elif args.action == "status":
+        print(local_info())
         print(status(data))
         with concurrent.futures.ThreadPoolExecutor(6) as pool:
             results = list(pool.map(lambda name: inspect(data, name), data["nodes"]))
