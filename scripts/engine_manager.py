@@ -240,6 +240,8 @@ def update(key):
 
 
 def panel(Gtk, GLib, win, terminal):
+    import native_engines
+
     scroll = Gtk.ScrolledWindow()
     scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
     root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9, margin=8)
@@ -330,9 +332,9 @@ def panel(Gtk, GLib, win, terminal):
 
     title = row("quick")
     label(title, "AI Engine Manager", "title")
-    root.refresh_models = lambda: refresh(False)
     bench = button(title, "Benchmark Whisper", lambda: refresh(True))
     bench.get_style_context().add_class("primary")
+    bench.set_sensitive(False)
     status = label(root, "Reading engine status…", "accent", False)
     device = label(root, "", expand=False)
     info = label(root, "", expand=False)
@@ -341,13 +343,17 @@ def panel(Gtk, GLib, win, terminal):
     groups.append_text("All capabilities")
     for name in dict.fromkeys(m.group for m in catalog.MODELS.values()):
         groups.append_text(name)
+    groups.append_text(native_engines.FILTER)
     groups.set_active(0)
     controls.add(groups)
     search = Gtk.SearchEntry(placeholder_text="Search models or tasks · Enter to open")
     controls.pack_start(search, True, True, 0)
     runnable = Gtk.CheckButton(label="Runnable only")
     controls.add(runnable)
+    native_note = label(root, "", "accent", False)
+    native_note.set_no_show_all(True)
     results = Gtk.ListBox()
+    workers = native_engines.Workers(Gtk, GLib, root, results, native_note, label, button)
     results.set_name("capabilities")
     results.set_activate_on_single_click(False)
     results.set_placeholder(Gtk.Label(label="No matching models"))
@@ -380,6 +386,13 @@ def panel(Gtk, GLib, win, terminal):
         items[key] = (desc, btn, rebuild, line)
 
     def visible(line):
+        if hasattr(line, "package"):
+            p = line.package
+            return (
+                (not groups.get_active() or groups.get_active_text() in ("ASR", native_engines.FILTER))
+                and search.get_text().strip().casefold() in f"Native ASR {p.title} {p.detail}".casefold()
+                and (not runnable.get_active() or p.usable)
+            )
         m = catalog.MODELS[line.key]
         return (
             (not groups.get_active() or groups.get_active_text() == m.group)
@@ -398,18 +411,26 @@ def panel(Gtk, GLib, win, terminal):
         (runnable, "toggled"),
     ):
         w.connect(event, lambda *_: results.invalidate_filter())
-    results.connect("row-activated", lambda _, line: action(line.key))
+
+    def activate(line):
+        if hasattr(line, "package"):
+            if line.verify.is_sensitive():
+                line.verify.clicked()
+        else:
+            action(line.key)
+
+    results.connect("row-activated", lambda _, line: activate(line))
 
     def first(*_):
         for line in results.get_children():
             if visible(line):
-                action(line.key)
+                activate(line)
                 break
 
     search.connect("activate", first)
     label(
         root,
-        "Enter runs a local sample or opens details. Preview models have no installer. Super + V opens dictation.",
+        "Enter verifies native ASR packages or opens catalog items. Super + V opens dictation.",
         expand=False,
     )
 
@@ -417,6 +438,10 @@ def panel(Gtk, GLib, win, terminal):
         nonlocal running
         running = False
         if not data:
+            if not current:
+                for desc, btn, _, _ in items.values():
+                    desc.set_text("Unavailable")
+                    btn.set_label("Check failed")
             status.set_text(error)
             return False
         status.set_text(
@@ -525,7 +550,12 @@ def panel(Gtk, GLib, win, terminal):
 
         threading.Thread(target=worker, daemon=True).start()
 
-    root.connect("map", lambda *_: refresh(False))
+    def refresh_all(*_):
+        workers.refresh()
+        refresh(False)
+
+    root.refresh_models = refresh_all
+    root.connect("map", refresh_all)
     return root
 
 

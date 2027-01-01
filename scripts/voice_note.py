@@ -297,6 +297,7 @@ def main() -> int:
     parser.add_argument("--copy-note", action="store_true")
     parser.add_argument("--server-model")
     parser.add_argument("--server-port", type=int, help="Use CKE on a local port or SSH forward")
+    parser.add_argument("--native-asr", help="Active local native worker for a short WAV or overlay note")
     parser.add_argument("--overlay-model", choices=["", "b", *MODELS, *voice_models.KEYS], default="", help=argparse.SUPPRESS)
     parser.add_argument("--overlay-record", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -308,6 +309,11 @@ def main() -> int:
             parser.error("The overlay recorder cannot send to a pane")
         args.local_model = voice_models.KEYS.get(args.overlay_model)
         args.live = args.overlay_model != "b"
+    if args.native_asr is not None:
+        if (not args.native_asr or not (args.overlay_record or args.audio_file) or args.overlay_model
+                or args.server_port or args.send_file or args.narrate or args.local_model):
+            parser.error("--native-asr requires a WAV or the overlay and no other model")
+        args.live = False
     if args.local_model and (args.server_port or args.audio_file or args.send_file or args.narrate
                              or not voice_models.ready(args.local_model)):
         parser.error("Choose an installed local model for live recording")
@@ -462,7 +468,12 @@ def main() -> int:
                 if live:
                     live.close()
         print(f"Saved audio: {audio}", flush=True)
-        if live_text and not (server or remote_model):
+        if args.native_asr:
+            import voice_native
+            raw, label, revision = voice_native.transcribe(args.native_asr, audio)
+            transcript = raw if args.verbatim else technical_dictation(raw)
+            atomic(report, {"decoder": {"transcript_text": raw}, "native_manifest_sha256": revision})
+        elif live_text and not (server or remote_model):
             transcript = local_final(audio, report, args.cke, args.run_dir, live_text,
                                      verbatim=args.verbatim)
         elif live_text:
@@ -478,8 +489,8 @@ def main() -> int:
                 print("Ryzen result unavailable. Falling back to local Whisper.", flush=True)
             print("Transcribing the full recording with CKE Whisper. No agent is contacted.", flush=True)
             transcript = transcribe(audio, report, args.cke, DEFAULT_MODEL, args.run_dir, verbatim=args.verbatim)
-        requested = label if server else MODELS.get(remote_model, "Whisper Base")
-        actual = requested if live_text else "Whisper Base"
+        requested = label if server or args.native_asr else MODELS.get(remote_model, "Whisper Base")
+        actual = requested if live_text or args.native_asr else "Whisper Base"
         elapsed = round(time.monotonic() - stopped, 2)
         retry = report.with_suffix(".retry.json")
         recovered = not live_text and retry.is_file()
@@ -528,7 +539,7 @@ def main() -> int:
                 offer_copy(transcript)
                 return 1
         return 0
-    except (VoiceError, DeliveryError, dbus.DBusException, OSError, ValueError, subprocess.SubprocessError) as exc:
+    except (VoiceError, DeliveryError, dbus.DBusException, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         print(f"Voice note failed: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

@@ -302,13 +302,16 @@ def box(c, x, y, w, h, r):
 
 
 def asr_choices():
-    return [(key, name, mode) for key, name, mode in choices(True) if key != "n"]
+    import voice_native
+    rows = [row for row in choices(True) if row[0] != "n"]
+    rows[1:1] = voice_native.selection()
+    return rows
 
 
 def model_label(row):
     key, name, mode = row
     location = "Ryzen SSH" if key in MODELS else "Local"
-    return f"{name}  ·  {location}" + (" batch" if key == "b" else "")
+    return f"{name}  ·  {location}" + (" batch" if mode == "Batch" else "")
 
 
 def paint(c, label, status, phrase, action, bars, panel):
@@ -380,15 +383,16 @@ def paint(c, label, status, phrase, action, bars, panel):
                 box(c, 28, y - 4, 704, 32, 9)
                 c.set_source_rgba(0.22, 0.78, 0.96, 0.19)
                 c.fill()
-            text(43, y, key.upper() or "W", 16, 34, True)
+            text(43, y, "A" if key.startswith("native:") else key.upper() or "W", 16, 34, True)
             text(90, y, name, 17, 380, selected)
             text(464, y, "Ryzen  /  SSH" if key in MODELS else "Local CPU", 16, 155, muted=True)
-            text(627, y, "Batch" if key == "b" else "Live", 16, 92)
+            text(627, y, "Batch" if mode == "Batch" else "Live", 16, 92)
         remote = panel.models[panel.choice][0] in MODELS
         text(
             35,
             298,
-            "New audio goes to Ryzen over SSH." if remote else "New audio stays on this computer.",
+            "Short English notes only. Audio stays on this computer." if panel.models[panel.choice][0].startswith("native:")
+            else "New audio goes to Ryzen over SSH." if remote else "New audio stays on this computer.",
             16,
             690,
         )
@@ -667,8 +671,8 @@ class Overlay:
             sys.executable,
             str(HERE / "voice_note.py"),
             "--overlay-record",
-            "--overlay-model",
-            self.models[self.model][0],
+            "--native-asr" if self.models[self.model][0].startswith("native:") else "--overlay-model",
+            self.models[self.model][0].removeprefix("native:"),
             "--allow-default-mic",
             "--name",
             stem,
@@ -731,7 +735,7 @@ class Overlay:
                 self.choice = (self.choice + (-1 if key == Gdk.KEY_Up else 1)) % len(self.models)
             elif pressed:
                 for i, row in enumerate(self.models):
-                    if chr(Gdk.keyval_to_unicode(key)).lower() == (row[0] or "w"):
+                    if chr(Gdk.keyval_to_unicode(key)).lower() == ("a" if row[0].startswith("native:") else row[0] or "w"):
                         self.choice = i
             self.card.queue_draw()
             return True

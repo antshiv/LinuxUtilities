@@ -420,6 +420,7 @@ def gui(tab):
             for p in [Path.home() / ".local/share/flatpak", Path("/var/lib/flatpak")]
         ):
             launch(line, "StreamController", ["flatpak", "run", app])
+            launch(line, "XL key guide", [str(ROOT / "linuxutilities"), "deck", "show"])
         else:
             link(
                 line,
