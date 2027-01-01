@@ -24,7 +24,7 @@ Priority: optional
 Maintainer: Antshiv Robotics <124465119+antshiv@users.noreply.github.com>
 Homepage: https://antshiv.github.io/LinuxUtilities/portable.html
 Depends: bash, python3 (>= 3.11), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, librsvg2-common, libfontconfig1, git, ca-certificates, openssh-client, iproute2, python3-venv, build-essential
-Recommends: x-terminal-emulator, python3-numpy, python3-pil, python3-qrcode, wireguard-tools, v4l-utils, wl-clipboard, xclip
+Recommends: x-terminal-emulator, python3-numpy, python3-pil, python3-qrcode, wireguard-tools, nftables, v4l-utils, wl-clipboard, xclip
 Suggests: gir1.2-gtksource-4, pipewire-bin, wireplumber, tesseract-ocr, espeak-ng
 Description: LinuxUtilities portable AI, notes and compute desktop
  Launch LinuxUtilities from Applications to set up local models,

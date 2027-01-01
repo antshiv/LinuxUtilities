@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.request import build_opener, ProxyHandler
+from urllib.request import build_opener, ProxyHandler, HTTPRedirectHandler
 from compute_nodes import PROFILE, profile, ssh, terminal, route, save_settings, setup
 from vpn_directory import NAME
 
@@ -22,16 +22,55 @@ def url(d):
     return f"http://{d['hub']}:8787"
 
 
-def devices(d):
-    route(d)
-    with build_opener(ProxyHandler({})).open(url(d) + "/devices.json", timeout=4) as r:
-        inventory = json.load(r)
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        raise ValueError("The VPN directory must not redirect")
+
+
+def checked_inventory(d, inventory):
+    if not isinstance(inventory, dict) or type(inventory.get("updated")) is not int:
+        raise ValueError("Invalid VPN directory timestamp")
     if abs(time.time() - inventory["updated"]) > 100:
         raise ValueError("Expired inventory")
-    return inventory["devices"]
+    rows = inventory.get("devices")
+    if not isinstance(rows, list):
+        raise ValueError("Invalid VPN directory")
+    names, addresses, hubs = set(), set(), []
+    for row in rows:
+        if (not isinstance(row, dict) or not isinstance(row.get("name"), str)
+                or not re.fullmatch(NAME, row["name"]) or not isinstance(row.get("ip"), str)
+                or row.get("role") not in ("peer", "hub") or type(row.get("seen")) is not int):
+            raise ValueError("Invalid VPN device")
+        ip = ipaddress.IPv4Address(row["ip"])
+        name = row["name"].lower()
+        if (not ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified
+                or name in names or ip in addresses):
+            raise ValueError("Duplicate or invalid VPN identity")
+        names.add(name)
+        addresses.add(ip)
+        if row["role"] == "hub":
+            hubs.append(row["ip"])
+    if hubs != [d["hub"]]:
+        raise ValueError("Directory does not identify this hub")
+    return rows
+
+
+def devices(d):
+    if d.get("local_hub"):
+        from vpn_directory import SNAP
+        if SNAP.stat().st_uid != 0:
+            raise ValueError("Untrusted hub snapshot")
+        return checked_inventory(d, json.loads(SNAP.read_text()))
+    route(d)
+    with build_opener(ProxyHandler({}), NoRedirect()).open(url(d) + "/devices.json", timeout=4) as r:
+        inventory = json.loads(r.read(1024 * 1024))
+    return checked_inventory(d, inventory)
 
 
 def admin(d, *args):
+    if d.get("local_hub"):
+        subprocess.run(["sudo", ADMIN, *args], check=True)
+        return
     hub = next((name for name, ip in d["nodes"].items() if ip == d["hub"]), None)
     if not hub:
         raise ValueError("Open Compute and link the hub SSH host first.")
@@ -50,7 +89,11 @@ def enrollment_values(d, cfg):
     port = int(cfg["port"])
     if not 1 <= port <= 65535:
         raise ValueError("Invalid port")
-    endpoints = [str(ipaddress.IPv4Address(cfg[k])) for k in ("vpn", "lan")]
+    from wireguard_link import public_endpoint
+    if cfg["vpn"]:
+        public_endpoint(cfg["vpn"])
+    lan = str(ipaddress.IPv4Address(cfg["lan"]))
+    endpoints = [cfg["vpn"] or lan, lan]
     if len(base64.b64decode(pub, validate=True)) != 32:
         raise ValueError("Expected the WireGuard hub public key")
     return net, pub, port, endpoints
@@ -79,9 +122,12 @@ def enrollment_setup(win, data):
     try:
         while dialog.run() == Gtk.ResponseType.OK:
             cfg = {k: w.get_text().strip() for k, w in entries.items()}
+            cfg["interface"] = data["interface"]
             try:
                 enrollment_values(data, cfg)
                 cfg["port"] = int(cfg["port"])
+                from network_setup import settings
+                settings(cfg)
                 save_settings(path, cfg)
                 return True
             except (ValueError, OSError) as exc:
@@ -123,6 +169,9 @@ def enroll(d, name):
     image = Gtk.Image()
     box.add(image)
     lan = Gtk.CheckButton(label="Home Wi-Fi endpoint (use one profile at a time)")
+    if not cfg["vpn"]:
+        lan.set_active(True)
+        lan.set_sensitive(False)
     box.add(lan)
 
     def show(*_):
@@ -201,7 +250,7 @@ def manage(d):
                 "Enter a device name with letters, digits, dashes or underscores."
             )
             return
-        if d["hub"] not in d["nodes"].values():
+        if not d.get("local_hub") and d["hub"] not in d["nodes"].values():
             note.set_text("Link the hub SSH host in Compute before adding a device.")
             return
         if not PROFILE.with_name("enrollment.json").exists() and not enrollment_setup(win, d):

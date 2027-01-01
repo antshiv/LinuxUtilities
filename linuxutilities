@@ -69,7 +69,14 @@ case ${1:-} in
             status|benchmark) exec /usr/bin/python3 "$root/scripts/engine_manager.py" "$2" ;;
             *) echo "Usage: linuxutilities engines [status|benchmark|run MODEL]" >&2; exit 2 ;;
         esac ;;
-    network|wireguard) if (( $# == 1 )); then exec /usr/bin/python3 "$root/scripts/compute_nodes.py" network; fi ;&
+    peer) shift; exec /usr/bin/python3 "$root/scripts/peer_access.py" "$@" ;;
+    network|wireguard)
+        case ${2:-} in
+            "") exec /usr/bin/python3 "$root/scripts/compute_nodes.py" network ;;
+            new|existing|join|request|approve|leave)
+                shift; exec /usr/bin/python3 "$root/scripts/network_setup.py" "$@" ;;
+            manage) exec /usr/bin/python3 "$root/scripts/vpn_devices.py" ;;
+        esac ;&
     compute) shift; exec /usr/bin/python3 "$root/scripts/compute_nodes.py" "$@" ;;
     i) shift; exec "$root/scripts/i" "$@" ;;
     atem)
@@ -89,6 +96,6 @@ case ${1:-} in
     notes) shift; exec /usr/bin/python3 "$root/scripts/day_notes.py" "$@" ;;
     hands-free) exec /usr/bin/python3 "$root/scripts/voice_desktop.py" --hands-free ;;
     doctor) exec /usr/bin/python3 "$root/scripts/voice_overlay.py" doctor ;;
-    -h|--help) echo 'Usage: linuxutilities [asr --help | portable | setup | update | api [get|post|serve] | mouse | clock | gitea | forge [register|add|install|sync|status] | folders [init] | timezone [check|update] [--zone REGION] | i [--history] | hardware [--status] | embedded | atem [install|usb [setup|deck|status|audio|preview-N|cut|auto]] | web | camera | displays | prompter [edit|toggle|play|reset] | breaks [status|settings|start|test|rest|restart] | lab | engines [status|benchmark|run MODEL] | compute [snapshot [NODE]] | network | install android | android-qr | devices | wireguard [setup|status|sync|auto|lan|vpn|off|ssh NODE|tunnel NODE] | center [--comfort | --rest | --breaks | --speak] | doctor | notes [YYYY-MM-DD] | hands-free | --panel defaults|calendar|printers|layout|shortcuts]'; exit ;;
+    -h|--help) echo 'Usage: linuxutilities [asr --help | portable | setup | update | api [get|post|serve] | mouse | clock | gitea | forge [register|add|install|sync|status] | folders [init] | timezone [check|update] [--zone REGION] | i [--history] | hardware [--status] | embedded | atem [install|usb [setup|deck|status|audio|preview-N|cut|auto]] | web | camera | displays | prompter [edit|toggle|play|reset] | breaks [status|settings|start|test|rest|restart] | lab | engines [status|benchmark|run MODEL] | compute [snapshot [NODE]] | network [new|join|existing|request|approve|manage|leave] | peer [status|enable|open|revoke|ssh|sftp] | install android | android-qr | devices | wireguard [setup|status|sync|auto|lan|vpn|off|ssh NODE|tunnel NODE] | center [--comfort | --rest | --breaks | --speak] | doctor | notes [YYYY-MM-DD] | hands-free | --panel defaults|calendar|printers|layout|shortcuts]'; exit ;;
 esac
 exec "$root/build/bin/linux_control_center" "$root" "$@"

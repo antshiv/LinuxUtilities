@@ -42,14 +42,47 @@ def run(*args):
     return sp.check_output(args, text=True, timeout=25).strip()
 
 
+def public_endpoint(value):
+    """Validate literals or an ASCII DNS name without doing DNS at import time."""
+    if not isinstance(value, str):
+        raise ValueError("Expected a public IPv4 address or DNS name")
+    try:
+        ip = ipaddress.IPv4Address(value)
+    except ipaddress.AddressValueError:
+        labels = value.split(".")
+        if (len(value) > 253 or len(labels) < 2 or not re.fullmatch(r"[a-zA-Z]{2,63}", labels[-1])
+                or any(not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+                       for label in labels)):
+            raise ValueError("Use a public IPv4 address or a DNS name without a port")
+        return None
+    if not ip.is_global or ip.is_multicast:
+        raise ValueError("Expected a public IPv4 address")
+    return str(ip)
+
+
+def resolve_public(value):
+    literal = public_endpoint(value)
+    if literal:
+        return literal
+    for row in socket.getaddrinfo(value + ".", None, socket.AF_INET, socket.SOCK_DGRAM):
+        ip = ipaddress.IPv4Address(row[4][0])
+        if ip.is_global and not ip.is_multicast:
+            return str(ip)
+    raise ValueError("No public IPv4 address for the VPN endpoint")
+
+
 def validate(c):
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,14}", c["interface"]):
         raise ValueError("Invalid interface")
-    for key in ("lan", "vpn", "hub"):
+    if c["vpn"] != "":
+        public_endpoint(c["vpn"])
+    elif c["mode"] == "vpn":
+        raise ValueError("This network is LAN-only")
+    for key in ("lan", "hub"):
         ip = ipaddress.IPv4Address(c[key])
         if ip.is_multicast or ip.is_loopback or ip.is_unspecified or ip.is_link_local:
             raise ValueError("Invalid endpoint")
-        if (key == "vpn") != ip.is_global:
+        if ip.is_global:
             raise ValueError(
                 "Expected private LAN and tunnel addresses and a public VPN endpoint"
             )
@@ -141,7 +174,9 @@ def switch(c, health=None):
         raise ValueError("Expected one pinned management route")
     if "dev " + dev + " " not in run("ip", "-4", "route", "get", c["hub"]) + " ":
         raise ValueError("WireGuard route missing")
-    endpoints = {k: f"{c[k]}:{c['port']}" for k in ("lan", "vpn")}
+    endpoints = {"lan": f"{c['lan']}:{c['port']}"}
+    if c["vpn"] and public_endpoint(c["vpn"]):
+        endpoints["vpn"] = f"{c['vpn']}:{c['port']}"
     old = run("wg", "show", dev, "endpoints").split()[1]
     current = next((k for k, v in endpoints.items() if v == old), None)
     route = json.loads(run("ip", "-j", "-4", "route", "get", c["lan"]))[0]
@@ -170,12 +205,23 @@ def switch(c, health=None):
             changed = True
     if c["mode"] == "auto" and changed:
         current = None
-    for key in choices(c["mode"], local, current):
+    probe_name = "directory" if c.get("directory_probe") else "SSH"
+    if health is not None and c.get("directory_probe"):
+        health["directory_probe"] = True
+    candidates = choices(c["mode"], local, current) if c["vpn"] else ["lan"]
+    for key in candidates:
+        if key == "vpn" and key not in endpoints:
+            try:
+                endpoints[key] = f"{resolve_public(c['vpn'])}:{c['port']}"
+            except (OSError, ValueError):
+                continue
+            if old == endpoints[key] and not changed:
+                current = key
         # Reapply after a failed check even when roaming kept the same IP.
         if key != current or previous.get("failures", 0):
             run("wg", "set", dev, "peer", peer, "endpoint", endpoints[key])
         for attempt in range(2):
-            if reachable(c):
+            if (reachable(c, 8787) if c.get("directory_probe") else reachable(c)):
                 if health is not None:
                     health.update(failures=0, handshake=handshake(c))
                     health.pop("directory", None)
@@ -197,13 +243,13 @@ def switch(c, health=None):
                     continue
                 health["endpoint"] = key
                 raise RuntimeError(
-                    "Recent WireGuard handshake but hub SSH did not respond"
+                    f"Recent WireGuard handshake but hub {probe_name} did not respond"
                 )
     if health is not None and "directory" not in health:
         health["directory"] = False
     if old != "(none)":
         run("wg", "set", dev, "peer", peer, "endpoint", old)
-    raise RuntimeError("Hub SSH unreachable. Previous endpoint restored.")
+    raise RuntimeError(f"Hub {probe_name} unreachable. Previous endpoint restored.")
 
 
 def install(c):
@@ -273,6 +319,7 @@ def main():
                 parser.error("Reconnect the managed interface before upgrading")
             install(c)
         if args.action in MODES:
+            validate(dict(c, mode=args.action))
             if (args.action == "off") != (c["mode"] == "off"):
                 run(
                     "systemctl",
@@ -291,7 +338,7 @@ def main():
             result["link"] = switch(c, result)
             print("WireGuard", result["link"])
         except RuntimeError as exc:
-            if args.action not in ("check", "upgrade") or "handshake" not in result:
+            if args.action not in ("check", "upgrade", "install") or "handshake" not in result:
                 raise
             print(str(exc), "Retrying automatically.")
         finally:

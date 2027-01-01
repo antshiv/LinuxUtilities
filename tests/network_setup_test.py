@@ -89,7 +89,7 @@ class Pairing(unittest.TestCase):
                 inv["nodes"] = {"untrusted": "10.20.0.2"}
                 setup.save(path, inv)
                 setup.join(path)
-                self.assertEqual(setup.read(profile), dict(DATA, nodes={}))
+                self.assertEqual(setup.read(profile), dict(DATA, nodes={}, managed="client"))
                 self.assertEqual(conf.stat().st_mode & 0o777, 0o600)
                 self.assertIn("AllowedIPs = 10.20.0.1/32", conf.read_text())
                 self.assertFalse(key.exists())
