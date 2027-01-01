@@ -86,9 +86,17 @@ def check(name, port, case, max_wer):
                                        cwd=worker.parent, timeout=240).splitlines()
     cli = native("--audio", clip)
     repl = native("--repl", lines=f"{clip}\n{clip}\n/exit\n")
+    if http["family"] == "whisper" and cli and not cli[0].lstrip().startswith("{"):
+        # Generated Whisper prints a plain transcript and timing diagnostics.
+        cli = [cli[0]]
+        repl = [line.removeprefix("Audio> ") for line in repl
+                if line.startswith("Audio> ") and line.strip() != "Audio>"]
+    else:
+        cli = [json.loads(line)["text"] for line in cli]
+        repl = [json.loads(line)["text"] for line in repl]
     if len(cli) != 1 or len(repl) != 2 or repeat["text"] != first["text"]:
         raise RuntimeError("unexpected response count or state leak")
-    if any(json.loads(line)["text"] != first["text"] for line in cli + repl):
+    if any(line != first["text"] for line in cli + repl):
         raise RuntimeError("CLI, REPL and HTTP differ")
     wer = errors(case["reference"], first["text"])
     print(json.dumps(dict(model=name, fixture=case["id"], wer=wer, startup_s=startup,
