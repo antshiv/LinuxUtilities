@@ -63,6 +63,18 @@ PY
         python version/v8/scripts/audit_dsl_policy_v8.py
         python -m pytest -q tests/test_v8_dsl_policy.py tests/test_v8_dsl_family_neutrality.py             tests/test_v8_circuit_interface_validation.py tests/test_v8_provider_consumer_gate.py
         ;;
+    native-server)
+        export PYTHONPATH=/data/cke/merge2025r/usr/share/cke-server-tests
+        python version/v8/scripts/build_serving_coverage_inventory_v8.py --check
+        policy=server/tests/native_launch_policy.py
+        revision=$base
+        if ! git cat-file -e "$base:$policy" 2>/dev/null; then revision=HEAD; fi
+        git show "$revision:$policy" >/tmp/launch-policy.py
+        python -I -S /tmp/launch-policy.py "$base" HEAD
+        make -j3 ck-host-v8 CK_HOST_CFLAGS="-I/usr/include" CK_HOST_LIBS="-lmicrohttpd -ljson-c"
+        test -x build/ck-host-v8
+        python -m pytest -q server/tests/test_native_responses.py server/tests/test_python_server_freeze.py server/tests/test_serving_boundaries.py
+        ;;
     gradients)
         python version/v8/scripts/build_training_capability_ledger_v8.py --check
         python -m pytest -q tests/test_v8_training_workflow.py tests/test_v8_training_capability_ledger.py

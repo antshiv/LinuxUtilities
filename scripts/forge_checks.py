@@ -10,9 +10,16 @@ import time
 JOBS = ("boundary", "phase-delta", "providers", "compiler", "gradients")
 
 
+SERVER_STAGE = "staging/native-server"
+
+
+def jobs_for(pr):
+    return JOBS + ("native-server",) if pr["base"]["ref"] == SERVER_STAGE else JOBS
+
+
 def eligible(pr, repo, owner):
     head = pr["head"]
-    return (pr["user"]["login"] == owner and pr["base"]["ref"] == "main"
+    return (pr["user"]["login"] == owner and pr["base"]["ref"] in ("main", SERVER_STAGE)
             and (head.get("repo") or {}).get("full_name") == repo
             and re.fullmatch(r"lab/[A-Za-z0-9._/-]+", head["ref"])
             and all(re.fullmatch("[a-f0-9]{40}", pr[k]["sha"]) for k in ("base", "head")))
@@ -40,7 +47,7 @@ def main():
         if not eligible(pr, repo, "antshiv"):
             continue
         base, head = (pr[k]["sha"] for k in ("base", "head"))
-        for job in JOBS:
+        for job in jobs_for(pr):
             key = identity(pr, job, policy)
             done = results / (key + ".json")
             if done.exists():
