@@ -11,6 +11,7 @@ DEFAULT_DEST_DIR="Screenshots"
 SCREENSHOT_PATTERN="Screenshot*.png"
 PHONE_PATTERN="PXL_*.jp*g"
 COPY_SHOTS=0
+DOWNLOADS_ONLY=0
 HISTORY_LIMIT=5
 RECENT_PROMPT_LIMIT=20
 
@@ -32,10 +33,11 @@ Default behavior (no options):
 
 Options:
   --copy                 Copy screenshots instead of moving them. Skip identical imports.
+  --downloads            Copy Downloads screenshots and include existing matches in the prompt.
   --photo, --pxl [dest]  Import new phone photos (PXL_*.jpg) to ~/Pictures/Phone
                          [dest] can be a folder path or '.' for current directory.
   --clean                Delete all .png files in ./Screenshots after confirmation.
-  --history, -l          List the 5 most recently imported screenshots.
+  --history, -l          List the 5 most recent screenshots, newest first.
   --help, -h             Show this help.
 EOF
 }
@@ -176,39 +178,31 @@ unique_target_path() {
     local dest_dir="$1"
     local filename="$2"
     local candidate="$dest_dir/$filename"
-    local base ext idx
-
-    if [[ ! -e "$candidate" && ! -L "$candidate" ]]; then
-        printf '%s\n' "$candidate"
-        return 0
-    fi
-
-    if (( COPY_SHOTS )) && [[ -f "$candidate" ]] && cmp -s -- "$candidate" "$3"; then
-        return 0
-    fi
-    base="${filename%.*}"
-    ext="${filename##*.}"
-    if [[ "$base" == "$filename" ]]; then
-        ext=""
-    fi
-
-    idx=1
-    while true; do
-        if [[ -n "$ext" ]]; then
-            candidate="$dest_dir/${base}_$idx.$ext"
-        else
-            candidate="$dest_dir/${base}_$idx"
-        fi
-        if [[ ! -e "$candidate" && ! -L "$candidate" ]]; then
+    local base="${filename%.*}" ext="${filename##*.}" idx=1
+    while [[ -e "$candidate" || -L "$candidate" ]]; do
+        if (( COPY_SHOTS )) && [[ ! -L "$candidate" && -f "$candidate" ]] &&
+            cmp -s -- "$candidate" "$3"; then
             printf '%s\n' "$candidate"
-            return 0
+            return 1
         fi
-        if (( COPY_SHOTS )) && [[ -f "$candidate" ]] && cmp -s -- "$candidate" "$3"; then
-            return 0
-        fi
+        candidate="$dest_dir/${base}_$idx.$ext"
         idx=$((idx + 1))
     done
+    printf '%s\n' "$candidate"
 }
+
+# Publish only complete copies. A concurrent import must never overwrite a file.
+copy_screenshot() (
+    local source=$1 target=$2 tmp
+    tmp=$(mktemp -- "${target%/*}/.import.XXXXXXXX") || exit 1
+    trap 'rm -f -- "$tmp"' EXIT
+    cp --preserve=timestamps -- "$source" "$tmp" || exit 1
+    if [[ ! -s "$tmp" ]] || ! cmp -s -- "$source" "$tmp"; then
+        echo "Screenshot changed while copying. Run i again: $source" >&2
+        exit 1
+    fi
+    ln -T -- "$tmp" "$target" || exit 1
+)
 
 list_recent_pngs() {
     local dir="$1"
@@ -218,10 +212,34 @@ list_recent_pngs() {
         return 0
     fi
 
-    find "$dir" -maxdepth 1 -type f -name "*.png" -printf '%T@ %f\n' \
-        | sort -nr \
-        | head -n "$limit" \
-        | cut -d' ' -f2-
+    # Older imports inherited copy times. Prefer Firefox and Flameshot capture times.
+    python3 - "$dir" "$limit" <<'PYTHON'
+from datetime import datetime
+import os
+import re
+import sys
+
+stamp = re.compile(r"^screenshot[ _-]+(\d{4}-\d{2}-\d{2})(?: at |[ _])(\d{2}[-:]\d{2}[-:]\d{2})(?!\d)", re.I)
+rows = []
+with os.scandir(sys.argv[1]) as entries:
+    for item in entries:
+        if not item.name.lower().endswith(".png") or not item.is_file(follow_symlinks=False):
+            continue
+        try:
+            modified = item.stat(follow_symlinks=False).st_mtime
+        except FileNotFoundError:
+            continue
+        captured = modified
+        match = stamp.match(item.name)
+        if match:
+            try:
+                captured = datetime.fromisoformat(match[1] + "T" + match[2].replace("-", ":")).timestamp()
+            except (ValueError, OverflowError, OSError):
+                pass
+        rows.append((captured, modified, item.name))
+for _, _, name in sorted(rows, reverse=True)[:int(sys.argv[2])]:
+    sys.stdout.buffer.write(os.fsencode(name) + b"\0")
+PYTHON
 }
 
 import_matching_files() {
@@ -230,7 +248,9 @@ import_matching_files() {
     local mode_name="$3"
     shift 3
     local source_dirs=("$@")
-    local imported_count=0
+    local imported_count=0 existing_count=0
+    local entry
+    local -A reported=()
     local prompt_body=""
     local abs_dest_dir abs_source_dir source_dir file_path file_name target_path target_name
     local seen
@@ -240,7 +260,7 @@ import_matching_files() {
     abs_dest_dir="$(abs_path "$dest_dir")"
 
     echo "Mode: $mode_name"
-    echo "Destination: $dest_dir"
+    echo "Destination: $abs_dest_dir"
     for source_dir in "${source_dirs[@]}"; do
         [[ -d "$source_dir" ]] || continue
         abs_source_dir="$(abs_path "$source_dir")"
@@ -265,31 +285,51 @@ import_matching_files() {
         echo "  - $source_dir"
     done
     echo "Pattern: $pattern"
+    local match=-name
+    if (( COPY_SHOTS )); then match=-iname; fi
 
-    for source_dir in "${active_sources[@]}"; do
-        while IFS= read -r -d '' file_path; do
-            file_name="$(basename "$file_path")"
-            target_path="$(unique_target_path "$dest_dir" "$file_name" "$file_path")"
-            [[ -n "$target_path" ]] || continue
-            target_name="$(basename "$target_path")"
-
-            if (( COPY_SHOTS )); then
-                cp --update=none -- "$file_path" "$target_path" || exit 1
-            else
-                mv -- "$file_path" "$target_path" || exit 1
+    # Sort before copying so collision suffixes and prompt paths follow source time.
+    while IFS= read -r -d '' entry; do
+        file_path="${entry#* }"
+        if (( COPY_SHOTS )) && [[ ! -s "$file_path" ]]; then
+            echo "Skipping empty screenshot: $file_path" >&2
+            continue
+        fi
+        file_name="${file_path##*/}"
+        if ! target_path="$(unique_target_path "$dest_dir" "$file_name" "$file_path")"; then
+            [[ -z "${reported[$target_path]+yes}" ]] || continue
+            reported[$target_path]=1
+            echo "Already copied: $abs_dest_dir/${target_path##*/}"
+            existing_count=$((existing_count + 1))
+            if (( DOWNLOADS_ONLY )); then
+                prompt_body+=$'\n'" @$abs_dest_dir/${target_path##*/}"
             fi
-            prompt_body+=$'\n'" @$abs_dest_dir/$target_name"
-            imported_count=$((imported_count + 1))
-        done < <(find "$source_dir" -maxdepth 1 -type f -name "$pattern" -print0)
-    done
+            continue
+        fi
+        target_name="${target_path##*/}"
+        if (( COPY_SHOTS )); then
+            copy_screenshot "$file_path" "$target_path" || exit 1
+            reported[$target_path]=1
+        else
+            mv -- "$file_path" "$target_path" || exit 1
+        fi
+        prompt_body+=$'\n'" @$abs_dest_dir/$target_name"
+        imported_count=$((imported_count + 1))
+    done < <(
+        if (( ${#active_sources[@]} )); then
+            find "${active_sources[@]}" -maxdepth 1 -type f "$match" "$pattern" -printf '%T@ %p\0' | LC_ALL=C sort -zsn
+        fi
+    )
 
-    if (( imported_count > 0 )); then
+    if (( existing_count )); then echo "Skipped $existing_count identical file(s)."; fi
+    if [[ -n "$prompt_body" ]]; then
         echo "Imported $imported_count file(s)."
         output_prompt "$prompt_body"
         return 0
     fi
 
     echo "No new files found."
+    if (( existing_count )); then echo "Use i --downloads to copy Downloads paths to the clipboard again."; fi
     return 1
 }
 
@@ -300,7 +340,7 @@ prompt_from_recent_screenshots() {
     local -a recent_files
 
     abs_dest_dir="$(abs_path "$dest_dir")"
-    mapfile -t recent_files < <(list_recent_pngs "$dest_dir" "$RECENT_PROMPT_LIMIT")
+    mapfile -d '' -t recent_files < <(list_recent_pngs "$dest_dir" "$RECENT_PROMPT_LIMIT")
 
     if (( ${#recent_files[@]} == 0 )); then
         echo "No existing screenshots found in $dest_dir."
@@ -308,7 +348,7 @@ prompt_from_recent_screenshots() {
     fi
 
     echo
-    echo "Recent screenshots (showing up to $RECENT_PROMPT_LIMIT):"
+    echo "Recent screenshots (newest first, up to $RECENT_PROMPT_LIMIT):"
     for idx in "${!recent_files[@]}"; do
         file="${recent_files[$idx]}"
         printf '%d) %s\n' "$((idx + 1))" "$file"
@@ -365,9 +405,10 @@ case "${1:-}" in
         exit 0
         ;;
     --copy) COPY_SHOTS=1 ;;
+    --downloads) COPY_SHOTS=1; DOWNLOADS_ONLY=1 ;;
     --history|-l)
         echo "--- Most Recent 5 Files in '$DEFAULT_DEST_DIR' ---"
-        mapfile -t history_files < <(list_recent_pngs "$DEFAULT_DEST_DIR" "$HISTORY_LIMIT")
+        mapfile -d '' -t history_files < <(list_recent_pngs "$DEFAULT_DEST_DIR" "$HISTORY_LIMIT")
         if (( ${#history_files[@]} == 0 )); then
             echo "No screenshots found."
             exit 0
@@ -408,6 +449,7 @@ sources=("$DOWNLOADS_DIR" "$PICTURES_DIR" "$FLAMESHOT_SAVE_DIR")
 if (( COPY_SHOTS )); then
     sources+=("$PICTURES_DIR/Screenshots" "$FLAMESHOT_FALLBACK_DIR")
 fi
+if (( DOWNLOADS_ONLY )); then sources=("$DOWNLOADS_DIR"); fi
 if import_matching_files "$DEFAULT_DEST_DIR" "$SCREENSHOT_PATTERN" "Importing screenshots" "${sources[@]}"; then
     exit 0
 fi

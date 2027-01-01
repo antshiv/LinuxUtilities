@@ -18,6 +18,7 @@ from collections import deque
 from pathlib import Path
 
 import cairo
+import dbus
 import gi
 
 for library, version in [
@@ -51,8 +52,22 @@ def xdo(*args):
     return int(sp.check_output(["xdotool", *map(str, args)], timeout=2))
 
 
+def accessibility_ready():
+    """Probe the actual bus before calling AT-SPI, which can abort on a stale socket."""
+    try:
+        service = dbus.SessionBus().get_object("org.a11y.Bus", "/org/a11y/bus", introspect=False)
+        address = service.GetAddress(dbus_interface="org.a11y.Bus", timeout=2)
+        connection = dbus.bus.BusConnection(str(address))
+        connection.close()
+        return True
+    except (dbus.DBusException, OSError, ValueError):
+        return False
+
+
 def focused_field(pid):
     """Only return a unique focused editable accessibility object. Never read its text."""
+    if not accessibility_ready():
+        return None  # Copy only. Never guess the destination.
     Atspi.set_timeout(180, 600)
     desktop = Atspi.get_desktop(0)
     nodes = [desktop.get_child_at_index(i) for i in range(desktop.get_child_count())]
@@ -881,6 +896,9 @@ def main():
         checks.update(
             X11=isinstance(Gdk.Display.get_default(), GdkX11.X11Display), Whisper=whisper_available()
         )
+        checks["Accessibility"] = accessibility_ready()
+        if not checks["Accessibility"]:
+            print("Copy only outside terminals. Restore with systemctl --user restart at-spi-dbus-bus.service")
         for name, ready in checks.items():
             print(name, "ready" if ready else "missing")
         return int(not all(checks.values()))

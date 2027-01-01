@@ -49,6 +49,14 @@ def installed_cke():
         "built/bundle/native-kokoro-dispatch", "built/bundle/64/generated.so"
     )):
         yield "Kokoro TTS"
+    for relative, label, required in (
+        ("indra", "Indra Tiny OCR", ("python/bin/python", "assets/det.onnx", "assets/rec.onnx")),
+        ("qwen", "Qwen2 decode and summaries", ("qwen.gguf", "run/weights.bump", "run/libmodel.so")),
+        ("tabpfn", "TabPFN v1 tables", ("bundle/classify", "bundle/weights.arena")),
+    ):
+        folder = kit / "capabilities" / relative
+        if all((folder / f).is_file() for f in ("verified", *required)):
+            yield label
     vision = cache / "Qwen--Qwen3-VL-8B-Instruct-GGUF"
     engine = Path(os.getenv("CKE_ROOT") or home / "Workspace/C-Kernel-Engine")
     if all(p.is_file() for p in (

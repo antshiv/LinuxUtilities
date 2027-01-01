@@ -37,7 +37,7 @@ run_launch_case() {
 
     for attempt in 1 2; do
         set +e
-        XDG_CONFIG_HOME="$EMPTY_CONTEXT" GDK_BACKEND=x11 timeout 5s xvfb-run -a dbus-run-session -- "$APP_BIN" "$context_dir" "$@" >"$case_log" 2>&1
+        XDG_RUNTIME_DIR="$EMPTY_CONTEXT" GTK_A11Y=none XDG_CONFIG_HOME="$EMPTY_CONTEXT" GDK_BACKEND=x11 timeout 5s xvfb-run -a dbus-run-session -- "$APP_BIN" "$context_dir" "$@" >"$case_log" 2>&1
         rc=$?
         set -e
 

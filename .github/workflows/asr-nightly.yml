@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
   push:
     branches: [asr-nightly, main]
-    paths: ['voice', 'scripts/voice_*.py', 'scripts/whisper*.py', 'scripts/asr_benchmark.py', 'tests/asr/**', 'tests/asr_benchmark_test.py', '.github/workflows/asr-nightly.yml']
+    paths: ['voice', 'scripts/cke_source.py', 'third_party/C-Kernel-Engine', 'scripts/voice_*.py', 'scripts/whisper*.py', 'scripts/asr_benchmark.py', 'tests/asr/**', 'tests/asr_benchmark_test.py', '.github/workflows/asr-nightly.yml']
   pull_request:
-    paths: ['voice', 'scripts/voice_*.py', 'scripts/whisper*.py', 'scripts/asr_benchmark.py', 'tests/asr/**', 'tests/asr_benchmark_test.py', '.github/workflows/asr-nightly.yml']
+    paths: ['voice', 'scripts/cke_source.py', 'third_party/C-Kernel-Engine', 'scripts/voice_*.py', 'scripts/whisper*.py', 'scripts/asr_benchmark.py', 'tests/asr/**', 'tests/asr_benchmark_test.py', '.github/workflows/asr-nightly.yml']
 permissions:
   contents: read
 concurrency:
@@ -25,12 +25,9 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/checkout@v5
-        with:
-          repository: C-Kernel-Engine/C-Kernel-Engine
-          ref: 13100d6ace2b1fc21c3a00e1563edfcfccb75009
-          path: .runtime/cke
-          persist-credentials: false
+          submodules: true
+      - name: Verify the CKE submodule matches the installer
+        run: python3 -m unittest tests.engine_manager_test.EngineTests.test_pin_matches_gitlink
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -38,7 +35,7 @@ jobs:
         run: |
           python -m unittest discover -s tests -p 'asr*_test.py'
           # Prepare the local decoder only. Desktop setup also upgrades the HTTP server.
-          python -c "import runpy; runpy.run_path('voice')['prepare']('whisper')"
+          python -c "import runpy; runpy.run_path('voice')['setup']('whisper')"
       - name: Replay synthetic speech through batch and live paths
         run: |
           "$VOICE_HOME/cke/.venv/bin/python" scripts/asr_benchmark.py \

@@ -72,25 +72,27 @@ class Dashboard:
         self.pool = ThreadPoolExecutor(max_workers=5)
         self.busy, self.reports = set(), {}
         self.closed = False
+        self.remote_ready = False
         self.rows = []
         self.root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.root.set_name("fleet")
         css = Gtk.CssProvider()
         css.load_from_data(b"""
-        #compute #fleet label {font-family: Sans; font-size:14px; color:#c2d2cf}
-        #compute #fleet .machine {background:#202b2b; border:1px solid #334744; border-radius:14px; padding:15px 18px}
-        #compute #fleet .machine.local {background:linear-gradient(115deg,#183a36,#1d2d34); border-color:#417668}
-        #compute stackswitcher button:checked {background:#8ae5cd;color:#112a27}
-        #compute stackswitcher button:checked label {color:#112a27}
-        #compute #fleet label.heading {font-weight:bold;font-size:18px;color:#f4fffa}
-        #compute #fleet label.key {color:#90bbb2;font-size:12px;font-weight:bold;letter-spacing:0.6px}
-        #compute #fleet label.ok {color:#83ecc5;font-weight:bold}
-        #compute #fleet label.warn {color:#ffc585}
-        #compute #fleet progressbar trough {min-height:7px;background:#122121;border:none;border-radius:6px}
-        #compute #fleet progressbar progress {min-height:7px;background:linear-gradient(90deg,#3ccdb4,#89e2dd);border:none;border-radius:6px}
-        #compute #fleet scrolledwindow, #compute #fleet viewport {background:transparent}
+        #fleet label {font-family: Sans; font-size:14px; color:#c2d2cf}
+        #fleet .machine {background:#202b2b; border:1px solid #334744; border-radius:14px; padding:15px 18px}
+        #fleet .machine.local {background:linear-gradient(115deg,#183a36,#1d2d34); border-color:#417668}
+        #mesh stackswitcher button:checked {background:#8ae5cd;color:#112a27}
+        #mesh stackswitcher button:checked label {color:#112a27}
+        #fleet label.heading {font-weight:bold;font-size:18px;color:#f4fffa}
+        #fleet label.key {color:#90bbb2;font-size:12px;font-weight:bold;letter-spacing:0.6px}
+        #fleet label.ok {color:#83ecc5;font-weight:bold}
+        #fleet label.warn {color:#ffc585}
+        #fleet progressbar trough {min-height:7px;background:#122121;border:none;border-radius:6px}
+        #fleet progressbar progress {min-height:7px;background:linear-gradient(90deg,#3ccdb4,#89e2dd);border:none;border-radius:6px}
+        #fleet scrolledwindow, #fleet viewport {background:transparent}
         """)
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.health = self.label(self.root, "Checking WireGuard hub…" if data.get("hub") else "Local compute", "warn")
         self.summary = self.label(self.root, "Reading this computer…", "ok")
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -153,6 +155,20 @@ class Dashboard:
                 self.display(alias)
         self.poll()
 
+    def hub_status(self, ready, message):
+        self.remote_ready = ready
+        self.health.set_text(message)
+        ctx = self.health.get_style_context()
+        ctx.remove_class("warn" if ready else "ok")
+        ctx.add_class("ok" if ready else "warn")
+        if not ready:
+            for alias, (state, body) in self.widgets.items():
+                if alias:
+                    self.reports.pop(alias, None)
+                    state.set_text("Paused · Waiting for hub SSH")
+                    for child in body.get_children():
+                        child.destroy()
+
     def display(self, alias):
         if alias not in self.widgets:
             return
@@ -199,7 +215,7 @@ class Dashboard:
 
     def done(self, alias, report):
         self.busy.discard(alias)
-        if not self.closed and alias in self.widgets:
+        if not self.closed and alias in self.widgets and (not alias or self.remote_ready):
             self.reports[alias] = (report, time.monotonic(), time.strftime("%H:%M:%S"))
             self.display(alias)
 
@@ -214,6 +230,8 @@ class Dashboard:
         if not force and not self.root.get_mapped():
             return True
         for alias in self.widgets:
+            if alias and not self.remote_ready:
+                continue
             if alias in self.busy:
                 continue
             if alias and not force and alias in self.reports and time.monotonic()-self.reports[alias][1] < 29:

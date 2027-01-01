@@ -16,7 +16,53 @@
 linuxutilities compute snapshot
 linuxutilities compute snapshot worker
 linuxutilities network</code></pre>
+<h2>AI Engine Manager</h2>
+<p>Open <strong>Compute → AI Engines</strong> or run <code>linuxutilities engines</code>.
+The manager compares the release CKE revision with the local source and Whisper build.
+It shows local CPU and NVIDIA hardware, compatible models, the last dictation route when recorded,
+and finish time. Hardware detection does not imply GPU acceleration.</p>
+<p>Choose a capability or type a model name. Press Enter to open the first match.
+<strong>Install &amp; run</strong> asks before downloading weights, preparing dependencies and running a local example.
+Select <strong>Runnable only</strong> to hide previews and incompatible recipes.
+RAM and disk budgets are estimates. A warning suggests closing applications or choosing a larger node.
+A verified sample means the model ran successfully. Only a live service can report service readiness.</p>
+<p>Try <code>linuxutilities engines run indra</code> for printed Latin OCR (Python 3.12).
+Run again to provide an image or PDF. Screen OCR uses Indra when the Qwen3-VL installation is missing.
+Use <code>qwen</code> for short prompts and <code>digest</code> for summaries.
+They share Qwen2 weights with <code>embedding</code>, which prints token vectors for inspection.
+<code>tabpfn</code> uses a fixed classifier with twelve labeled rows and three queries.
+The example file shows the input format. Robotics entries describe offline work only.</p>
+<p><strong>Benchmark Whisper</strong> decodes a bundled speech sample locally without using the microphone.
+Real-time factor is elapsed decode time divided by audio duration. Values below 1 are faster than playback.
+Use <code>linuxutilities engines status</code> for JSON and <code>linuxutilities engines benchmark</code> to measure again.</p>
+<p>Install or rebuild downloads the model revision selected by this release. Finish dictation first.
+Existing bundles are backed up under <code>~/.local/share/linuxutilities/voice/.previous-*</code>.
+Refresh after the build. Restart the user Kokoro service after replacing its bundle.
+For source installs, <code>git submodule update --init --depth 1 third_party/C-Kernel-Engine</code>
+provides the pinned CKE checkout. Without the checkout the installer fetches the pinned commit directly.
+The runtime builds separately from the submodule.</p>
 <h2>Compute nodes and WireGuard</h2>
+<h3>Join an existing LinuxUtilities network</h3>
+<p>Open <strong>Compute</strong> on a new laptop or run <code>linuxutilities wireguard setup</code>.
+If WireGuard already connects to the hub, select the trusted interface and hub address,
+then choose <strong>Load directory</strong>. Discovery uses local
+WireGuard host routes. Joining the same Wi-Fi does not grant access.</p>
+<ol>
+<li>For a new peer, choose a unique computer name and save a request. Send only that request
+to the administrator over a trusted channel. Keep the pending private key on this laptop.</li>
+<li>On the administrator laptop select <strong>Add device → Approve laptop</strong>.
+Verify the request key with the owner, confirm the name and authenticate on the hub.
+Return the approved file privately. It contains endpoint addresses and public keys.
+If delivery fails after enrollment, revoke the unused peer before retrying.</li>
+<li>On the new laptop choose <strong>Install and connect</strong>. Verify the hub public key,
+and addresses with the administrator before confirming. This enables the dedicated
+wg-quick service at boot and installs automatic endpoint switching. Reopen Compute.</li>
+</ol>
+<p>The hub supplies device names, IPs and handshake times on refresh. Endpoint settings are a snapshot at approval. Choose <strong>Link SSH</strong> locally to enable remote probes. SSH credentials, trusted host keys and
+administrator privileges remain local. Configure matching SSH aliases separately for remote
+shells and metrics. Approval requires the hub directory, administrator SSH access and
+<code>enrollment.json</code> described below.</p>
+<h3>Dashboard and manual configuration</h3>
 <p>Choose Compute in Control Center or AI Lab, or run <code>linuxutilities wireguard</code>.
 Refresh checks the SSH identity and shows CPU threads, available RAM and NVIDIA GPU memory when
 the driver reports it. SSH terminal opens an interactive connection. Open tunnel forwards a local
@@ -45,7 +91,12 @@ linuxutilities wireguard auto</code></pre>
 <p>Run the install command from a trusted checkout with the client connected. It installs a
 root-owned helper in /usr/local/libexec, a profile in /etc/wireguard/linuxutilities.json and
 a linuxutilities-wireguard systemd timer. Repeat installation after helper or address changes.
-Auto checks the hub SSH port through the tunnel about every 45 seconds. LAN and VPN manually
+For an existing managed client run <code>sudo /usr/bin/python3 -I scripts/wireguard_link.py upgrade</code>
+from a trusted checkout. The timer checks the pinned peer and SSH port every 15 seconds.
+The Network tab and dashboard share one hub check every ten seconds. They pause SSH
+metrics during an outage and retry automatically. A recent handshake alone does not
+prove that SSH or the directory is usable. Auto retries the LAN and VPN endpoints
+and can renew an ephemeral client port after repeated failures, at most once every five minutes. LAN and VPN manually
 select private and public endpoints. A failed check restores the previous endpoint.
 Disconnect stops the dedicated interface and disables its boot service until reconnected.
 For removal, stop and disable linuxutilities-wireguard.timer, remove its service and timer

@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import unittest
 import tempfile
+import time
 import json
 from unittest.mock import Mock
 from unittest.mock import patch
@@ -32,7 +33,10 @@ LINK = dict(
 
 class TestCompute(unittest.TestCase):
     def test_bootstrap_and_preservation(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(nodes, "PROFILE", Path(tmp)/"compute.json"):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(nodes, "PROFILE", Path(tmp) / "compute.json"),
+        ):
             detected = dict(PROFILE, nodes={})
             with patch.object(nodes, "discover", return_value=detected) as discover:
                 self.assertEqual(nodes.profile(), detected)
@@ -50,14 +54,25 @@ class TestCompute(unittest.TestCase):
     def test_only_dedicated_helper_route(self):
         state = Mock()
         state.stat.return_value.st_uid = 0
-        state.read_text.return_value = json.dumps({"interface": "testwg"})
+        state.read_text.return_value = json.dumps(
+            {"interface": "testwg", "checked": time.time()}
+        )
         links = '[{"ifname":"testwg","flags":["UP"]}]'
-        with patch.object(nodes, "STATE", state), patch.object(nodes.sp, "check_output") as output:
-            for routes in ("[]", '[{"dst":"10.20.0.0/24"}]', '[{"dst":"10.20.0.1"},{"dst":"10.20.0.2"}]'):
+        with (
+            patch.object(nodes, "STATE", state),
+            patch.object(nodes.sp, "check_output") as output,
+        ):
+            for routes in (
+                "[]",
+                '[{"dst":"10.20.0.0/24"}]',
+                '[{"dst":"10.20.0.1"},{"dst":"10.20.0.2"}]',
+            ):
                 output.side_effect = [links, routes]
                 self.assertIsNone(nodes.discover())
             output.side_effect = [links, '[{"dst":"10.20.0.1"}]', '[{"dev":"testwg"}]']
             self.assertEqual(nodes.discover(), dict(PROFILE, nodes={}))
+            with patch.object(nodes.time, "time", return_value=time.time() + 120):
+                self.assertIsNone(nodes.discover())
             state.stat.return_value.st_uid = 1000
             self.assertIsNone(nodes.discover())
 
@@ -134,3 +149,79 @@ class TestCompute(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 nodes.ssh(PROFILE, "worker")
+
+
+class RecoveryTests(unittest.TestCase):
+    def test_socket_renewal_is_bounded(self):
+        previous = {"failures": 2, "renewed": 0}
+        with (
+            patch.object(link, "run") as run,
+            patch.object(Path, "read_text", return_value="[Interface]") as read,
+        ):
+            self.assertFalse(link.retry_socket(LINK, previous, 600, 550))
+            self.assertFalse(link.retry_socket(LINK, {"failures": 1}, 600, 0))
+            self.assertFalse(
+                link.retry_socket(LINK, dict(previous, renewed=500), 600, 0)
+            )
+            for mode in ("off", "vpn", "lan"):
+                self.assertFalse(
+                    link.retry_socket(dict(LINK, mode=mode), previous, 600, 0)
+                )
+            read.return_value = "ListenPort = 51820"
+            self.assertFalse(link.retry_socket(LINK, previous, 600, 0))
+            read.return_value = "[Interface]"
+            self.assertTrue(link.retry_socket(LINK, previous, 600, 0))
+            run.assert_called_once_with("wg", "set", "testwg", "listen-port", "0")
+
+    def test_automatic_recovery_same_ip(self):
+        health = {}
+        with (
+            patch.object(
+                link,
+                "previous_state",
+                return_value={
+                    "failures": 1,
+                    "network": "192.168.1.2",
+                    "uplink": "wifi",
+                },
+            ),
+            patch.object(Path, "exists", return_value=True),
+            patch.object(link, "reachable", return_value=True),
+            patch.object(link, "run") as run,
+        ):
+            run.side_effect = [
+                PEER,
+                PEER + " " + HUB + "/32",
+                "dev testwg",
+                PEER + " 192.168.1.7:51820",
+                '[{"dev":"wifi","prefsrc":"192.168.1.2"}]',
+                PEER + " 0",
+                "",
+                PEER + " 1234",
+            ]
+            self.assertEqual(link.switch(LINK, health), "lan")
+            self.assertEqual(health["failures"], 0)
+            self.assertEqual(health["handshake"], 1234)
+            self.assertEqual(run.call_args_list[-2].args[-1], "192.168.1.7:51820")
+
+    def test_off_never_reconnects(self):
+        with patch.object(link, "run") as run:
+            self.assertEqual(link.switch(dict(LINK, mode="off"), {}), "off")
+            run.assert_called_once_with("systemctl", "stop", "wg-quick@testwg.service")
+
+    def test_both_services_unreachable_can_renew_despite_handshake(self):
+        with (
+            patch.object(link, "run") as run,
+            patch.object(Path, "read_text", return_value="[Interface]"),
+        ):
+            previous = {"failures": 3, "directory": True}
+            self.assertFalse(link.retry_socket(LINK, previous, 500, 490))
+            previous["directory"] = False
+            self.assertTrue(link.retry_socket(LINK, previous, 500, 490))
+            run.assert_called_once_with("wg", "set", "testwg", "listen-port", "0")
+
+    @patch.object(nodes, "previous_state", return_value={"mode": "off"})
+    @patch.object(nodes, "reachable")
+    def test_disabled_skip(self, probe, state):
+        self.assertFalse(nodes.hub_status(PROFILE)[0])
+        probe.assert_not_called()

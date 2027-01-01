@@ -6,7 +6,6 @@ import concurrent.futures
 import ipaddress
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess as sp
@@ -14,8 +13,9 @@ import sys
 import tempfile
 import threading
 import time
+from pathlib import Path
 
-from wireguard_link import HELPER, STATE, MODES
+from wireguard_link import HELPER, MODES, STATE, reachable, previous_state
 
 PROFILE = (
     Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
@@ -107,6 +107,9 @@ def discover():
         return None
     state = json.loads(STATE.read_text())
     interface = state.get("interface") if isinstance(state, dict) else None
+    checked = state.get("checked") if isinstance(state, dict) else None
+    if not isinstance(checked, (int, float)) or not 0 <= time.time() - checked <= 110:
+        return None
     if not interface or interface not in interfaces():
         return None
     hub = single_hub(interface)
@@ -210,7 +213,7 @@ def route(data):
         raise ValueError("WireGuard route unavailable")
 
 
-def status(data):
+def status(data, selected=None):
     try:
         route(data)
         if not STATE.exists():
@@ -221,9 +224,34 @@ def status(data):
             or time.time() - state["checked"] > 110
         ):
             return "WireGuard route active  ·  Link check expired"
+        if selected is not None:
+            selected(state["mode"])
         return f"{data['interface']}   ·   {state['mode'].title()}   /   {state['link'].upper()}   ·   Hub {data['hub']}"
     except (OSError, ValueError, sp.SubprocessError, KeyError):
         return "WireGuard offline  ·  Choose Auto to reconnect"
+
+
+def hub_status(data):
+    state = previous_state(data)
+    hub = data["hub"]
+    if state.get("mode") == "off":
+        return False, "WireGuard disconnected · Select Auto to resume"
+    try:
+        route(data)
+    except (OSError, ValueError, sp.SubprocessError, KeyError, IndexError):
+        return False, f"No route to {hub} through {data['interface']} · Checking again in 10s"
+    age = time.time() - state.get("checked", 0)
+    stamp = state.get("handshake")
+    if not 0 <= age <= 60 or stamp is None:
+        detail = "Handshake data unavailable"
+    elif not stamp:
+        detail = "No handshake yet"
+    else:
+        elapsed = max(0, int(time.time()) - stamp)
+        detail = f"Handshake {elapsed}s ago" if elapsed <= 180 else f"Stale handshake · {elapsed}s ago"
+    if reachable(data):
+        return True, f"Hub {hub} · SSH reachable · {detail}"
+    return False, f"Hub {hub}:22 unreachable · {detail} · SSH probes paused · Retrying in 10s"
 
 
 def ssh(data, name, batch=True):
@@ -268,6 +296,7 @@ def inspect(data, name):
     try:
         proc = sp.run(
             [*ssh(data, name), "-T", "-o", "ClearAllForwardings=yes", name, METRICS],
+            check=False,
             stdin=sp.DEVNULL,
             text=True,
             capture_output=True,
@@ -308,19 +337,53 @@ def terminal(argv):
     return sp.Popen(["x-terminal-emulator", "-e", *argv])
 
 
-def gui(data, network=False):
+def gui(data, network=False, engines=False):
     import gi
 
     gi.require_version("Gtk", "3.0")
-    from gi.repository import Gtk, Gdk, GLib
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, GLib, Gtk
     from vpn_devices import devices
     from compute_dashboard import Dashboard
 
     win = Gtk.Window(title="Antshiv Network • LinuxUtilities")
-    win.set_default_size(1060, 720)
+    win.set_default_size(1140, 760)
     import network_brand
 
     network_brand.apply(win)
+    win.set_name("mesh")
+    css = Gtk.CssProvider()
+    css.load_from_data(b"""
+    #mesh {background:#0b1320;color:#f4f9ff}
+    #mesh label, #mesh entry {font:14px "Noto Sans", sans-serif}
+    #mesh list#capabilities {background:#0f1c2a;color:#ecf6ff}
+    #mesh list#capabilities row {border-bottom:1px solid #263a4e;padding:3px 8px}
+    #mesh list#capabilities row:hover {background:#1b3045}
+    #mesh list#capabilities row:selected {background:#204056}
+    #mesh .title {font: bold 24px Oswald, sans-serif}
+    #mesh .meta {color:#bacbdf;font-size:13px}
+    #mesh .ready {color:#f4fbff;font-weight:bold}
+    #mesh .err {color:#ffa992;font-size:13px}
+    #mesh .node {background:#192737;border:1px solid #35495e;border-radius:8px;padding:5px 12px}
+    #mesh .quick {background:linear-gradient(110deg,#103b47,#24284d);border:1px solid #5799cb;border-radius:10px;padding:13px 16px;box-shadow:0 0 9px rgba(65,192,253,0.16)}
+    #mesh .accent {color:#7de6ff;font-weight:bold;font-size:12px;letter-spacing:1px}
+    #mesh .badge {background:#253c53;color:#9cdfff;border-radius:12px;padding:2px 9px;font-size:12px}
+    #mesh .active {background:#12423e;color:#80eed1}
+    #mesh button, #mesh spinbutton, #mesh entry {background:#233448;color:#ecf6ff;border:1px solid #42576e;border-radius:6px;box-shadow:none;text-shadow:none;min-height:24px;padding:2px 11px}
+    #mesh stackswitcher button:checked {background:#65d9ed;color:#112a27}
+    #mesh button label {font-size:13px}
+    #mesh button:hover {background:#304962;border-color:#6ccfe4}
+    #mesh button.primary {background:#65d9ed;color:#092638;border-color:#81edff;box-shadow:0 0 8px rgba(72,210,243,0.25)}
+    #mesh button.primary label {font-weight:bold}
+    #mesh button.connect {background:linear-gradient(100deg,#088da9,#5355cc);color:white;border-color:#79c8ff;padding:6px 24px}
+    #mesh button.primary:hover {background:#94edff;color:#0b2438}
+    #mesh button:active {background:#309cb6}
+    #mesh button:focus {outline:2px solid #a3eaff;outline-offset:1px}
+    #mesh spinbutton button {padding:0 4px;border:0}
+    """)
+    Gtk.StyleContext.add_provider_for_screen(
+        Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1
+    )
 
     def box(parent, vertical=False, expand=False):
         w = Gtk.Box(
@@ -342,6 +405,7 @@ def gui(data, network=False):
 
     def button(parent, text, func, primary=False):
         b = Gtk.Button(label=text)
+        b.set_valign(Gtk.Align.CENTER)
         if primary:
             b.get_style_context().add_class("primary")
 
@@ -360,17 +424,27 @@ def gui(data, network=False):
     header = network_brand.header(shell, "COMPUTE")
     stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120)
     shell.pack_start(stack, True, True, 0)
+    def add_manager():
+        from engine_manager import panel
+        stack.add_titled(panel(Gtk, GLib, win, terminal), "engines", "AI Engines")
+        chooser = Gtk.StackSwitcher(stack=stack)
+        header.pack_start(chooser, False, False, 0)
+        stack.show_all()
+        stack.set_visible_child_name("engines" if engines else "network" if network and data else "compute")
+
     if data is None:
         dashboard = Dashboard({"nodes": {}}, ssh, None, None)
-        stack.add_named(dashboard.root, "compute")
+        stack.add_titled(dashboard.root, "compute", "Dashboard")
+        add_manager()
 
         def connect_hub():
             connected = setup("Connect a trusted hub to view other devices.")
             if connected:
                 os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), "gui"])
 
+        button(header, "Join network", lambda: sp.Popen([sys.executable, str(Path(__file__).with_name("network_setup.py"))]))
         button(header, "Connect network", connect_hub)
-        button(header, "Refresh", lambda: dashboard.poll(True))
+        button(header, "Refresh", lambda: stack.get_visible_child().refresh_models() if stack.get_visible_child_name()=="engines" else dashboard.poll(True))
         note = label(shell, "Local mode   ·   Remote compute is optional")
         win.connect("destroy", lambda *_: Gtk.main_quit())
         win.show_all()
@@ -381,13 +455,14 @@ def gui(data, network=False):
     root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
     stack.add_titled(root, "network", "Network")
     title = box(root)
-    label(title, "WireGuard and SSH", "title", True)
+    label(title, "Local Mesh VPN & Node Connectivity", "title", True)
     button(
         title,
-        "Add or revoke",
+        "+  Add device",
         lambda: sp.Popen(
-            ["/usr/bin/python3", str(Path(__file__).with_name("vpn_devices.py"))]
+            ["/usr/bin/python3", str(Path(__file__).with_name("network_setup.py"))]
         ),
+        True,
     )
     button(
         title,
@@ -397,9 +472,48 @@ def gui(data, network=False):
         ),
     )
     button(header, "Refresh", lambda: refresh())
-    label(root, "This computer   ·   " + local_info())
-    link = label(root, status(data), "ready")
-    modes = box(root)
+    quick = box(root)
+    quick.get_style_context().add_class("quick")
+    info = box(quick, True, True)
+    info.set_spacing(3)
+    label(info, "QUICK START    /    WIREGUARD", "accent")
+    label(info, "Connect to your private network", "ready")
+    label(info, "Auto switches between your home LAN and public VPN endpoint.")
+    actions = box(quick, True, True)
+    actions.set_spacing(4)
+    connect = button(actions, "⚡   Connect automatically", lambda: mode("auto"), True)
+    connect.get_style_context().add_class("connect")
+    steps = label(actions, "Checking connection…")
+    button(
+        quick, "Copy CLI command", lambda: copy_text("linuxutilities wireguard auto")
+    )
+    panel = box(root)
+    panel.get_style_context().add_class("node")
+    policy = box(panel, True, True)
+    policy.set_spacing(5)
+    link = label(policy, status(data), "ready")
+    modes = box(policy)
+    modes.set_spacing(6)
+    label(modes, "Route policy")
+    panel.pack_start(
+        Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 4
+    )
+    summary = box(panel, True)
+    summary.set_spacing(4)
+    count = label(summary, "Checking devices…", "ready")
+    label(summary, "Hub   " + data["hub"])
+    traffic = label(summary, "")
+    from gi.repository import GdkPixbuf
+
+    loader = GdkPixbuf.PixbufLoader.new_with_type("svg")
+    loader.write(b"""<svg xmlns="http://www.w3.org/2000/svg" width="106" height="68">
+      <g stroke="#78bce4" stroke-width="1.5" fill="none">
+      <path d="M8 34L30 8H76L98 34L76 60H30Z M8 34H98 M30 8L76 60M76 8L30 60"/>
+      <g fill="#555ec2"><circle cx="8" cy="34" r="5"/><circle cx="30" cy="8" r="5"/><circle cx="30" cy="60" r="5"/></g>
+      <g fill="#178679" stroke="#79e7cc"><circle cx="76" cy="8" r="5"/><circle cx="98" cy="34" r="5"/><circle cx="76" cy="60" r="5"/></g>
+      <circle cx="53" cy="34" r="8" fill="#265e81"/></g></svg>""")
+    loader.close()
+    panel.add(Gtk.Image.new_from_pixbuf(loader.get_pixbuf()))
 
     def mode(value):
         if not HELPER.is_file():
@@ -422,8 +536,9 @@ def gui(data, network=False):
         terminal(["sudo", str(HELPER), value])
         note.set_text("Authenticate in the terminal. Refresh to check the new route.")
 
+    route_buttons = {}
     for value, title in zip(MODES, ("Auto", "Home LAN", "Public VPN", "Disconnect")):
-        button(modes, title, lambda v=value: mode(v), value == "auto")
+        route_buttons[value] = button(modes, title, lambda v=value: mode(v))
 
     def reconnect():
         terminal(
@@ -439,11 +554,11 @@ def gui(data, network=False):
         )
 
     button(modes, "Reconnect", reconnect)
-    label(modes, "Both routes use WireGuard.")
+
     scroll = Gtk.ScrolledWindow()
     scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
     root.pack_start(scroll, True, True, 0)
-    cards = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    cards = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
     scroll.add(cards)
     labels = {}
     state_labels = {}
@@ -452,7 +567,7 @@ def gui(data, network=False):
     layout = None
     metrics = {}
 
-    def copy_ip(ip):
+    def copy_text(ip):
         Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(ip, -1)
         note.set_text("Copied " + ip)
 
@@ -469,6 +584,18 @@ def gui(data, network=False):
         nonlocal layout
         rows = sorted(rows, key=lambda r: int(ipaddress.IPv4Address(r["ip"])))
         identity = [(r["name"], r["ip"], r["ip"] in local) for r in rows]
+        recent = sum(
+            1
+            for r in rows
+            if r.get("seen")
+            and 0 <= time.time() - r["seen"] <= 180
+            and r.get("role") == "peer"
+        )
+        count.set_text(
+            f"{len(rows)} devices   ·   {recent} recent peers"
+            if local
+            else f"{len(rows)} configured"
+        )
         if identity != layout:
             layout = identity
             for child in cards.get_children():
@@ -480,15 +607,15 @@ def gui(data, network=False):
                 card = box(cards)
                 card.get_style_context().add_class("node")
                 col = box(card, True, True)
-                col.set_spacing(4)
+                col.set_spacing(1)
                 heading = box(col)
-                label(heading, name + "    /    " + addr, "ready")
-                state_labels[addr] = label(heading, "")
+                label(heading, name + "   ·   " + addr, "ready")
+                state_labels[addr] = label(heading, "", "badge")
                 if alias and not self_node:
                     labels[alias] = label(col, "Checking SSH…")
                     if alias in metrics:
                         display_metrics(alias, metrics[alias])
-                button(card, "Copy IP", lambda ip=addr: copy_ip(ip))
+                button(card, "Copy IP", lambda ip=addr: copy_text(ip))
                 if not alias and not self_node:
                     button(card, "Link SSH", lambda ip=addr: add_ssh(ip))
                 if alias and not self_node:
@@ -512,20 +639,29 @@ def gui(data, network=False):
             else:
                 age = max(0, int(time.time()) - seen)
                 txt = (
-                    "Recent handshake"
+                    f"Handshake {age}s ago"
                     if age <= 180
                     else f"Last handshake {age // 60} min ago"
                 )
-            state_labels[addr].set_text(txt)
+            badge = state_labels[addr]
+            badge.set_text("●  " + txt)
+            ctx = badge.get_style_context()
+            if addr in local or (seen and 0 <= time.time() - seen <= 180):
+                ctx.add_class("active")
+            else:
+                ctx.remove_class("active")
 
-    configured = [dict(name=n, ip=a) for n, a in data["nodes"].items()]
+    configured = [{"name": n, "ip": a} for n, a in data["nodes"].items()]
     populate(configured, set())
     fetching = False
+    checking = False
+    last_scan = 0.0
 
     def directory_ready(rows, local):
         nonlocal fetching
         fetching = False
         dashboard.inventory(rows or [], local)
+        dashboard.hub_status(dashboard.remote_ready, dashboard.health.get_text())
         if rows is None:
             directory_note.set_text(
                 "Directory unavailable  •  Activity is unverified. Showing configured nodes."
@@ -536,6 +672,11 @@ def gui(data, network=False):
             directory_note.set_text(
                 f"{len(rows)} devices   •   Handshakes show VPN activity. SSH checks run separately."
             )
+
+        if not dashboard.remote_ready:
+            directory_note.set_text(dashboard.health.get_text())
+            for name in labels:
+                display_metrics(name, (False, "Paused · Waiting for hub SSH"))
 
     def fetch_directory():
         try:
@@ -566,10 +707,16 @@ def gui(data, network=False):
         ):
             GLib.idle_add(directory_ready, None, set())
 
+    tunnels = box(root, True)
+    tunnels.set_spacing(6)
+    tunnels.get_style_context().add_class("node")
     label(
-        root, "Private AI service   ·   Forward a remote loopback port to this laptop"
+        tunnels,
+        "Private AI service tunnels   /   Remote loopback port forwarding",
+        "ready",
     )
-    row = box(root)
+    row = box(tunnels)
+    label(row, "Remote node")
     picker = Gtk.ComboBoxText()
     for alias in data["nodes"]:
         picker.append_text(alias)
@@ -621,7 +768,8 @@ def gui(data, network=False):
 
     toggle = button(row, "Open tunnel", open_port, True)
     note = label(
-        root, "Start a service on the node first. Closing this window stops the tunnel."
+        tunnels,
+        "Start a service on the node first. Closing this window stops the tunnel.",
     )
 
     def add_ssh(ip=None):
@@ -693,37 +841,85 @@ def gui(data, network=False):
     dashboard = Dashboard(data, ssh, add_ssh, open_terminal)
     stack.add_titled(dashboard.root, "compute", "Dashboard")
     stack.child_set_property(dashboard.root, "position", 0)
-    chooser = Gtk.StackSwitcher(stack=stack)
-    header.pack_start(chooser, False, False, 0)
-    stack.set_visible_child_name("network" if network else "compute")
+    add_manager()
     busy = set()
 
     def done(name, result):
         busy.discard(name)
         metrics[name] = result
-        display_metrics(name, result)
+        if dashboard.remote_ready:
+            display_metrics(name, result)
 
     def check(name):
         GLib.idle_add(done, name, inspect(data, name))
 
     def refresh(force=True):
-        nonlocal fetching
-        link.set_text(status(data))
-        if not fetching:
+        nonlocal checking
+        if stack.get_visible_child_name()=="engines":
+            if force: stack.get_visible_child().refresh_models()
+            return True
+        if not checking:
+            checking = True
+            def probe():
+                GLib.idle_add(after_probe, force, *hub_status(data))
+            threading.Thread(target=probe, daemon=True).start()
+        return True
+
+    def after_probe(force, ready, message):
+        nonlocal checking, fetching, last_scan
+        checking = False
+        if dashboard.closed:
+            return False
+        recovered = ready and not dashboard.remote_ready
+        dashboard.hub_status(ready, message)
+        for control in route_buttons.values():
+            control.get_style_context().remove_class("primary")
+
+        def highlight(value):
+            if value in route_buttons and value != "off":
+                route_buttons[value].get_style_context().add_class("primary")
+
+        link.set_text("Interface   " + status(data, highlight))
+        iface = Path("/sys/class/net") / data["interface"]
+        steps.set_text(
+            "1  WireGuard "
+            + ("✓" if shutil.which("wg") else "missing")
+            + "    2  "
+            + data["interface"]
+            + (" ✓" if iface.exists() else " inactive")
+            + "    3  Auto "
+            + ("✓" if HELPER.exists() else "unavailable")
+        )
+        try:
+            rx, tx = [
+                int((iface / "statistics" / (field + "_bytes")).read_text()) / 1048576
+                for field in ("rx", "tx")
+            ]
+            traffic.set_text(f"↑ {tx:.1f} MiB   ↓ {rx:.1f} MiB")
+        except (OSError, ValueError):
+            traffic.set_text("No traffic data")
+        scan = force or recovered or time.monotonic() - last_scan >= 30
+        if scan and not fetching:
+            last_scan = time.monotonic()
             fetching = True
             threading.Thread(target=fetch_directory, daemon=True).start()
+        directory_note.set_text(message)
+        if not ready:
+            metrics.clear()
+            for name in labels:
+                display_metrics(name, (False, "Paused · Waiting for hub SSH"))
         if stack.get_visible_child_name() == "compute":
-            dashboard.poll(force)
-            return True
-        for name in data["nodes"]:
-            if name not in busy:
-                busy.add(name)
-                threading.Thread(target=check, args=(name,), daemon=True).start()
-        return True
+            dashboard.poll(force or recovered)
+        elif ready and scan and stack.get_visible_child_name()=="network":
+            for name in data["nodes"]:
+                if name not in busy:
+                    busy.add(name)
+                    threading.Thread(target=check, args=(name,), daemon=True).start()
+        return False
 
     stack.connect("notify::visible-child", lambda *_: refresh())
     GLib.timeout_add_seconds(1, poll)
-    GLib.timeout_add_seconds(45, lambda: refresh(False))
+    GLib.timeout_add_seconds(10, lambda: refresh(False))
     win.connect("destroy", lambda *_: (stop(), Gtk.main_quit()))
     win.show_all()
     refresh()
@@ -736,12 +932,15 @@ def main():
         "action",
         nargs="?",
         default="gui",
-        choices=["gui", "network", "snapshot", "status", "ssh", "tunnel", "check", *MODES],
+        choices=["gui", "engines", "setup", "network", "snapshot", "status", "ssh", "tunnel", "check", *MODES],
     )
     parser.add_argument("node", nargs="?")
     parser.add_argument("--local", type=int, default=11435)
     parser.add_argument("--remote", type=int, default=11434)
     args = parser.parse_args()
+    if args.action == "setup":
+        from network_setup import setup as pairing
+        return pairing()
     if args.action == "snapshot":
         from compute_dashboard import load_snapshot
         print(json.dumps(load_snapshot(profile() if args.node else {}, args.node, ssh), indent=2))
@@ -757,18 +956,25 @@ def main():
             print(local_info())
             print(exc)
             return 1
-        if args.action == "gui":
-            return gui(None)
+        if args.action in ("gui","engines"):
+            return gui(None, engines=args.action=="engines")
         if args.action != "network":
             parser.error(str(exc))
+        if not PROFILE.exists():
+            from network_setup import setup as pairing
+            return pairing()
         data = setup(exc)
         if not data:
             return
-    if args.action in ("gui", "network"):
-        gui(data, args.action == "network")
+    if args.action in ("gui", "network", "engines"):
+        gui(data, args.action == "network", args.action=="engines")
     elif args.action == "status":
         print(local_info())
         print(status(data))
+        ready, message = hub_status(data)
+        print(message)
+        if not ready:
+            return 1
         with concurrent.futures.ThreadPoolExecutor(6) as pool:
             results = list(pool.map(lambda name: inspect(data, name), data["nodes"]))
         for name, (ok, msg) in zip(data["nodes"], results):
