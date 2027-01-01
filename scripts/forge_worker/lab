@@ -1,0 +1,47 @@
+#!/bin/bash
+# Dedicated model-development pool. No GitHub runner, network, home or Gitea state.
+set -euo pipefail
+umask 077
+cd /data/cke/forge
+exec 9>lab.lock
+flock -w 600 9
+repo=seed/C-Kernel-Engine.git
+ref=${1:-refs/remotes/primary/heads/main}
+sha=$(git -C "$repo" rev-parse --verify --end-of-options "$ref^{commit}")
+shift || :
+mkdir -p results
+name=results/$sha
+if (( $# == 0 ));then
+ test ! -f "$name.passed" || exit 0
+ set -- python -m pytest -q tests/test_v8_circuit_interface_validation.py tests/test_v8_provider_consumer_gate.py
+ smoke=1
+fi
+R=/data/cke/merge2025r
+V=$R/py312
+A=/data/cke/tinyasr30/hostdeps
+args=(--ro-bind "$R/bin" "$R/bin")
+if [[ ${1:-} == /review/check ]]; then
+ [[ $2 =~ ^[0-9a-f]{40}$ && $3 == "$sha" && $5 =~ ^[a-f0-9]{64}$ ]]
+ args+=(--ro-bind "$PWD/ops/forge_preflight.sh" /review/check
+       \
+    --ro-bind "$PWD/requests/$5" /review/body
+       \
+    --ro-bind "$PWD/$repo/objects" /objects --setenv GIT_ALTERNATE_OBJECT_DIRECTORIES /objects
+       \
+    --setenv GIT_CONFIG_NOSYSTEM 1 --setenv PKG_CONFIG_PATH "$A/usr/lib/x86_64-linux-gnu/pkgconfig")
+ set -- /review/check "$2" "$3" "$4"
+fi
+for path in "$R"/{usr,uvpython,py312} "$A";do args+=(--ro-bind "$path" "$path");done
+for file in alternatives ld.so.cache passwd group nsswitch.conf;do args+=(--ro-bind "/etc/$file" "/etc/$file");done
+echo "Starting private compute on $sha"
+# Extract only inside the sandbox. All writable mounts vanish on exit.
+git -C "$repo" archive "$sha" | bin/bwrap --unshare-all --unshare-user --disable-userns --die-with-parent --new-session --clearenv \
+    --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin --symlink usr/sbin /sbin \
+    --proc /proc --dev /dev --tmpfs /tmp --tmpfs /work --chdir /work \
+    --ro-bind /sys/devices/system/cpu /sys/devices/system/cpu "${args[@]}" \
+    --setenv HOME /tmp --setenv PATH "$V/bin:$R/bin:$R/usr/bin:/usr/bin:/bin" --setenv LANG C.UTF-8 \
+    --setenv LD_LIBRARY_PATH "$R/usr/lib/x86_64-linux-gnu:$A/usr/lib/x86_64-linux-gnu" \
+    --setenv CPATH "$A/usr/include:$A/usr/include/x86_64-linux-gnu" --setenv LIBRARY_PATH "$A/usr/lib/x86_64-linux-gnu" \
+    --setenv OMP_NUM_THREADS 2 --setenv CK_NUM_THREADS 2 --setenv OPENBLAS_NUM_THREADS 1 \
+    /bin/bash -ec 'tar -xf -; test ! -e /data/cke/forge/secrets; exec "$@"' lab "$@" 2>&1 |tee "$name-$(date +%s).log"
+if [[ ${smoke:-0} == 1 ]];then date -u >"$name.passed"; fi

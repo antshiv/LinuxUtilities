@@ -23,6 +23,26 @@
 <li>Choose <strong>AI Engines</strong> and select a model. Press Enter to review its requirements. Installation fetches pinned CKE sources, Python dependencies and model files as your user. These downloads are separate from APT and can take several GB. Model compatibility varies by CPU, memory and Python version. Indra requires Python 3.12.</li>
 <li>Open <strong>Compute</strong> for local metrics. Remote nodes need separate SSH or WireGuard configuration. Use <strong>Day Notes</strong> to start writing without a model or a network.</li>
 </ol>
+<h2 id="forge-sync">Carry the forge offline</h2>
+<p>Keep a full bare Git cache for each repository on a trusted machine. A user timer fetches branch history and tags every three minutes, including after a reconnect. It never resets a worktree. A fallback server is for reading during an outage. Cache redundancy covers Git objects, not live Gitea accounts, issue discussions, submodules, LFS stores or uncommitted edits.</p>
+<h3>Enroll a laptop</h3>
+<p>Connect to the WireGuard network. Give each device its own SSH key. Register the public key with the primary developer account and the read-only recovery account. Confirm server fingerprints through a trusted channel and install the pinned entries in known_hosts. Never copy another device's private key. Protect the laptop with disk encryption.</p>
+<p>Create <code>~/.config/linuxutilities/forge.json</code>. Replace the two hostnames and add one entry per repository. Use an empty, dedicated cache directory. Do not use a live Gitea repository directory.</p>
+<pre><code>{
+  "root": "~/.local/share/linuxutilities/forge",
+  "repositories": {
+    "LinuxUtilities": {
+      "primary": "ssh://git@primary:2222/antshiv/LinuxUtilities.git",
+      "fallback": "ssh://git@replica:2222/antshiv/LinuxUtilities.git"
+    }
+  }
+}</code></pre>
+<p>Run <code>bash scripts/install_forge_sync.sh</code> from LinuxUtilities. Inspect <code>systemctl --user status linuxutilities-forge.service</code> and <code>python3 scripts/forge_sync.py ~/.config/linuxutilities/forge.json --status</code>. A fallback result might be stale. A disconnected machine keeps its last successful Git data. Allow space for all branches and history.</p>
+<p>Clone a separate worktree from the cache. Fetch from the cache to update remote-tracking branches. Merge changes explicitly. To opt into automatic uploads add <code>"workspace": "~/Workspace/LinuxUtilities"</code> and <code>"device": "t14"</code> inside the repository entry. Only committed branches under <code>travel/t14/</code> are uploaded. Use a distinct device name on every machine. The timer never uploads unrelated work, tags or main. Do not put credentials in the workspace. A divergent branch stops publication and requires manual review. Removed refs remain in the cache for recovery.</p>
+<h3>Server operation</h3>
+<p>Use a different configuration for each role. Primary release tracking uses <code>upstream</code> for the public URL and <code>primary</code> for Gitea. Only main is fast-forwarded. A recovery host uses <code>primary</code> for fetch and <code>replica</code> for its local destination. Keep developer access read-only on the replica. The optional SSH command settings are trusted local configuration, never repository content. Conflicting updates fail without force or deletion.</p>
+<p>For recovery, fence the previous writer, verify the last replicated heads and snapshot, and test restoration with the same Gitea version on a private address. Promote just one writer. Reconcile any unsynced commits before redirecting clients. Never use two active SQLite databases against a shared repository directory.</p>
+<p>Use a Gitea user project for planning across products. Keep the live board authoritative for assignment, and use the replicated Roadmap repository for offline reading. Record revision, test evidence and a next action on each work item. Staging a release is separate from code replication. Protected GitHub main determines which revision the scheduled nightly checks.</p>
 <h2>Other Linux distributions</h2>
 <p>From a <a href="https://github.com/antshiv/LinuxUtilities">source checkout</a>, run the following as your own user. Review the dependency hints and install missing GTK packages first. Fedora and Arch package suggestions are experimental. Keep the checkout for updates.</p>
 <pre><code>./install-desktop --check-portable
@@ -33,3 +53,9 @@
 sudo rm /etc/apt/sources.list.d/linuxutilities.sources
 sudo apt update</code></pre>
 <p>Your personal notes, models and network configuration stay in your home directory.</p>
+
+<h2 id="forge-checks">Test CKE changes before publishing</h2>
+<p>Push a feature branch named <code>lab/topic</code> to the private forge and open a pull request against <code>main</code>. The P3 service polls the owner’s same-repository lab requests. It sends a pinned revision to the isolated Ryzen worker. After main advances, merge the current main into your branch before testing again.</p>
+<p>Five commit statuses cover the execution boundary, changed phase declarations, kernel representation and inventory, DSL policy and circuit tests, and training ledger tests. Phase replay checks execute the consumers for new or changed declarations. A pass with no new declarations makes no numerical claim. Full validation still runs when a change reaches GitHub.</p>
+<p>The controller keeps local records under <code>/data/cke/forge/checks</code>. Match the log prefix from the Gitea status to the file name. Logs on the worker are in <code>reviews</code>. Changes to the base, head or policy invalidate results. Editing the description reruns the boundary check. A failed check remains visible until the relevant inputs change.</p>
+<p>Deployment is specific to the existing two-host installation. Install <code>forge_checks.py</code> and <code>forge_client.py</code> in the primary ops directory. Copy <code>forge_preflight.sh</code> and the two files under <code>scripts/forge_worker/</code> into both ops directories. Use a pinned SSH transport named <code>peer</code>. Keep the credentials, controller and worker outside the submitted checkout. The worker needs the configured read-only toolchain mounts, a bare replica, Bubblewrap and a systemd user manager. The local smoke timer and GitHub jobs are independent.</p>
