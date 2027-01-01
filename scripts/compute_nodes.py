@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from wireguard_link import HELPER, MODES, STATE, reachable, previous_state
+from wireguard_link import installed, HELPER, MODES, STATE, reachable, previous_state
 
 PROFILE = (
     Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
@@ -231,6 +231,11 @@ def status(data, selected=None):
         return "WireGuard offline  ·  Choose Auto to reconnect"
 
 
+def sync_command():
+    script = Path(__file__).resolve().with_name("wireguard_link.py")
+    return ["sudo", "/usr/bin/python3", "-I", str(script), "upgrade"]
+
+
 def hub_status(data):
     state = previous_state(data)
     hub = data["hub"]
@@ -251,6 +256,8 @@ def hub_status(data):
         detail = f"Handshake {elapsed}s ago" if elapsed <= 180 else f"Stale handshake · {elapsed}s ago"
     if reachable(data):
         return True, f"Hub {hub} · SSH reachable · {detail}"
+    if stamp is None and state.get("checked") and state.get("link") == "offline":
+        detail += " · Run linuxutilities wireguard sync to update recovery"
     return False, f"Hub {hub}:22 unreachable · {detail} · SSH probes paused · Retrying in 10s"
 
 
@@ -515,7 +522,7 @@ def gui(data, network=False, engines=False):
     panel.add(Gtk.Image.new_from_pixbuf(loader.get_pixbuf()))
 
     def mode(value):
-        if not HELPER.is_file():
+        if not installed():
             note.set_text(
                 "Install the WireGuard helper first. See the Control Center guide."
             )
@@ -553,6 +560,12 @@ def gui(data, network=False, engines=False):
         )
 
     button(modes, "Reconnect", reconnect)
+
+    def sync_helper():
+        terminal(sync_command())
+        note.set_text("Authenticate to update automatic recovery with your existing keys and route.")
+
+    button(modes, "Sync helper", sync_helper)
 
     scroll = Gtk.ScrolledWindow()
     scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -887,7 +900,7 @@ def gui(data, network=False, engines=False):
             + data["interface"]
             + (" ✓" if iface.exists() else " inactive")
             + "    3  Auto "
-            + ("✓" if HELPER.exists() else "unavailable")
+            + ("✓" if installed() else "unavailable")
         )
         try:
             rx, tx = [
@@ -931,7 +944,7 @@ def main():
         "action",
         nargs="?",
         default="gui",
-        choices=["gui", "engines", "setup", "network", "snapshot", "status", "ssh", "tunnel", "check", *MODES],
+        choices=["gui", "engines", "setup", "network", "snapshot", "status", "ssh", "tunnel", "check", "sync", *MODES],
     )
     parser.add_argument("node", nargs="?")
     parser.add_argument("--local", type=int, default=11435)
@@ -944,8 +957,10 @@ def main():
         from compute_dashboard import load_snapshot
         print(json.dumps(load_snapshot(profile() if args.node else {}, args.node, ssh), indent=2))
         return
+    if args.action == "sync":
+        os.execvp("sudo", sync_command())
     if args.action in (*MODES, "check"):
-        if not HELPER.exists():
+        if not installed():
             parser.error("Install the WireGuard helper first")
         os.execvp("sudo", ["sudo", str(HELPER), args.action])
     try:

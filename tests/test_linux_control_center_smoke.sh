@@ -6,7 +6,20 @@ LOG_FILE="/tmp/linux_control_center_smoke.log"
 APP_BIN="$ROOT_DIR/build/bin/linux_control_center"
 EMPTY_CONTEXT="$(mktemp -d)"
 
-trap 'rm -rf "$EMPTY_CONTEXT"' EXIT
+cleanup_smoke_context() {
+    # Portal and GVfs mounts can outlive the temporary D-Bus session briefly.
+    # Never descend into an active desktop mount during cleanup.
+    for attempt in {1..40}; do
+        if ! mountpoint -q "$EMPTY_CONTEXT/gvfs" && ! mountpoint -q "$EMPTY_CONTEXT/doc"; then
+            rm -rf --one-file-system -- "$EMPTY_CONTEXT"
+            return
+        fi
+        sleep 0.1
+    done
+    echo "Smoke test mounts still active in $EMPTY_CONTEXT" >&2
+    return 1
+}
+trap cleanup_smoke_context EXIT
 
 cd "$ROOT_DIR"
 

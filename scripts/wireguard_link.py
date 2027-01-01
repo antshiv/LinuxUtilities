@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import stat
 import subprocess as sp
 import sys
 import time
@@ -18,6 +19,23 @@ HELPER = Path("/usr/local/libexec/linuxutilities-wireguard")
 STATE = Path("/run/linuxutilities-wireguard.json")
 UNIT = Path("/etc/systemd/system/linuxutilities-wireguard")
 MODES = ("auto", "lan", "vpn", "off")
+
+
+def installed():
+    # Older installers created /usr/local/libexec with root-only traversal.
+    # Check the system unit without changing permissions on that shared directory.
+    try:
+        return stat.S_ISREG(HELPER.stat().st_mode)
+    except PermissionError:
+        unit = UNIT.with_suffix(".service")
+        try:
+            return unit.stat().st_uid == 0 and (
+                f"ExecStart={HELPER} check" in unit.read_text().splitlines()
+            )
+        except OSError:
+            return False
+    except OSError:
+        return False
 
 
 def run(*args):

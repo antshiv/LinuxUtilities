@@ -91,8 +91,10 @@ linuxutilities wireguard auto</code></pre>
 <p>Run the install command from a trusted checkout with the client connected. It installs a
 root-owned helper in /usr/local/libexec, a profile in /etc/wireguard/linuxutilities.json and
 a linuxutilities-wireguard systemd timer. Repeat installation after helper or address changes.
-For an existing managed client run <code>sudo /usr/bin/python3 -I scripts/wireguard_link.py upgrade</code>
-from a trusted checkout. The timer checks the pinned peer and SSH port every 15 seconds.
+For an existing managed client, choose <strong>Sync helper</strong> in Network or run
+<code>linuxutilities wireguard sync</code> from a trusted installation. Authenticate locally
+to update the system helper and timer while keeping the existing keys, endpoints and mode.
+Check <code>linuxutilities wireguard status</code> for hub connectivity after the update. The timer checks the pinned peer and SSH port every 15 seconds.
 The Network tab and dashboard share one hub check every ten seconds. They pause SSH
 metrics during an outage and retry automatically. A recent handshake alone does not
 prove that SSH or the directory is usable. Auto retries the LAN and VPN endpoints

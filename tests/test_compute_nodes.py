@@ -32,6 +32,44 @@ LINK = dict(
 
 
 class TestCompute(unittest.TestCase):
+    def test_private_helper_directory(self):
+        helper = Mock()
+        helper.stat.side_effect = PermissionError()
+        unit = Mock()
+        service = unit.with_suffix.return_value
+        service.stat.return_value.st_uid = 0
+        service.read_text.return_value = f"[Service]\nExecStart={helper} check\n"
+        with patch.object(link, "HELPER", helper), patch.object(link, "UNIT", unit):
+            self.assertTrue(link.installed())
+            service.stat.return_value.st_uid = 1000
+            self.assertFalse(link.installed())
+            service.stat.return_value.st_uid = 0
+            service.read_text.return_value = "ExecStart=/other check"
+            self.assertFalse(link.installed())
+
+    def test_sync_hint_only_for_offline_legacy_state(self):
+        state = dict(link="offline", checked=time.time())
+        with (
+            patch.object(nodes, "previous_state", return_value=state),
+            patch.object(nodes, "route"),
+            patch.object(nodes, "reachable", return_value=False) as probe,
+        ):
+            self.assertIn("wireguard sync", nodes.hub_status(PROFILE)[1])
+            probe.return_value = True
+            self.assertNotIn("wireguard sync", nodes.hub_status(PROFILE)[1])
+            probe.return_value = False
+            state["handshake"] = 0
+            self.assertNotIn("wireguard sync", nodes.hub_status(PROFILE)[1])
+
+    def test_sync_uses_isolated_upgrade(self):
+        with patch.object(sys, "argv", ["compute_nodes.py", "sync"]), patch.object(
+            nodes.os, "execvp", side_effect=SystemExit
+        ) as execute, self.assertRaises(SystemExit):
+            nodes.main()
+        execute.assert_called_once_with("sudo", [
+            "sudo", "/usr/bin/python3", "-I", str(Path(link.__file__).resolve()), "upgrade"
+        ])
+
     def test_bootstrap_and_preservation(self):
         with (
             tempfile.TemporaryDirectory() as tmp,
