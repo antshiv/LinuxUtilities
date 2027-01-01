@@ -7,7 +7,7 @@
 
 # LinuxUtilities
 
-**A desktop control center for AwesomeWM on Linux.** Manage displays and audio, navigate terminal panes, dictate notes, and run a teleprompter from one place.
+LinuxUtilities brings the Linux shell, local AI and networked compute into one desktop workspace. Our mission is to help more people use Linux by making everyday tools easy to discover, run and automate.
 
 [Install](#install) · [Keyboard shortcuts](#keyboard-shortcuts) · [Guides](docs/README.md) · [Online manual](https://linuxutilities.antshiv.com/) · [Source map](#source-map)
 
@@ -24,6 +24,31 @@
 | Drag a paragraph to reorder a script. Click a marker to jump the reader to that line. [Presentation guide](docs/guides/presenting.md). | Open `linuxutilities lab` to review dictation, try [OCR on a sample invoice](docs/assets/screenshots/studio/document.png) and explore datasets. |
 
 ## Install
+
+### Keep your current desktop
+
+[Portable installation guide](https://antshiv.github.io/LinuxUtilities/portable.html) · [Public signing key](https://antshiv.github.io/LinuxUtilities/apt/linuxutilities.asc)
+
+For Debian 12+, Ubuntu 24.04+ and Mint 22+ with Python 3.11 or newer, add the project’s signed APT source once. Requires curl. The signing key is embedded in this repository’s source file.
+
+```bash
+(
+  set -e
+  tmp=$(mktemp -d)
+  cd "$tmp"
+  curl -fsSLO https://antshiv.github.io/LinuxUtilities/apt/linuxutilities.sources
+  echo '6623ef0293cae3f9e57fb97aa3f82153797f7b8967ab18c8c7e710a143f40682  linuxutilities.sources' | sha256sum -c -
+  sudo install -m 0644 linuxutilities.sources /etc/apt/sources.list.d/linuxutilities.sources
+  sudo apt update
+  sudo apt install linuxutilities
+)
+```
+
+Open **LinuxUtilities** from Applications or run `linuxutilities`. Choose **Keyboard shortcuts** to copy a command and assign keys in your desktop settings. Choose **AI Engines** to prepare C-Kernel-Engine and your first model as your own user. Run `linuxutilities doctor` for dependency checks.
+
+From a checkout on other distributions, run `./install-desktop --check-portable` and then `./install-desktop --portable`. This installs a launcher for your account and keeps the checkout in place. Fedora and Arch dependency suggestions are experimental. The portable profile runs GTK tools on X11 and Wayland. Global X11 overlays, window layouts and Terminator pane automation are specific to the full profile.
+
+### Full AwesomeWM desktop
 
 The full desktop targets **Linux Mint 22 or Ubuntu 24.04 on X11**. Use a regular account with Git, sudo, PipeWire and a systemd user session. The optional local speech stack needs an x86-64 CPU with AVX2 and FMA, Python 3.11–3.13 and several GB for models.
 
@@ -43,6 +68,8 @@ Choose **Awesome** at login. If you're already using AwesomeWM, save your work a
 [Installation, updates and rollback](docs/desktop-install.md) · [Voice-only setup](docs/guides/voice.md) · [Build the GTK apps](docs/guides/development.md)
 
 ## Keyboard shortcuts
+
+These bindings ship with the AwesomeWM profile. Other desktops use their own shortcut settings.
 
 **Super** is the Windows or Start key on most keyboards.
 

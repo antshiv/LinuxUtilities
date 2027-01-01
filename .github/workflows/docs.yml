@@ -27,6 +27,21 @@ jobs:
           chmod +x docs/build.sh
           bash docs/build.sh
 
+      - name: Fetch the reviewed public APT archive
+        uses: actions/checkout@v4
+        with:
+          ref: 2ca06bdf06778b2f4bfa4a1ba0ba3c872877bf1a
+          path: public-archive
+          persist-credentials: false
+      - name: Validate and publish the signed repository
+        run: |
+          cd public-archive
+          echo "6623ef0293cae3f9e57fb97aa3f82153797f7b8967ab18c8c7e710a143f40682  linuxutilities.sources" | sha256sum -c -
+          sed -n '/^Signed-By:/,$p' linuxutilities.sources | tail -n +2 | sed 's/^ //;s/^\.$//' | gpg --dearmor > "$RUNNER_TEMP/archive.gpg"
+          gpgv --keyring "$RUNNER_TEMP/archive.gpg" dists/stable/InRelease
+          mkdir ../docs/build/apt
+          cp -R dists pool linuxutilities.asc linuxutilities.sources ../docs/build/apt/
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
