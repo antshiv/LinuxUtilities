@@ -332,9 +332,8 @@ def forward(data, name, local, remote):
 
 
 def terminal(argv):
-    if shutil.which("terminator"):
-        return sp.Popen(["terminator", "-u", "-x", *argv])
-    return sp.Popen(["x-terminal-emulator", "-e", *argv])
+    from desktop_runtime import terminal_command
+    return sp.Popen(terminal_command(argv))
 
 
 def gui(data, network=False, engines=False):

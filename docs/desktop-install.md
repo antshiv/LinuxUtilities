@@ -1,5 +1,7 @@
 # LinuxUtilities on a new laptop
 
+To keep your existing desktop, follow the [portable APT or source installation guide](https://antshiv.github.io/LinuxUtilities/portable.html).
+
 The full desktop targets Ubuntu 24.04 and Linux Mint 22 on X11. Run as your normal user with sudo, Git, a working PipeWire session, systemd user services, Internet access and several GB available. For local speech use an x86-64 CPU with AVX2 and FMA and Python 3.11–3.13. An Awesome login session is required for its global shortcuts.
 
 ## First install

@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Build a fresh public archive in a separate directory. Never stage the GnuPG home.
+set -euo pipefail
+umask 022
+deb=$(realpath "$1")
+out=$2
+key=B7E1D33C2BA535E14E13F6B4B29CB7E813B223C4
+[[ $(dpkg-deb -f "$deb" Package) == linuxutilities && $(dpkg-deb -f "$deb" Architecture) == all ]]
+mkdir "$out"
+cd "$out"
+mkdir -p pool/main/l/linuxutilities dists/stable
+install -m644 "$deb" pool/main/l/linuxutilities/
+gpg --batch --export-options export-minimal --armor --export "$key" >linuxutilities.asc
+test -s linuxutilities.asc
+cat >linuxutilities.sources <<'SOURCE'
+Types: deb
+URIs: https://antshiv.github.io/LinuxUtilities/apt/
+Suites: stable
+Components: main
+Architectures: amd64 arm64
+Signed-By:
+SOURCE
+sed -e 's/^$/./' -e 's/^/ /' linuxutilities.asc >>linuxutilities.sources
+for arch in amd64 arm64; do
+    dir=dists/stable/main/binary-$arch
+    mkdir -p "$dir"
+    apt-ftparchive packages pool >"$dir/Packages"
+    gzip -9n <"$dir/Packages" >"$dir/Packages.gz"
+done
+cd dists/stable
+{
+    echo 'Origin: Antshiv Robotics'
+    echo 'Label: LinuxUtilities'
+    echo 'Suite: stable'
+    echo 'Codename: stable'
+    echo 'Components: main'
+    echo 'Architectures: amd64 arm64'
+    echo 'Acquire-By-Hash: yes'
+    echo "Valid-Until: $(date -Ru -d '+180 days')"
+    apt-ftparchive release .
+} >../metadata
+mv ../metadata Release
+for index in main/binary-*/Packages{,.gz}; do
+    for algo in SHA256 SHA512; do
+        path=$(dirname "$index")/by-hash/$algo
+        mkdir -p "$path"
+        cp "$index" "$path/$("${algo,,}sum" "$index" | cut -d' ' -f1)"
+    done
+done
+signer=${APT_SIGNER:-gpg}
+"$signer" --local-user "$key" --digest-algo SHA256 --clearsign --output InRelease Release
+"$signer" --local-user "$key" --digest-algo SHA256 --armor --detach-sign --output Release.gpg Release
+gpg --batch --verify InRelease
+gpg --batch --verify Release.gpg Release
+cd ../..
+sha256sum linuxutilities.sources pool/main/l/linuxutilities/*.deb

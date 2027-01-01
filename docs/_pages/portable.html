@@ -1,0 +1,35 @@
+<!-- TITLE: Install LinuxUtilities -->
+<!-- NAV: setup -->
+<h1>LinuxUtilities on your desktop</h1>
+<p>LinuxUtilities brings the Linux shell, local AI and networked compute into one desktop workspace. Our mission is to help more people use Linux by making everyday tools easy to discover, run and automate.</p>
+<h2>Install with APT</h2>
+<p>For Debian 12+, Ubuntu 24.04+ and Linux Mint 22+ on amd64 or arm64 with Python 3.11+. The portable package leaves your existing window manager, shortcuts and terminal configuration in place. The full AwesomeWM package uses the same package name and a higher version. Existing full installations stay on that profile.</p>
+<p>Copy this block into a terminal with curl installed. It verifies the downloaded source file before asking for sudo. After this one-time setup, use <code>sudo apt install linuxutilities</code> and normal system updates.</p>
+<pre><code>(
+  set -e
+  tmp=$(mktemp -d)
+  cd "$tmp"
+  curl -fsSLO https://antshiv.github.io/LinuxUtilities/apt/linuxutilities.sources
+  echo '6623ef0293cae3f9e57fb97aa3f82153797f7b8967ab18c8c7e710a143f40682  linuxutilities.sources' | sha256sum -c -
+  sudo install -m 0644 linuxutilities.sources /etc/apt/sources.list.d/linuxutilities.sources
+  sudo apt update
+  sudo apt install linuxutilities
+)</code></pre>
+<p>This is a third-party repository maintained by Antshiv Robotics. Check the <a href="https://antshiv.github.io/LinuxUtilities/apt/linuxutilities.sources">source file</a> and <a href="https://antshiv.github.io/LinuxUtilities/apt/linuxutilities.asc">public key</a>. The key fingerprint is <code>B7E1 D33C 2BA5 35E1 4E13 F6B4 B29C B7E8 13B2 23C4</code>. The embedded key applies to this source. See the <a href="https://manpages.debian.org/stable/apt/apt-secure.8.en.html">Debian APT security guide</a>.</p>
+<h2>First launch</h2>
+<ol>
+<li>Open LinuxUtilities from Applications or type <code>linuxutilities</code>. Run <code>linuxutilities doctor</code> for a dependency report.</li>
+<li>Open <strong>Keyboard shortcuts</strong>, copy the launcher command and use your desktop’s custom shortcuts to assign a free key combination. Try Ctrl+Alt+U for Home and Ctrl+Alt+A for AI Engines. If your desktop has no settings button, use its keyboard preferences.</li>
+<li>Choose <strong>AI Engines</strong> and select a model. Press Enter to review its requirements. Installation fetches pinned CKE sources, Python dependencies and model files as your user. These downloads are separate from APT and can take several GB. Model compatibility varies by CPU, memory and Python version. Indra requires Python 3.12.</li>
+<li>Open <strong>Compute</strong> for local metrics. Remote nodes need separate SSH or WireGuard configuration. Use <strong>Day Notes</strong> to start writing without a model or a network.</li>
+</ol>
+<h2>Other Linux distributions</h2>
+<p>From a <a href="https://github.com/antshiv/LinuxUtilities">source checkout</a>, run the following as your own user. Review the dependency hints and install missing GTK packages first. Fedora and Arch package suggestions are experimental. Keep the checkout for updates.</p>
+<pre><code>./install-desktop --check-portable
+./install-desktop --portable</code></pre>
+<p>The GTK windows support X11 and Wayland. Assign shortcuts through your own desktop. X11 overlays, automatic window placement and Terminator plugins are separate <a href="setup.html">AwesomeWM integrations</a>.</p>
+<h2>Remove the APT installation</h2>
+<pre><code>sudo apt remove linuxutilities
+sudo rm /etc/apt/sources.list.d/linuxutilities.sources
+sudo apt update</code></pre>
+<p>Your personal notes, models and network configuration stay in your home directory.</p>
