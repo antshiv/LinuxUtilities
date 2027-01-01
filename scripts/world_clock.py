@@ -71,12 +71,13 @@ def search(cities, query):
 
 def load(path, cities):
     if not path.exists():
-        return DEFAULTS.copy(), False
+        return DEFAULTS.copy(), False, True
     data = json.loads(path.read_text())
     if (
         not isinstance(data, dict)
         or not isinstance(data.get("cities"), list)
         or type(data.get("use_24h")) is not bool
+        or type(data.get("analog", True)) is not bool
     ):
         raise ValueError("Invalid world clock settings")
     selected = []
@@ -88,15 +89,15 @@ def load(path, cities):
         ):
             raise ValueError("Check saved city names and installed time zones")
         selected.append(tuple(entry))
-    return selected, data["use_24h"]
+    return selected, data["use_24h"], data.get("analog", True)
 
 
-def save(path, cities, use_24h):
+def save(path, cities, use_24h, analog=True):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as f:
         tmp = Path(f.name)
         try:
-            json.dump({"cities": cities, "use_24h": use_24h}, f)
+            json.dump({"cities": cities, "use_24h": use_24h, "analog": analog}, f)
             f.flush()
             os.fsync(f.fileno())
             tmp.replace(path)
@@ -405,6 +406,138 @@ def landscape(widget, cr, city, light):
     cr.paint()
 
 
+def hand_angles(local):
+    """Clockwise angles from twelve. Include partial minutes and hours."""
+    seconds = local.second + local.microsecond / 1_000_000
+    minutes = local.minute + seconds / 60
+    hours = local.hour % 12 + minutes / 60
+    return math.tau * hours / 12, math.tau * minutes / 60, math.tau * seconds / 60
+
+
+def dial(cr, hands=None):
+    """Paint the static dial or just its moving hands in a 180-unit circle."""
+    import cairo
+
+    def circle(radius):
+        cr.arc(0, 0, radius, 0, math.tau)
+        cr.fill()
+
+    cr.set_line_cap(cairo.LINE_CAP_ROUND)
+    if hands is not None:
+        for angle, length, width, tail, tone in zip(
+            hands,
+            (36, 49, 72),
+            (6, 3.7, 1.5),
+            (6, 8, 15),
+            ((0.97, 0.99, 1), (0.97, 0.99, 1), (1, 0.42, 0.28)),
+            strict=True,
+        ):
+            for dy, thickness, rgba in [
+                (2, width + 1.6, (0, 0.02, 0.04, 0.36)),
+                (0, width, (*tone, 1)),
+            ]:
+                cr.save()
+                cr.translate(0, dy)
+                cr.rotate(angle)
+                cr.set_line_width(thickness)
+                cr.set_source_rgba(*rgba)
+                cr.move_to(0, tail)
+                cr.line_to(0, -length)
+                cr.stroke()
+                cr.restore()
+        cr.set_source_rgb(1, 0.42, 0.28)
+        circle(4.5)
+        cr.set_source_rgb(0.1, 0.16, 0.19)
+        circle(2)
+        return
+
+    # Offset the soft shadow slightly below the bezel.
+    cr.save()
+    cr.translate(0, 4)
+    shadow = cairo.RadialGradient(0, 0, 80, 0, 0, 99)
+    for stop, alpha in [(0, 0.42), (0.45, 0.26), (0.75, 0.065), (1, 0)]:
+        shadow.add_color_stop_rgba(stop, 0, 0.025, 0.05, alpha)
+    cr.set_source(shadow)
+    circle(99)
+    cr.restore()
+    rim = cairo.LinearGradient(-34, -86, 34, 86)
+    for stop, luminance in [
+        (0, 0.94),
+        (0.32, 0.49),
+        (0.6, 0.18),
+        (0.91, 0.35),
+        (1, 0.58),
+    ]:
+        rim.add_color_stop_rgb(stop, luminance * 0.87, luminance * 0.96, luminance)
+    cr.arc(0, 0, 87.5, 0, math.tau)
+    cr.set_source(rim)
+    cr.set_line_width(3)
+    cr.stroke()
+    glass = cairo.LinearGradient(-18, -86, 25, 86)
+    glass.add_color_stop_rgba(0, 0.06, 0.12, 0.17, 0.64)
+    glass.add_color_stop_rgba(0.55, 0.03, 0.08, 0.13, 0.47)
+    glass.add_color_stop_rgba(1, 0.02, 0.06, 0.11, 0.85)
+    cr.set_source(glass)
+    circle(86)
+    cr.select_font_face("Oswald", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+    for index in range(60):
+        angle = index * math.tau / 60
+        major = index % 5 == 0
+        cr.save()
+        cr.rotate(angle)
+        cr.set_line_width(2.6 if major else 1.1)
+        cr.set_source_rgba(0.94, 1, 1, 1 if major else 0.62)
+        cr.move_to(0, -80)
+        cr.line_to(0, -73 if major else -77)
+        cr.stroke()
+        cr.restore()
+        if major:
+            text = str(index // 5 or 12)
+            cr.set_font_size(16 if index % 15 == 0 else 13)
+            bx, by, w, h, *_ = cr.text_extents(text)
+            cr.move_to(
+                math.sin(angle) * 60 - w / 2 - bx, -math.cos(angle) * 60 - h / 2 - by
+            )
+            cr.text_path(text)
+            cr.set_source_rgba(0.01, 0.04, 0.08, 0.35)
+            cr.set_line_width(2)
+            cr.stroke_preserve()
+            cr.set_source_rgb(0.95, 0.99, 1)
+            cr.fill()
+
+
+def draw_card(widget, cr, city):
+    import cairo
+
+    width, height = widget.get_allocated_width(), widget.get_allocated_height()
+    scale = widget.get_scale_factor()
+    key = width, height, scale, widget.light
+
+    def position(ctx):
+        ctx.translate(width - 119, height / 2)
+        size = max(0.55, min(0.97, (width - 204) / 200))
+        ctx.scale(size, size)
+
+    # Cache the illustration and dial, so each tick paints only three hands.
+    if getattr(widget, "layer_key", None) != key:
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width * scale, height * scale)
+        surface.set_device_scale(scale, scale)
+        ctx = cairo.Context(surface)
+        ctx.save()
+        landscape(widget, ctx, city, widget.light)
+        ctx.restore()
+        if widget.analog:
+            position(ctx)
+            dial(ctx)
+        widget.layer = surface
+        widget.layer_key = key
+    cr.set_source_surface(widget.layer)
+    cr.paint()
+    if widget.analog:
+        position(cr)
+        dial(cr, widget.angles)
+
+
 def main():
     import gi
 
@@ -422,6 +555,7 @@ def main():
     #compute {background:#10181c}
     #compute label {color:#f3f6fc}
     #compute label.city {font-size:24px;font-weight:bold}
+    #compute label.small-clock {font-size:36px;font-weight:bold}
     #compute label.clock {font-size:49px;font-weight:bold}
     #compute label.offset {color:#aad9d4;font-size:15px;letter-spacing:1px}
     #compute label.date {font-size:17px;color:#e3eaf0}
@@ -467,7 +601,7 @@ def main():
 
     cities = catalog()
     try:
-        selected, use_24h = load(SETTINGS, cities)
+        selected, use_24h, analog = load(SETTINGS, cities)
     except (OSError, ValueError) as exc:
         error(f"{exc}\nReview {SETTINGS}")
         return
@@ -475,14 +609,15 @@ def main():
     win.add(root)
     bar = network_brand.header(root, "WORLD CLOCK")
 
-    def update(new, mode):
-        nonlocal selected, use_24h
+    def update(new, mode, *, toggle=False):
+        nonlocal selected, use_24h, analog
+        view = not analog if toggle else analog
         try:
-            save(SETTINGS, new, mode)
+            save(SETTINGS, new, mode, view)
         except OSError as exc:
             error(exc)
             return False
-        selected, use_24h = new, mode
+        selected, use_24h, analog = new, mode, view
         rebuild()
         return True
 
@@ -550,6 +685,8 @@ def main():
 
     mode_button = btn("", lambda _: update(selected, not use_24h))
     bar.set_valign(Gtk.Align.CENTER)
+    view_button = btn("", lambda _: update(selected, use_24h, toggle=True))
+    bar.add(view_button)
     bar.add(mode_button)
     bar.add(btn("+  Add city", picker, "primary"))
     scroll = Gtk.ScrolledWindow(vexpand=True)
@@ -588,10 +725,14 @@ def main():
         now = datetime.now(UTC)
         minutes = round(slider.get_value() / 15) * 15
         key = (int(now.timestamp() / 60), minutes, now.astimezone().utcoffset())
+        instant = now + timedelta(minutes=minutes)
+        if analog:
+            for zone, _, _, _, art in cards:
+                art.angles = hand_angles(instant.astimezone(ZoneInfo(zone)))
+                art.queue_draw()
         if not force and last == key:
             return True
         last = key
-        instant = now + timedelta(minutes=minutes)
         local = instant.astimezone()
         reference.set_text(
             f"Local   ·   {clock_text(local, use_24h)}   {local:%Z}     /     {local:%A, %b} {local.day}"
@@ -613,6 +754,10 @@ def main():
     columns = 2
 
     def rebuild():
+        view_button.set_label("Digital" if analog else "Wall clock")
+        view_button.set_tooltip_text(
+            "Switch to digital view" if analog else "Show analog wall clocks"
+        )
         mode_button.set_label("12 h" if use_24h else "24 h")
         mode_button.set_tooltip_text("Switch to " + mode_button.get_label() + " format")
         for child in grid.get_children():
@@ -625,11 +770,14 @@ def main():
             frame = Gtk.Overlay(hexpand=True)
             art = Gtk.DrawingArea(height_request=204)
             art.location = LOCATIONS.get(city, zone_locations().get(zone))
-            art.connect("draw", lambda w, c, name=city: landscape(w, c, name, w.light))
+            art.analog = analog
+            art.connect("draw", lambda w, c, name=city: draw_card(w, c, name))
             frame.add(art)
             info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=20, spacing=3)
             row = Gtk.Box(spacing=8)
             title = label(city, "city")
+            if analog:
+                title.set_margin_end(155)
             title.set_ellipsize(Pango.EllipsizeMode.END)
             title.set_tooltip_text(f"{city}  ·  {zone}")
             row.pack_start(title, True, True, 0)
@@ -645,7 +793,7 @@ def main():
             close.get_accessible().set_name("Remove " + city)
             row.add(close)
             info.add(row)
-            face = label("", "clock")
+            face = label("", "small-clock" if analog else "clock")
             info.pack_start(face, True, True, 0)
             date = label("", "date")
             offset = label("", "offset")

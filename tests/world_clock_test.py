@@ -43,10 +43,10 @@ class WorldClockTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "user" / "world-clock.json"
             cities = clock.catalog()
-            self.assertEqual(clock.load(path, cities), (clock.DEFAULTS, False))
+            self.assertEqual(clock.load(path, cities), (clock.DEFAULTS, False, True))
             for selected in [clock.DEFAULTS[::-1], []]:
                 clock.save(path, selected, True)
-                self.assertEqual(clock.load(path, cities), (selected, True))
+                self.assertEqual(clock.load(path, cities), (selected, True, True))
             path.write_text('{"cities":[["Invalid","Bad/Zone"]],"use_24h":false}')
             with self.assertRaises(ValueError):
                 clock.load(path, cities)
@@ -65,3 +65,28 @@ class WorldClockTests(unittest.TestCase):
         west = clock.sunlight(instant, clock.LOCATIONS["Mumbai"])
         east = clock.sunlight(instant, (22.53, 88.37))
         self.assertLess(west[0], east[0] - 9)
+
+    def test_analog_hands_follow_local_time(self):
+        import math
+
+        instant = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
+        self.assertEqual(clock.hand_angles(instant), (0, 0, 0))
+        hour, minute, second = clock.hand_angles(
+            instant.replace(hour=15, minute=15, second=30)
+        )
+        self.assertAlmostEqual(math.degrees(hour), 97.75)
+        self.assertAlmostEqual(math.degrees(minute), 93)
+        self.assertAlmostEqual(math.degrees(second), 180)
+
+    def test_wall_clock_view_persists_and_reads_older_settings(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "clock.json"
+            path.write_text('{"cities":[["Mumbai","Asia/Kolkata"]],"use_24h":true}')
+            cities = clock.catalog()
+            chosen, format24, analog = clock.load(path, cities)
+            self.assertTrue(analog)
+            self.assertTrue(format24)
+            clock.save(path, chosen, format24, False)
+            self.assertEqual(
+                clock.load(path, cities), ([("Mumbai", "Asia/Kolkata")], True, False)
+            )
