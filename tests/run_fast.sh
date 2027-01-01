@@ -5,6 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 cd "$ROOT_DIR"
 
+python3 tests/forge_sync_test.py
 bash tests/import_screenshot_copy.sh
 echo "[fast] Bash syntax checks"
 for script in \
@@ -17,6 +18,7 @@ for script in \
     tests/test_linux_control_center_smoke.sh \
     import_screenshots.sh \
     install_gromit_profile.sh \
+    scripts/install_forge_sync.sh \
     scripts/audio_bt_profile.sh \
     scripts/audio_source_route.sh \
     scripts/install_audio_service.sh \
