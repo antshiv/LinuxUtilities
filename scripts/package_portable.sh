@@ -7,7 +7,7 @@ trap 'rm -rf -- "$stage"' EXIT
 root=$stage/root
 app=$root/usr/lib/linuxutilities
 mkdir -p "$root"/{DEBIAN,usr/bin,usr/share/applications} "$app" build/portable
-git ls-files -z -- scripts assets/antshiv assets/examples linuxutilities voice import_screenshots.sh docs/guides/MICROPHONE_HELP.md |
+git ls-files -z -- scripts webapps launch_presenter_canvas.sh launch_presenter_storyboard.sh launch_teleprompter.sh assets/antshiv assets/examples linuxutilities voice import_screenshots.sh docs/guides/MICROPHONE_HELP.md |
     tar -cf - --null --no-recursion -T - | tar -xf - -C "$app"
 ln -s ../lib/linuxutilities/scripts/portable-launcher "$root/usr/bin/linuxutilities"
 version="0.1.$(git show -s --format=%ct HEAD)"

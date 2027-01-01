@@ -2,15 +2,15 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PAGE="$ROOT_DIR/teleprompter.html"
+PAGE="$ROOT_DIR/webapps/teleprompter.html"
 
 if [[ ! -f "$PAGE" ]]; then
     echo "Teleprompter page not found: $PAGE" >&2
     exit 1
 fi
 
-if [[ -z "${DISPLAY:-}" ]]; then
-    echo "DISPLAY is not set. Run this from your desktop session." >&2
+if [[ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
+    echo "No X11 or Wayland display is set. Run this from your desktop session." >&2
     exit 1
 fi
 

@@ -84,9 +84,9 @@ AwesomeWM hotkeys in `rc.lua`:
 - `Gromit Clear` (clear strokes)
 - `Dash Anchor`, `Dash Segment`, `Dot Segment`, `Arrow Segment` (real-time flow overlays)
 - `Install Gromit Profile` (installs `config/gromit-mpx.cfg` to `~/.config/gromit-mpx.cfg`)
-- `Presenter Canvas` (opens `presenter_canvas.html` via `launch_presenter_canvas.sh`)
-- `Storyboard DSL` (opens `presenter_storyboard.html` via `launch_presenter_storyboard.sh`)
-- `Teleprompter` (opens `teleprompter.html` via `launch_teleprompter.sh`)
+- `Presenter Canvas` (opens `webapps/presenter_canvas.html` via `launch_presenter_canvas.sh`)
+- `Storyboard DSL` (opens `webapps/presenter_storyboard.html` via `launch_presenter_storyboard.sh`)
+- `Teleprompter` (opens `webapps/teleprompter.html` via `launch_teleprompter.sh`)
 - `Shortcut Cheat Sheet` (open complete keyboard/mouse/shell mapping)
 - `Manim Workspace` (opens terminal in `~/Workspace/manim` with venv)
 - `Manim Version` (runs `manim --version` in terminal)
@@ -151,13 +151,13 @@ Note:
 - You can override the port per run, e.g. `PRESENTER_CANVAS_PORT=39001 ./launch_presenter_canvas.sh`.
 
 Code layout (ES modules):
-- `assets/js/presenter-canvas/state.js`: constants, state creation, artboard/state helpers
-- `assets/js/presenter-canvas/selection.js`: selection + marquee behavior
-- `assets/js/presenter-canvas/handles.js`: point/corner handle editing
-- `assets/js/presenter-canvas/pathfinder.js`: pathfinder operations
-- `assets/js/presenter-canvas/history.js`: undo/redo history stack
-- `assets/js/presenter-canvas/render.js`: frame rendering
-- `assets/js/presenter-canvas/main.js`: wiring and app orchestration
+- `webapps/assets/js/presenter-canvas/state.js`: constants, state creation, artboard/state helpers
+- `webapps/assets/js/presenter-canvas/selection.js`: selection + marquee behavior
+- `webapps/assets/js/presenter-canvas/handles.js`: point/corner handle editing
+- `webapps/assets/js/presenter-canvas/pathfinder.js`: pathfinder operations
+- `webapps/assets/js/presenter-canvas/history.js`: undo/redo history stack
+- `webapps/assets/js/presenter-canvas/render.js`: frame rendering
+- `webapps/assets/js/presenter-canvas/main.js`: wiring and app orchestration
 
 Core controls inside the canvas:
 - `1..9` and `0`: switch tools (select, pen, line, arrow, rect, ellipse, text, icon, eraser, pan)

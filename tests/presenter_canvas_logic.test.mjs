@@ -6,10 +6,10 @@ import {
   makeArtboard,
   sanitizeArtboards,
   createInitialState
-} from '../assets/js/presenter-canvas/state.js';
-import { createSelectionController } from '../assets/js/presenter-canvas/selection.js';
-import { createHistoryController } from '../assets/js/presenter-canvas/history.js';
-import { createPathfinderController } from '../assets/js/presenter-canvas/pathfinder.js';
+} from '../webapps/assets/js/presenter-canvas/state.js';
+import { createSelectionController } from '../webapps/assets/js/presenter-canvas/selection.js';
+import { createHistoryController } from '../webapps/assets/js/presenter-canvas/history.js';
+import { createPathfinderController } from '../webapps/assets/js/presenter-canvas/pathfinder.js';
 
 test('uid returns stable unique ids', () => {
   const ids = new Set();

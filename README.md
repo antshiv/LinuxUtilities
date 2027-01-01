@@ -92,6 +92,7 @@ These bindings ship with the AwesomeWM profile. Other desktops use their own sho
 | [src/cursor-spotlight](src/cursor-spotlight/) · [src/gtk-dsl](src/gtk-dsl/) | X11 spotlight and GTK layout demo |
 | [linuxutils](linuxutils/) · [rc.lua](rc.lua) | AwesomeWM modules, key bindings and startup configuration |
 | [scripts](scripts/) · [terminator_plugins](terminator_plugins/) | Voice, workspace, network, presentation and terminal integrations |
+| [webapps](webapps/) | Presenter Canvas, Storyboard and browser teleprompter. Open with `linuxutilities web`. |
 | [assets](assets/) · [icons](icons/) | Interface artwork, browser tools, fonts and [Antshiv Robotics logos](assets/antshiv/) |
 | [config](config/) · [dsl](dsl/) | Configuration examples and interface layouts |
 | [packaging](packaging/) · [android](android/) | Voice packaging and the Android companion |

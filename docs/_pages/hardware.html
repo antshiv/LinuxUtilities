@@ -1,0 +1,19 @@
+<!-- TITLE: Hardware and embedded tools -->
+<!-- NAV: tools -->
+<h1>Hardware and embedded tools</h1>
+<p>Open <strong>Utilities → Hardware</strong> in Control Center, choose <strong>Hardware</strong> in the portable launcher or run <code>linuxutilities hardware</code>. The window reads Linux device information without opening a video stream, attaching to a debug probe or changing USB permissions.</p>
+<h2>Identify a device</h2>
+<p>Connect a device and press Refresh. Compare its vendor and product ID with the device documentation. For a terminal view, run <code>linuxutilities hardware --status</code>. The inventory checks normal user access to raw USB nodes, USB serial ports and USBTMC instruments separately. A working video device can coexist with restricted raw USB access. A writable node alone does not prove that a tool supports the device.</p>
+
+<h2>Studio and ATEM</h2>
+<p>Run <code>linuxutilities atem</code>. Select your switcher’s Ethernet address in OpenSwitcher. USB Preview opens a Blackmagic capture device with ffplay. Close preview before opening the same device in OBS. If the device is busy, use OBS to monitor the output. Preview requires ffplay and fuser.</p>
+<p><a href="https://docs.openswitcher.org/usbtransport.html">OpenSwitcher documents USB control</a> for ATEM Mini devices. Check the exact product ID against your installed pyatem version. Some versions detach kernel drivers when opening USB control, which can interrupt webcam and audio. The panel leaves switching to OpenSwitcher and never starts a USB control session automatically.</p>
+<p>For a Stream Deck or pedal, open <a href="https://github.com/StreamController/StreamController">StreamController</a> to configure actions. Hardware detection and button mappings are separate. The studio tab also links to OBS, the audio mixer and camera settings.</p>
+
+<h2>Embedded systems and instruments</h2>
+<p>Run <code>linuxutilities embedded</code>. Follow the <a href="https://docs.zephyrproject.org/latest/develop/getting_started/index.html">Zephyr getting started guide</a> to set up a workspace. In the same environment, use <code>west boards</code> to identify the target. Choose the trusted application folder containing CMakeLists.txt, enter the board target and copy the build command. Check it before running in your activated workspace. The command builds in the application’s build directory. Flashing and debugging remain separate steps.</p>
+<p>Tool detection checks PATH. A vendor installation or virtual environment may need to be added to PATH before opening Hardware. Use the official distribution pages for <a href="https://www.nxp.com/design/design-center/software/development-software/mcuxpresso-software-and-tools-/mcuxpresso-integrated-development-environment-ide%3AMCUXpresso-IDE">NXP MCUXpresso</a>, <a href="https://www.ti.com/tool/download/CCSTUDIO">TI Code Composer Studio</a>, <a href="https://www.microchip.com/en-us/development-tool/mplab-x-ide">Microchip MPLAB X</a> and <a href="https://www.saleae.com/downloads">Saleae Logic</a>.</p>
+<p>For oscilloscopes and loads, check <a href="https://siglentna.com/operating-tip/siglent-products-support-scpi/">SIGLENT SCPI support</a> and the programming manual for your exact model. This release lists USBTMC device files. It sends no instrument commands.</p>
+
+<h2>Web apps</h2>
+<p>Run <code>linuxutilities web</code> to launch Presenter Canvas, Storyboard or the browser teleprompter. The HTML pages and Canvas modules live under <code>webapps/</code>. Existing launch scripts still work.</p>

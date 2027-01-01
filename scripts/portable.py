@@ -29,6 +29,12 @@ TOOLS = [
         "Pair a WireGuard device or manage an existing network.",
         "Ctrl+Alt+W",
     ),
+    (
+        "Hardware",
+        "hardware",
+        "USB devices, embedded tools, ATEM controls and web apps.",
+        "Ctrl+Alt+H",
+    ),
     ("Camera", "camera", "Adjust attached V4L2 cameras with v4l-utils.", "Ctrl+Alt+K"),
 ]
 
