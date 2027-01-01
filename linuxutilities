@@ -26,6 +26,7 @@ case ${1:-} in
                 exit 0 ;;
             *) echo 'Usage: linuxutilities folders [init]' >&2; exit 2 ;;
         esac ;;
+    portable) shift; exec "$root/scripts/portable-launcher" "$@" ;;
     setup) shift; exec "$root/install-desktop" --install "$@" ;;
     update) shift; exec "$root/install-desktop" --update "$@" ;;
     timezone) shift; exec /usr/bin/python3 "$root/scripts/timezone_rules.py" "$@" ;;
@@ -51,6 +52,6 @@ case ${1:-} in
     notes) shift; exec /usr/bin/python3 "$root/scripts/day_notes.py" "$@" ;;
     hands-free) exec /usr/bin/python3 "$root/scripts/voice_desktop.py" --hands-free ;;
     doctor) exec /usr/bin/python3 "$root/scripts/voice_overlay.py" doctor ;;
-    -h|--help) echo 'Usage: linuxutilities [setup | update | folders [init] | timezone [check|update] [--zone REGION] | i [--history] | camera | displays | prompter [edit|toggle|play|reset] | breaks [status|settings|start|test|rest|restart] | lab | engines [status|benchmark|run MODEL] | compute [snapshot [NODE]] | network | install android | android-qr | devices | wireguard [setup|status|auto|lan|vpn|off|ssh NODE|tunnel NODE] | center [--comfort | --rest | --breaks | --speak] | doctor | notes [YYYY-MM-DD] | hands-free | --panel defaults|calendar|printers|layout|shortcuts]'; exit ;;
+    -h|--help) echo 'Usage: linuxutilities [portable | setup | update | folders [init] | timezone [check|update] [--zone REGION] | i [--history] | camera | displays | prompter [edit|toggle|play|reset] | breaks [status|settings|start|test|rest|restart] | lab | engines [status|benchmark|run MODEL] | compute [snapshot [NODE]] | network | install android | android-qr | devices | wireguard [setup|status|auto|lan|vpn|off|ssh NODE|tunnel NODE] | center [--comfort | --rest | --breaks | --speak] | doctor | notes [YYYY-MM-DD] | hands-free | --panel defaults|calendar|printers|layout|shortcuts]'; exit ;;
 esac
 exec "$root/build/bin/linux_control_center" "$root" "$@"

@@ -1152,7 +1152,7 @@ class DayNotes(Gtk.Application):
 
     def voice_action(self, action, parameter):
         win = self.get_active_window()
-        if win and win.is_active() and win.get_window().get_xid() == parameter.get_uint32():
+        if win and win.is_active() and hasattr(win.get_window(), "get_xid") and win.get_window().get_xid() == parameter.get_uint32():
             if action.get_name() == "talk":
                 win.talk()
             else:

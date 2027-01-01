@@ -12,8 +12,14 @@ packages=(tzdata python3-qrcode python3-pil wireguard-tools openssh-client iprou
 build=(build-essential pkg-config libgtk-4-dev libxrandr-dev libx11-dev libfontconfig1-dev)
 mode=${1:---help}
 case "$mode" in
+    --portable|--check-portable|--build-portable-deb)
+        (( $# == 1 )) || { echo 'Unexpected argument' >&2; exit 2; }
+        if [[ $mode == --build-portable-deb ]]; then exec bash scripts/package_portable.sh; fi
+        if [[ $mode == --check-portable ]]; then exec /usr/bin/python3 scripts/portable.py --check; fi
+        exec /usr/bin/python3 scripts/portable.py --install ;;
     --check|--install|--update|--deploy|--build-deb) ;;
-    *) echo 'Usage: ./install-desktop --check | --install [--without-voice] | --update | --build-deb'
+    *) echo 'Keep your desktop: ./install-desktop --check-portable | --portable | --build-portable-deb'
+       echo 'Usage: ./install-desktop --check | --install [--without-voice] | --update | --build-deb'
        echo '--deploy applies a prebuilt desktop without APT. Full setup also downloads several GB of local voice models.'
        [[ "$mode" == --help || "$mode" == -h ]] && exit 0
        exit 2 ;;
