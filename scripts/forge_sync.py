@@ -116,6 +116,14 @@ def main():
     os.umask(0o077)
     cfg = json.loads(args.config.read_text())
     root = Path(cfg["root"]).expanduser()
+    if args.status:
+        # Reports are atomically replaced, so reads need no writer lock.
+        for name in cfg["repositories"]:
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+                raise ValueError("invalid repository name")
+            status = root / (name + ".json")
+            print(name, status.read_text() if status.exists() else "pending")
+        return 0
     root.mkdir(parents=True, exist_ok=True)
     failed = False
     with (root / ".sync.lock").open("a") as lock:
@@ -124,9 +132,6 @@ def main():
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
                 raise ValueError("invalid repository name")
             status = root / (name + ".json")
-            if args.status:
-                print(name, status.read_text() if status.exists() else "pending")
-                continue
             try:
                 result = sync(root / (name + ".git"), settings)
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
