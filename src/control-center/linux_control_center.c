@@ -5644,7 +5644,7 @@ static GtkWidget *gtk4_build_utilities_tab(Gtk4State *state) {
     gtk_box_append(GTK_BOX(root), title);
     gtk_box_append(GTK_BOX(root), subtitle);
     gtk_box_append(GTK_BOX(root), surface_button(state, "World Clock   ·   Compare cities and plan meetings", "clock"));
-    gtk_box_append(GTK_BOX(root), surface_button(state, "Gitea   ·   Register this device and check Git caches", "gitea"));
+    gtk_box_append(GTK_BOX(root), surface_button(state, "Infrastructure   ·   WireGuard, Gitea and AI setup", "gitea"));
     gtk_box_append(GTK_BOX(root), surface_button(state, "Hardware   ·   USB, ATEM, embedded tools and web apps", "hardware"));
     gtk_grid_set_column_homogeneous(GTK_GRID(grid),TRUE);
     utility_catalog(state->window,root,grid,buttons);
