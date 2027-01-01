@@ -17,6 +17,8 @@ jobs:
           python-version: '3.12'
       - name: Reader protocol and documentation policy tests
         run: python3 -m unittest -v tests.test_cke_kokoro_reader tests.test_docs_policy
+      - name: WireGuard recovery and VPN directory tests
+        run: python3 -m unittest -v tests.test_compute_nodes tests.test_vpn_directory
       - name: Test the accessibility workspace
         run: |
           sudo apt-get update -qq
