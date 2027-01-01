@@ -25,7 +25,15 @@
 </ol>
 <h2 id="forge-sync">Carry the forge offline</h2>
 <p>Keep a full bare Git cache for each repository on a trusted machine. A user timer fetches branch history and tags every three minutes, including after a reconnect. It never resets a worktree. A fallback server is for reading during an outage. Cache redundancy covers Git objects, not live Gitea accounts, issue discussions, submodules, LFS stores or uncommitted edits.</p>
-<h3>Enroll a laptop</h3>
+<h3>Register this device with managed Gitea</h3>
+<p>Open <strong>Gitea</strong> in the portable launcher or Control Center’s Utilities page, or run <code>linuxutilities gitea</code>. Enter the repository and two already trusted SSH aliases. Choose <strong>Check servers</strong> to verify connectivity, then <strong>Register read-only key</strong>. Automatic fetching every three minutes is optional and applies to all configured caches.</p>
+<pre><code>linuxutilities forge register --check antshiv/LinuxUtilities p3 ryzen
+linuxutilities forge register --sync antshiv/LinuxUtilities p3 ryzen
+linuxutilities forge status</code></pre>
+<p>This workflow requires authorized SSH shell access to both managed hosts, their existing <code>/data/cke/forge/ops/api.py</code> helper and Gitea SSH on port 2222. The replica must allow SSH forwarding to the primary. The helper performs registration on each host. No Gitea credentials are copied to the laptop. For ordinary Gitea accounts use the manual setup below.</p>
+<p>LinuxUtilities pins each Git host key through the trusted SSH connection. It creates a dedicated unencrypted Ed25519 key under <code>~/.config/linuxutilities/forge-devices/</code> for unattended fetches. Protect the laptop with disk encryption. Only the public key is registered as a read-only deploy key on both copies. Both must return a main branch before the cache configuration is saved. Existing checkouts and remotes stay unchanged.</p>
+<p>If registration stops partway through, the first key can remain registered. Retry with the same settings to reuse it. To revoke a device, remove its matching LinuxUtilities deploy key from both repositories under Settings → Deploy Keys. A changed host key requires manual review.</p>
+<h3>Enroll a laptop manually</h3>
 <p>Connect to the WireGuard network. Give each device its own SSH key. Register the public key with the primary developer account and the read-only recovery account. Confirm server fingerprints through a trusted channel and install the pinned entries in known_hosts. Never copy another device's private key. Protect the laptop with disk encryption.</p>
 <p>For a fetch-only cache, register the device public key as a read-only deploy key on each private copy.
 Use a trusted SSH configuration with the device identity and pinned host keys. If only the hub

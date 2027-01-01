@@ -22,7 +22,7 @@ def endpoint(value):
     return value
 
 
-def add(config, name, primary, fallback, ssh_config=None):
+def add(config, name, primary, fallback, ssh_config=None, *, validate_only=False):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
         raise ValueError("Invalid cache name")
     entry = {"primary": endpoint(primary), "fallback": endpoint(fallback)}
@@ -51,6 +51,8 @@ def add(config, name, primary, fallback, ssh_config=None):
             raise ValueError("Repository already configured. Review forge.json first.")
         if (Path(data["root"]).expanduser() / (name + ".git")).exists():
             raise ValueError("Cache directory already exists")
+        if validate_only:
+            return
         repos[name] = entry
         with tempfile.NamedTemporaryFile(dir=config.parent, delete=False) as out:
             tmp = Path(out.name)

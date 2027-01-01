@@ -9,9 +9,11 @@ if [[ -f "$kit/ready" ]]; then
     export LINUXUTILS_WHISPER_RUN_DIR="${LINUXUTILS_WHISPER_RUN_DIR:-$kit/run}"
 fi
 case ${1:-} in
+    gitea) exec /usr/bin/python3 "$root/scripts/forge_enroll.py" --gui ;;
     forge)
         config="$HOME/.config/linuxutilities/forge.json"
         case ${2:-status} in
+            register) shift 2; exec /usr/bin/python3 "$root/scripts/forge_enroll.py" "$@" ;;
             add) shift 2; exec /usr/bin/python3 "$root/scripts/forge_setup.py" "$@" ;;
             install|status|sync)
                 (( $# <= 2 )) || { echo "Unexpected forge arguments" >&2; exit 2; }
@@ -21,7 +23,7 @@ case ${1:-} in
                     status) exec /usr/bin/python3 "$root/scripts/forge_sync.py" "$config" --status ;;
                     sync) exec systemctl --user start linuxutilities-forge.service ;;
                 esac ;;
-            *) echo "Usage: linuxutilities forge [add|install|sync|status]" >&2; exit 2 ;;
+            *) echo "Usage: linuxutilities forge [register|add|install|sync|status]" >&2; exit 2 ;;
         esac ;;
     folders)
         case "${2:-}" in
@@ -76,6 +78,6 @@ case ${1:-} in
     notes) shift; exec /usr/bin/python3 "$root/scripts/day_notes.py" "$@" ;;
     hands-free) exec /usr/bin/python3 "$root/scripts/voice_desktop.py" --hands-free ;;
     doctor) exec /usr/bin/python3 "$root/scripts/voice_overlay.py" doctor ;;
-    -h|--help) echo 'Usage: linuxutilities [portable | setup | update | forge [add|install|sync|status] | folders [init] | timezone [check|update] [--zone REGION] | i [--history] | hardware [--status] | embedded | atem [install|usb [setup|deck|status|audio|preview-N|cut|auto]] | web | camera | displays | prompter [edit|toggle|play|reset] | breaks [status|settings|start|test|rest|restart] | lab | engines [status|benchmark|run MODEL] | compute [snapshot [NODE]] | network | install android | android-qr | devices | wireguard [setup|status|sync|auto|lan|vpn|off|ssh NODE|tunnel NODE] | center [--comfort | --rest | --breaks | --speak] | doctor | notes [YYYY-MM-DD] | hands-free | --panel defaults|calendar|printers|layout|shortcuts]'; exit ;;
+    -h|--help) echo 'Usage: linuxutilities [portable | setup | update | gitea | forge [register|add|install|sync|status] | folders [init] | timezone [check|update] [--zone REGION] | i [--history] | hardware [--status] | embedded | atem [install|usb [setup|deck|status|audio|preview-N|cut|auto]] | web | camera | displays | prompter [edit|toggle|play|reset] | breaks [status|settings|start|test|rest|restart] | lab | engines [status|benchmark|run MODEL] | compute [snapshot [NODE]] | network | install android | android-qr | devices | wireguard [setup|status|sync|auto|lan|vpn|off|ssh NODE|tunnel NODE] | center [--comfort | --rest | --breaks | --speak] | doctor | notes [YYYY-MM-DD] | hands-free | --panel defaults|calendar|printers|layout|shortcuts]'; exit ;;
 esac
 exec "$root/build/bin/linux_control_center" "$root" "$@"

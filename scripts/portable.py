@@ -21,6 +21,7 @@ TOOLS = [
         "Ctrl+Alt+A",
     ),
     ("Compute", "compute", "Inspect this machine and linked SSH nodes.", "Ctrl+Alt+C"),
+    ("Gitea", "gitea", "Register this device for read-only Git caches.", "Ctrl+Alt+G"),
     ("AI Studio", "lab", "Review speech, documents and datasets.", "Ctrl+Alt+I"),
     ("Day Notes", "notes", "Write and search your daily notes.", "Ctrl+Alt+N"),
     (
@@ -78,6 +79,7 @@ def check():
     for group, cmds in [
         ("AI builds", ["git", "make", "gcc", "g++"]),
         ("Compute", ["ssh", "ip", "wg"]),
+        ("Gitea", ["ssh", "ssh-keygen", "git"]),
         ("Camera", ["v4l2-ctl"]),
     ]:
         missing = [c for c in cmds if not shutil.which(c)]
