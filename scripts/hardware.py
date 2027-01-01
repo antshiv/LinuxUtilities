@@ -116,6 +116,8 @@ def usb_control(identifier):
     ids = getattr(UsbProtocol, "PRODUCTS", None)
     if ids is None:
         return "Check USB support in OpenSwitcher"
+    if identifier == "1edb:be83":
+        return "ATEM Mini Extreme ISO  ·  LinuxUtilities USB adapter  ·  interface 2"
     if int(identifier.split(":")[1], 16) not in ids:
         return "USB ID missing from local pyatem · use Ethernet for switching"
     return "USB ID listed · USB control may interrupt webcam audio or video"
@@ -264,16 +266,33 @@ def gui(tab):
         for dev in info["usb"]:
             access = "Raw USB read/write" if dev["access"] else "Raw USB restricted"
             row(devices, dev["name"], f"{dev['id']}   ·   {dev['node']}   ·   {access}")
-        ids = [d["id"] for d in info["usb"] if d["id"].startswith("1edb:")]
         line = row(
             studio,
             "ATEM switcher",
-            "Choose your Ethernet address in OpenSwitcher. Keep USB available for webcam and audio capture.",
+            "Choose Ethernet or the USB adapter below. Audio and video keep their Linux drivers.",
         )
-        launch(line, "OpenSwitcher", ["switcher-control"])
+        launch(line, "Ethernet", ["switcher-control"])
         link(line, "https://docs.openswitcher.org/manual/overview.html")
-        for ident in ids:
-            row(studio, "Blackmagic  ·  " + ident, usb_control(ident))
+        for dev in info["usb"]:
+            ident = dev["id"]
+            if not ident.startswith("1edb:"):
+                continue
+            line = row(studio, "Blackmagic  ·  " + ident, usb_control(ident))
+            if ident == "1edb:be83":
+                base = [str(ROOT / "linuxutilities"), "atem", "usb"]
+                if dev["access"] and shutil.which("switcher-control"):
+                    launch(line, "USB switcher", base)
+                    launch(line, "USB audio", [*base, "audio"])
+                elif not dev["access"]:
+                    from desktop_runtime import terminal_command
+
+                    button(
+                        line,
+                        "Enable access",
+                        lambda args=base: sp.Popen(terminal_command([*args, "setup"])),
+                    )
+                else:
+                    link(line, "https://openswitcher.org/", "Get OpenSwitcher")
         if not info["blackmagic_video"]:
             row(studio, "USB video", "No Blackmagic V4L2 capture device detected.")
         for node in info["blackmagic_video"]:

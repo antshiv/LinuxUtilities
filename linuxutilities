@@ -59,7 +59,15 @@ case ${1:-} in
     network|wireguard) if (( $# == 1 )); then exec /usr/bin/python3 "$root/scripts/compute_nodes.py" network; fi ;&
     compute) shift; exec /usr/bin/python3 "$root/scripts/compute_nodes.py" "$@" ;;
     i) shift; exec "$root/scripts/i" "$@" ;;
-    hardware|embedded|atem|web) exec /usr/bin/python3 "$root/scripts/hardware.py" "$@" ;;
+    atem)
+        if [[ ${2:-} == usb ]]; then
+            shift 2
+            if [[ ${1:-} == setup ]]; then exec "$root/scripts/atem_usb_access.sh"; fi
+            if [[ ${1:-} == deck ]]; then exec /usr/bin/python3 "$root/scripts/atem_deck.py"; fi
+            exec /usr/bin/python3 "$root/scripts/atem_usb.py" "$@"
+        fi
+        exec /usr/bin/python3 "$root/scripts/hardware.py" "$@" ;;
+    hardware|embedded|web) exec /usr/bin/python3 "$root/scripts/hardware.py" "$@" ;;
     camera) exec /usr/bin/python3 "$root/scripts/studio_camera.py" ;;
     displays) exec "$root/build/bin/linux_control_center" "$root" --panel displays ;;
     prompter) shift; if (( $# == 0 )); then exec "$root/build/bin/linux_control_center" "$root" --panel prompter; fi; exec /usr/bin/python3 "$root/scripts/studio_prompter.py" "$@" ;;
@@ -67,6 +75,6 @@ case ${1:-} in
     notes) shift; exec /usr/bin/python3 "$root/scripts/day_notes.py" "$@" ;;
     hands-free) exec /usr/bin/python3 "$root/scripts/voice_desktop.py" --hands-free ;;
     doctor) exec /usr/bin/python3 "$root/scripts/voice_overlay.py" doctor ;;
-    -h|--help) echo 'Usage: linuxutilities [portable | setup | update | forge [add|install|sync|status] | folders [init] | timezone [check|update] [--zone REGION] | i [--history] | hardware [--status] | embedded | atem | web | camera | displays | prompter [edit|toggle|play|reset] | breaks [status|settings|start|test|rest|restart] | lab | engines [status|benchmark|run MODEL] | compute [snapshot [NODE]] | network | install android | android-qr | devices | wireguard [setup|status|sync|auto|lan|vpn|off|ssh NODE|tunnel NODE] | center [--comfort | --rest | --breaks | --speak] | doctor | notes [YYYY-MM-DD] | hands-free | --panel defaults|calendar|printers|layout|shortcuts]'; exit ;;
+    -h|--help) echo 'Usage: linuxutilities [portable | setup | update | forge [add|install|sync|status] | folders [init] | timezone [check|update] [--zone REGION] | i [--history] | hardware [--status] | embedded | atem [usb [setup|deck|status|audio|preview-N|cut|auto]] | web | camera | displays | prompter [edit|toggle|play|reset] | breaks [status|settings|start|test|rest|restart] | lab | engines [status|benchmark|run MODEL] | compute [snapshot [NODE]] | network | install android | android-qr | devices | wireguard [setup|status|sync|auto|lan|vpn|off|ssh NODE|tunnel NODE] | center [--comfort | --rest | --breaks | --speak] | doctor | notes [YYYY-MM-DD] | hands-free | --panel defaults|calendar|printers|layout|shortcuts]'; exit ;;
 esac
 exec "$root/build/bin/linux_control_center" "$root" "$@"
