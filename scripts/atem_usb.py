@@ -23,7 +23,9 @@ try:
     import usb.util
     from pyatem import command, protocol, transport
 except ImportError as exc:
-    raise SystemExit("Install openswitcher, python3-pyatem and python3-usb.") from exc
+    raise SystemExit(
+        "Run linuxutilities atem install to add OpenSwitcher and USB support."
+    ) from exc
 
 PID = 0xBE83
 SOCKET = "\0linuxutilities-atem-" + str(os.getuid())

@@ -72,3 +72,47 @@ class HardwareTests(unittest.TestCase):
             for bad in ("", "--help", "a;ls", "../invalid"):
                 with self.assertRaises(ValueError):
                     hardware.zephyr_command(project, bad)
+
+
+class OpenSwitcherTests(unittest.TestCase):
+    def test_detect_without_optional_packages(self):
+        with patch.dict(sys.modules, {"pyatem": None}):
+            self.assertIn("Extreme ISO", hardware.usb_control("1edb:be83"))
+
+    @patch.object(hardware.sp, "run")
+    def test_no_changes_on_cancel_or_existing_install(self, run):
+        with (
+            patch.object(hardware, "usb_ready", side_effect=[True, False, False]),
+            patch.object(hardware, "can_install", side_effect=[True, False]),
+            patch("builtins.input", return_value="") as prompt,
+        ):
+            self.assertEqual(hardware.install_switcher(), 0)
+            self.assertEqual(hardware.install_switcher(), 0)
+            self.assertEqual(hardware.install_switcher(), 1)
+            prompt.assert_called_once()
+            run.assert_not_called()
+
+    @patch.object(hardware.sp, "run")
+    def test_install_only_after_confirmation(self, run):
+        with (
+            patch.object(hardware, "usb_ready", side_effect=[False, True, False]),
+            patch.object(hardware, "can_install", return_value=True),
+            patch("builtins.input", return_value="yes"),
+        ):
+            run.return_value.returncode = 0
+            self.assertEqual(hardware.install_switcher(), 0)
+            run.assert_called_once_with(
+                [
+                    "sudo",
+                    "apt-get",
+                    "install",
+                    "--no-install-recommends",
+                    "--no-remove",
+                    "openswitcher",
+                    "python3-pyatem",
+                    "python3-usb",
+                ],
+                check=False,
+            )
+            run.return_value.returncode = 100
+            self.assertEqual(hardware.install_switcher(), 100)

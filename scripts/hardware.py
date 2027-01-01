@@ -1,6 +1,7 @@
 """Inventory USB hardware without claiming interfaces or opening device streams."""
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -108,7 +109,61 @@ def inventory(sysroot=Path("/sys"), dev=Path("/dev")):
     return {"usb": usb, "ports": ports, "blackmagic_video": sorted(videos)}
 
 
+SWITCHER_PACKAGES = ("openswitcher", "python3-pyatem", "python3-usb")
+SWITCHER_URL = "https://openswitcher.org/"
+
+
+def usb_ready():
+    return (
+        bool(shutil.which("switcher-control"))
+        and Path("/usr/share/switcher/atem.gresource").is_file()
+        and all(importlib.util.find_spec(name) for name in ("pyatem", "usb"))
+    )
+
+
+def can_install():
+    return bool(shutil.which("apt-get") and shutil.which("sudo"))
+
+
+def install_switcher():
+    if usb_ready():
+        print("OpenSwitcher and the USB libraries are already installed.")
+        return 0
+    if not can_install():
+        print("See", SWITCHER_URL, "for OpenSwitcher installation options.")
+        return 1
+    print(
+        "Optional ATEM packages from your configured repositories:", *SWITCHER_PACKAGES
+    )
+    print("USB permissions and Stream Deck settings will remain unchanged.")
+    if input(
+        "Install OpenSwitcher and its dependencies? [y/N] "
+    ).strip().lower() not in ("y", "yes"):
+        return 0
+    result = sp.run(
+        [
+            "sudo",
+            "apt-get",
+            "install",
+            "--no-install-recommends",
+            "--no-remove",
+            *SWITCHER_PACKAGES,
+        ],
+        check=False,
+    )
+    if result.returncode or not usb_ready():
+        print(
+            "Could not verify OpenSwitcher USB support. Check package availability or visit",
+            SWITCHER_URL,
+        )
+        return result.returncode or 1
+    print("Ready. Open Studio & ATEM with linuxutilities atem.")
+    return 0
+
+
 def usb_control(identifier):
+    if identifier == "1edb:be83":
+        return "ATEM Mini Extreme ISO  ·  LinuxUtilities USB adapter  ·  interface 2"
     try:
         from pyatem.transport import UsbProtocol
     except ImportError:
@@ -116,8 +171,6 @@ def usb_control(identifier):
     ids = getattr(UsbProtocol, "PRODUCTS", None)
     if ids is None:
         return "Check USB support in OpenSwitcher"
-    if identifier == "1edb:be83":
-        return "ATEM Mini Extreme ISO  ·  LinuxUtilities USB adapter  ·  interface 2"
     if int(identifier.split(":")[1], 16) not in ids:
         return "USB ID missing from local pyatem · use Ethernet for switching"
     return "USB ID listed · USB control may interrupt webcam audio or video"
@@ -242,6 +295,45 @@ def gui(tab):
     embedded = page("embedded", "Embedded & instruments")
     web = page("web", "Web apps")
 
+    def setup_action(line, title, argv, ready):
+        def start():
+            from desktop_runtime import terminal_command
+
+            terminal = sp.Popen(terminal_command(argv))
+            status.set_text(
+                "Follow the terminal prompts. Press Refresh if the panel does not update."
+            )
+            action.set_sensitive(False)
+
+            def check():
+                if not action.get_parent():
+                    return False
+                if terminal.poll() is not None or ready():
+                    refresh()
+                    return False
+                return True
+
+            GLib.timeout_add_seconds(2, check)
+
+        action = button(line, title, start)
+
+    def offer_install(line, title):
+        if can_install():
+            setup_action(
+                line,
+                title,
+                [
+                    "/usr/bin/python3",
+                    str(Path(__file__).resolve()),
+                    "atem",
+                    "--install",
+                    "--wait",
+                ],
+                usb_ready,
+            )
+        else:
+            link(line, SWITCHER_URL, "Get OpenSwitcher")
+
     def refresh():
         for box in (devices, studio):
             for child in box.get_children():
@@ -266,12 +358,18 @@ def gui(tab):
         for dev in info["usb"]:
             access = "Raw USB read/write" if dev["access"] else "Raw USB restricted"
             row(devices, dev["name"], f"{dev['id']}   ·   {dev['node']}   ·   {access}")
+        installed = shutil.which("switcher-control")
         line = row(
             studio,
-            "ATEM switcher",
-            "Choose Ethernet or the USB adapter below. Audio and video keep their Linux drivers.",
+            "OpenSwitcher",
+            "Control an ATEM over Ethernet or use a supported USB device below."
+            if installed
+            else "Optional ATEM control for Ethernet and USB. Install only if you use a switcher.",
         )
-        launch(line, "Ethernet", ["switcher-control"])
+        if installed:
+            launch(line, "OpenSwitcher · Ethernet", ["switcher-control"])
+        else:
+            offer_install(line, "Install OpenSwitcher")
         link(line, "https://docs.openswitcher.org/manual/overview.html")
         for dev in info["usb"]:
             ident = dev["id"]
@@ -280,19 +378,20 @@ def gui(tab):
             line = row(studio, "Blackmagic  ·  " + ident, usb_control(ident))
             if ident == "1edb:be83":
                 base = [str(ROOT / "linuxutilities"), "atem", "usb"]
-                if dev["access"] and shutil.which("switcher-control"):
-                    launch(line, "USB switcher", base)
+                if not installed:
+                    continue
+                if not usb_ready():
+                    offer_install(line, "Install USB support")
+                elif dev["access"]:
+                    launch(line, "OpenSwitcher · USB", base)
                     launch(line, "USB audio", [*base, "audio"])
-                elif not dev["access"]:
-                    from desktop_runtime import terminal_command
-
-                    button(
-                        line,
-                        "Enable access",
-                        lambda args=base: sp.Popen(terminal_command([*args, "setup"])),
-                    )
                 else:
-                    link(line, "https://openswitcher.org/", "Get OpenSwitcher")
+                    setup_action(
+                        line,
+                        "Enable USB access",
+                        [*base, "setup"],
+                        lambda path=dev["node"]: os.access(path, os.R_OK | os.W_OK),
+                    )
         if not info["blackmagic_video"]:
             row(studio, "USB video", "No Blackmagic V4L2 capture device detected.")
         for node in info["blackmagic_video"]:
@@ -390,7 +489,19 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("tab", choices=["hardware", "embedded", "atem", "web"])
     parser.add_argument("--status", action="store_true")
+    parser.add_argument("--install", action="store_true")
+    parser.add_argument("--wait", action="store_true")
     args = parser.parse_args()
+    if args.install:
+        if args.tab != "atem" or args.status:
+            parser.error("Use linuxutilities atem install")
+        try:
+            code = install_switcher()
+            if code and args.wait:
+                input("Press Enter to close.")
+        except (EOFError, KeyboardInterrupt):
+            code = 1
+        raise SystemExit(code)
     if args.status:
         print(json.dumps(inventory(), indent=2))
     else:
