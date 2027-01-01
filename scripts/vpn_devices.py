@@ -27,23 +27,44 @@ class NoRedirect(HTTPRedirectHandler):
         raise ValueError("The VPN directory must not redirect")
 
 
+def checked_inventory(d, inventory):
+    if not isinstance(inventory, dict) or type(inventory.get("updated")) is not int:
+        raise ValueError("Invalid VPN directory timestamp")
+    if abs(time.time() - inventory["updated"]) > 100:
+        raise ValueError("Expired inventory")
+    rows = inventory.get("devices")
+    if not isinstance(rows, list):
+        raise ValueError("Invalid VPN directory")
+    names, addresses, hubs = set(), set(), []
+    for row in rows:
+        if (not isinstance(row, dict) or not isinstance(row.get("name"), str)
+                or not re.fullmatch(NAME, row["name"]) or not isinstance(row.get("ip"), str)
+                or row.get("role") not in ("peer", "hub") or type(row.get("seen")) is not int):
+            raise ValueError("Invalid VPN device")
+        ip = ipaddress.IPv4Address(row["ip"])
+        name = row["name"].lower()
+        if (not ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified
+                or name in names or ip in addresses):
+            raise ValueError("Duplicate or invalid VPN identity")
+        names.add(name)
+        addresses.add(ip)
+        if row["role"] == "hub":
+            hubs.append(row["ip"])
+    if hubs != [d["hub"]]:
+        raise ValueError("Directory does not identify this hub")
+    return rows
+
+
 def devices(d):
     if d.get("local_hub"):
         from vpn_directory import SNAP
         if SNAP.stat().st_uid != 0:
             raise ValueError("Untrusted hub snapshot")
-        inventory = json.loads(SNAP.read_text())
-        if abs(time.time() - inventory["updated"]) > 100:
-            raise ValueError("Hub snapshot expired")
-        if not any(r["ip"] == d["hub"] and r["role"] == "hub" for r in inventory["devices"]):
-            raise ValueError("Wrong hub snapshot")
-        return inventory["devices"]
+        return checked_inventory(d, json.loads(SNAP.read_text()))
     route(d)
     with build_opener(ProxyHandler({}), NoRedirect()).open(url(d) + "/devices.json", timeout=4) as r:
         inventory = json.loads(r.read(1024 * 1024))
-    if abs(time.time() - inventory["updated"]) > 100:
-        raise ValueError("Expired inventory")
-    return inventory["devices"]
+    return checked_inventory(d, inventory)
 
 
 def admin(d, *args):
@@ -68,7 +89,11 @@ def enrollment_values(d, cfg):
     port = int(cfg["port"])
     if not 1 <= port <= 65535:
         raise ValueError("Invalid port")
-    endpoints = [str(ipaddress.IPv4Address(cfg[k])) for k in ("vpn", "lan")]
+    from wireguard_link import public_endpoint
+    if cfg["vpn"]:
+        public_endpoint(cfg["vpn"])
+    lan = str(ipaddress.IPv4Address(cfg["lan"]))
+    endpoints = [cfg["vpn"] or lan, lan]
     if len(base64.b64decode(pub, validate=True)) != 32:
         raise ValueError("Expected the WireGuard hub public key")
     return net, pub, port, endpoints
@@ -144,6 +169,9 @@ def enroll(d, name):
     image = Gtk.Image()
     box.add(image)
     lan = Gtk.CheckButton(label="Home Wi-Fi endpoint (use one profile at a time)")
+    if not cfg["vpn"]:
+        lan.set_active(True)
+        lan.set_sensitive(False)
     box.add(lan)
 
     def show(*_):

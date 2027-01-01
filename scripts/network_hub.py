@@ -46,12 +46,17 @@ def plan(name, lan, vpn, network, port, count):
         raise ValueError("Choose 2–254 computers and UDP port 1024–65535.")
     if lan not in lan_addresses():
         raise ValueError("Choose the hub's current private LAN address.")
-    external = ipaddress.IPv4Address(vpn)
-    if not external.is_global or external.is_multicast:
-        raise ValueError("Enter the public IPv4 address of the router.")
+    if vpn:
+        # The installed roaming helper is standalone. Load its validator from
+        # the same trusted package when running with Python isolated mode.
+        import runpy
+        validator = runpy.run_path(str(Path(__file__).with_name("wireguard_link.py")))
+        validator["public_endpoint"](vpn)
     net = ipaddress.IPv4Network(network)
-    if net.prefixlen != 24 or not any(net.subnet_of(p) for p in PRIVATE):
-        raise ValueError("Choose a private /24 network.")
+    if not 16 <= net.prefixlen <= 30 or not any(net.subnet_of(p) for p in PRIVATE):
+        raise ValueError("Use a private subnet from /16 to /30.")
+    if count > net.num_addresses - 2:
+        raise ValueError("Choose a larger subnet for this many computers.")
     if any(net.overlaps(r) for r in networks()):
         raise ValueError("Network overlaps an existing route. Choose another /24.")
     return dict(interface=DEV, hub=str(net[1]), network=str(net), port=port,
@@ -81,6 +86,7 @@ def configuration(cfg, secret):
     if not re.fullmatch("[A-Za-z0-9+/]{43}=", secret):
         raise ValueError("Key generation failed")
     return f"""[Interface]
+# LinuxUtilities managed hub v1
 PrivateKey = {secret}
 Address = {cfg['hub']}/32
 ListenPort = {cfg['port']}
@@ -147,6 +153,8 @@ if __name__ == "__main__":
         parser.add_argument(field, type=int if field in ("port", "count") else str)
     parser.add_argument("--ssh", action="store_true")
     args = vars(parser.parse_args())
+    if args["vpn"] == "-":
+        args["vpn"] = ""
     ssh = args.pop("ssh")
     try:
         install(plan(**args), ssh)

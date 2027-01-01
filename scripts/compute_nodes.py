@@ -490,7 +490,7 @@ def gui(data, network=False, engines=False):
     info.set_spacing(3)
     label(info, "QUICK START    /    WIREGUARD", "accent")
     label(info, "Connect to your private network", "ready")
-    label(info, "Auto switches between your home LAN and public VPN endpoint.")
+    label(info, "LAN only · No public endpoint" if data.get("lan_only") else "Auto switches between your home LAN and public VPN endpoint.")
     actions = box(quick, True, True)
     actions.set_spacing(4)
     connect = button(actions, "⚡   Connect automatically", lambda: mode("auto"), True)
@@ -550,7 +550,8 @@ def gui(data, network=False, engines=False):
 
     route_buttons = {}
     for value, title in zip(MODES, ("Auto", "Home LAN", "Public VPN", "Disconnect")):
-        route_buttons[value] = button(modes, title, lambda v=value: mode(v))
+        if value != "vpn" or not data.get("lan_only"):
+            route_buttons[value] = button(modes, title, lambda v=value: mode(v))
 
     def reconnect():
         terminal(
