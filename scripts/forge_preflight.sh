@@ -62,6 +62,12 @@ PY
     compiler)
         python version/v8/scripts/audit_dsl_policy_v8.py
         python -m pytest -q tests/test_v8_dsl_policy.py tests/test_v8_dsl_family_neutrality.py             tests/test_v8_circuit_interface_validation.py tests/test_v8_provider_consumer_gate.py
+        # Support older CKE bases during rollout. Once present on the base,
+        # deleting the emitted-C regression must fail the compiler job.
+        regression=tests/test_v8_generated_prefill_bindings.py
+        if git cat-file -e "$base:$regression" 2>/dev/null || git cat-file -e "HEAD:$regression" 2>/dev/null; then
+            python -m pytest -q "$regression"
+        fi
         ;;
     native-server)
         export PYTHONPATH=/data/cke/merge2025r/usr/share/cke-server-tests
