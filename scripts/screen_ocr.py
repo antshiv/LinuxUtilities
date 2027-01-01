@@ -17,6 +17,14 @@ def notify(message):
 
 
 def recognize(image):
+    if not all(p.is_file() for p in (
+        ENGINE / ".venv/bin/python", ENGINE / "version/v8/scripts/run_multimodal_bridge_v8.py",
+        MODEL / "Qwen3VL-8B-Instruct-Q4_K_M.gguf", MODEL / "mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf",
+    )):
+        import model_runner
+        if not model_runner.verified("indra"):
+            raise ValueError("Install Indra Tiny in AI Engines first")
+        return model_runner.indra(model_runner.BASE / "indra", image, False), "complete"
     # Keep only compiled runtimes across requests. The bridge report contains text.
     for name in ("encoder", "decoder"):
         (CACHE / name).mkdir(exist_ok=True)
@@ -72,5 +80,5 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
-        notify("OCR failed. Check the local CKE model and desktop tools.")
+        notify("OCR failed. Check Indra Tiny in AI Engines and the desktop capture tools.")
         raise

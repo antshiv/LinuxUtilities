@@ -48,7 +48,7 @@ def write(path, content, mode=0o600):
     tmp.replace(path)
 
 
-def reachable(c):
+def reachable(c, port=22):
     try:
         with socket.socket() as sock:
             sock.settimeout(2)
@@ -57,7 +57,7 @@ def reachable(c):
                 socket.SO_BINDTODEVICE,
                 c["interface"].encode() + b"\0",
             )
-            sock.connect((c["hub"], 22))
+            sock.connect((c["hub"], port))
             return True
     except OSError:
         return False
@@ -71,7 +71,45 @@ def choices(mode, local, current):
     return ["lan", "vpn"] if current != "vpn" else ["vpn", "lan"]
 
 
-def switch(c):
+def handshake(c):
+    fields = run("wg", "show", c["interface"], "latest-handshakes").split()
+    if len(fields) != 2 or fields[0] != c["peer"]:
+        raise ValueError("Unexpected WireGuard peer")
+    return int(fields[1])
+
+
+def stale(stamp, now):
+    return not stamp or now - stamp > 180
+
+
+def previous_state(c):
+    try:
+        state = json.loads(STATE.read_text())
+        if isinstance(state, dict) and state.get("interface") == c["interface"]:
+            return state
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def retry_socket(c, previous, now, stamp):
+    # Only renew a dedicated roaming client's ephemeral UDP socket.
+    # Avoid moving working tunnels or overriding a fixed ListenPort.
+    if (
+        c["mode"] != "auto"
+        or (not stale(stamp, now) and previous.get("directory") is not False)
+        or previous.get("failures", 0) < 2
+        or now - previous.get("renewed", 0) < 300
+    ):
+        return False
+    config = Path("/etc/wireguard", c["interface"] + ".conf").read_text()
+    if re.search(r"(?im)^\s*ListenPort\s*=", config):
+        return False
+    run("wg", "set", c["interface"], "listen-port", "0")
+    return True
+
+
+def switch(c, health=None):
     dev, peer = c["interface"], c["peer"]
     service = f"wg-quick@{dev}.service"
     if c["mode"] == "off":
@@ -90,17 +128,61 @@ def switch(c):
     current = next((k for k, v in endpoints.items() if v == old), None)
     route = json.loads(run("ip", "-j", "-4", "route", "get", c["lan"]))[0]
     local = "gateway" not in route and route.get("dev") != dev
-    if c["mode"] == "auto" and current == "vpn" and local and STATE.exists():
-        previous = json.loads(STATE.read_text())
-        if previous.get("network") != route.get("prefsrc"):
-            current = None
+    previous = previous_state(c)
+    changed = (previous.get("network"), previous.get("uplink")) != (
+        route.get("prefsrc"),
+        route.get("dev"),
+    )
+    if health is not None:
+        now = int(time.time())
+        stamp = handshake(c)
+        health.update(
+            network=route.get("prefsrc"),
+            uplink=route.get("dev"),
+            handshake=stamp,
+            renewed=previous.get("renewed", 0),
+            failures=previous.get("failures", 0) + 1,
+        )
+        if previous.get("failures", 0) >= 2:
+            if reachable(c) or reachable(c, 8787):
+                previous["directory"] = True
+                previous["failures"] = 0
+        if previous.get("failures", 0) >= 2 and retry_socket(c, previous, now, stamp):
+            health["renewed"] = now
+            changed = True
+    if c["mode"] == "auto" and changed:
+        current = None
     for key in choices(c["mode"], local, current):
-        if key != current or key != choices(c["mode"], local, current)[0]:
+        # Reapply after a failed check even when roaming kept the same IP.
+        if key != current or previous.get("failures", 0):
             run("wg", "set", dev, "peer", peer, "endpoint", endpoints[key])
         for attempt in range(2):
             if reachable(c):
+                if health is not None:
+                    health.update(failures=0, handshake=handshake(c))
+                    health.pop("directory", None)
                 return key
-            time.sleep(0.5)
+            if not attempt:
+                time.sleep(0.5)
+        if health is not None:
+            health["handshake"] = handshake(c)
+            if health["handshake"] > stamp or (
+                key == current and not stale(health["handshake"], int(time.time()))
+            ):
+                health["directory"] = reachable(c, 8787)
+                if (
+                    not health["directory"]
+                    and c["mode"] == "auto"
+                    and local
+                    and previous.get("failures", 0) >= 2
+                ):
+                    continue
+                health["endpoint"] = key
+                raise RuntimeError(
+                    "Recent WireGuard handshake but hub SSH did not respond"
+                )
+    if health is not None and "directory" not in health:
+        health["directory"] = False
     if old != "(none)":
         run("wg", "set", dev, "peer", peer, "endpoint", old)
     raise RuntimeError("Hub SSH unreachable. Previous endpoint restored.")
@@ -138,20 +220,21 @@ CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
 Description=Recheck LinuxUtilities WireGuard when networks change
 [Timer]
 OnBootSec=25s
-OnUnitActiveSec=45s
-AccuracySec=5s
+OnUnitActiveSec=15s
+AccuracySec=1s
 [Install]
 WantedBy=timers.target
 """,
         0o644,
     )
     run("systemctl", "daemon-reload")
-    run("systemctl", "enable", "--now", UNIT.name + ".timer")
+    run("systemctl", "enable", UNIT.name + ".timer")
+    run("systemctl", "restart", UNIT.name + ".timer")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("install", "check", *MODES))
+    parser.add_argument("action", choices=("install", "upgrade", "check", *MODES))
     parser.add_argument("--profile", type=Path)
     args = parser.parse_args()
     if os.geteuid() != 0:
@@ -167,6 +250,10 @@ def main():
             install(json.loads(args.profile.read_text()))
         c = json.loads(CONFIG.read_text())
         validate(c)
+        if args.action == "upgrade":
+            if c["mode"] == "off":
+                parser.error("Reconnect the managed interface before upgrading")
+            install(c)
         if args.action in MODES:
             if (args.action == "off") != (c["mode"] == "off"):
                 run(
@@ -183,13 +270,14 @@ def main():
             checked=int(time.time()),
         )
         try:
-            result["link"] = switch(c)
-            if result["link"] != "off":
-                result["network"] = json.loads(
-                    run("ip", "-j", "-4", "route", "get", c["lan"])
-                )[0].get("prefsrc")
+            result["link"] = switch(c, result)
             print("WireGuard", result["link"])
+        except RuntimeError as exc:
+            if args.action not in ("check", "upgrade") or "handshake" not in result:
+                raise
+            print(str(exc), "Retrying automatically.")
         finally:
+            result["checked"] = int(time.time())
             write(STATE, json.dumps(result), 0o644)
 
 

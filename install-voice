@@ -59,6 +59,7 @@ install -m644 scripts/voice_{agent,cadence,document,kokoro,player,overlay,route,
     scripts/summary_player.lua "$app/scripts/"
 install -m755 scripts/{audio_bt_profile,test_terminator_send}.sh "$app/scripts/"
 install -m644 assets/summary_script_player.html "$app/assets/"
+install -m644 scripts/cke_source.py "$app/scripts/"
 install -m644 scripts/day_notes.py "$app/scripts/"
 mkdir -p "$root/usr/lib/systemd/user"
 cat >"$root/usr/lib/systemd/user/cke-kokoro.service" <<'UNIT'

@@ -1,0 +1,3 @@
+[submodule "third_party/C-Kernel-Engine"]
+	path = third_party/C-Kernel-Engine
+	url = https://github.com/C-Kernel-Engine/C-Kernel-Engine.git

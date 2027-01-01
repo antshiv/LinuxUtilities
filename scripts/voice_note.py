@@ -483,8 +483,14 @@ def main() -> int:
         elapsed = round(time.monotonic() - stopped, 2)
         retry = report.with_suffix(".retry.json")
         recovered = not live_text and retry.is_file()
+        if actual == "Whisper Base" and args.run_dir == voice_models.HOME/"run":
+            marker = voice_models.HOME/"ready"
+            if marker.is_file():
+                revision = marker.read_text().strip()
         atomic(note_dir/"asr.json", dict(engine_revision="server" if args.server_port and live_text else revision or "custom or legacy",
                requested=requested, model=actual,
+               execution=("Ryzen SSH" if remote_model and live_text else
+                          "Configured server" if args.server_port and live_text else "Local CPU"),
                live=bool(live_text), full_final=bool(getattr(live, "full_final", False)),
                fallback=bool(live and not live_text and not getattr(live, "full_final", False)),
                finish_seconds=elapsed,

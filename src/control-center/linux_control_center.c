@@ -1143,6 +1143,9 @@ static void gtk4_apply_css(Gtk4State *state) {
         ".lcu-root button:focus-visible { outline: 2px solid #81ded2; outline-offset: 1px; }\n"
         ".lcu-panel { padding: 12px 16px; border-radius: 10px; }\n"
         ".lcu-root button.suggested-action { background: #8ee3d5; color: #10272a; font-weight: 700; }\n"
+        ".lcu-root button.android-install { background: #8ee3d5; color: #10272a; border: 1px solid #acf2e7; border-radius: 7px; padding: 0 16px; min-height: 42px; font-weight: 700; box-shadow: none; text-shadow: none; }\n"
+        ".lcu-root button.android-install:hover { background: #abf4e8; }\n"
+        ".lcu-root button.android-install:active { background: #69cbbc; border-color: #69cbbc; }\n"
         ".lcu-root notebook > header tab:checked { box-shadow: inset 0 -2px #78d9c8; }\n"
         ".lcu-navigation > header tab { padding: 9px 12px 8px; }\n"
         ".lcu-voice-deck { background: linear-gradient(100deg, #092534, #123f4e 58%, #1b3f42); border: 1px solid #579ba1; border-radius: 15px; padding: 12px 16px; box-shadow: 0 10px 24px rgba(0,0,0,0.22); }\n"
@@ -5486,7 +5489,20 @@ static GtkWidget *gtk4_build_connectivity_tab(Gtk4State *state) {
     gtk_box_append(GTK_BOX(root), intro);
     gtk_grid_set_column_homogeneous(GTK_GRID(grid),TRUE);
     radio_cards(state,root);
-    gtk_box_append(GTK_BOX(root),surface_button(state,"Install on Android","android-qr"));
+    GtkWidget *install = surface_button(state, "Install on Android", "android-qr");
+    GtkWidget *content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 9);
+    gtk_box_append(GTK_BOX(content), gtk_image_new_from_icon_name("phone-symbolic"));
+    gtk_box_append(GTK_BOX(content), gtk_label_new(gtk_button_get_label(GTK_BUTTON(install))));
+    gtk_button_set_child(GTK_BUTTON(install), content);
+    gtk_widget_set_halign(install, GTK_ALIGN_START);
+    gtk_widget_add_css_class(install, "android-install");
+    gtk_widget_set_tooltip_text(install, "Show the QR code to download Antshiv Network");
+    GtkWidget *network_actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    GtkWidget *wireguard = surface_button(state, "WireGuard & Compute", "network");
+    gtk_widget_add_css_class(wireguard, "suggested-action");
+    gtk_box_append(GTK_BOX(network_actions), wireguard);
+    gtk_box_append(GTK_BOX(network_actions), install);
+    gtk_box_append(GTK_BOX(root), network_actions);
     GtkWidget *advanced=gtk_expander_new("More tools   ·   Bluetooth repair, Tailscale, diagnostics and audio");
     gtk_expander_set_child(GTK_EXPANDER(advanced),grid);
     gtk_box_append(GTK_BOX(root),advanced);
@@ -7849,7 +7865,7 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     gtk_widget_set_halign(theme_dd, GTK_ALIGN_END);
 
     gtk_box_append(GTK_BOX(header), surface_button(state, "AI Lab", "lab"));
-    gtk_box_append(GTK_BOX(header), surface_button(state, "Compute", "wireguard"));
+    gtk_box_append(GTK_BOX(header), surface_button(state, "Compute", "compute"));
     gtk_box_append(GTK_BOX(header), surface_button(state, "Workspace", "center"));
     gtk_box_append(GTK_BOX(header), spacer);
     GtkWidget *hide_tabs = gtk_toggle_button_new_with_label("Focus");

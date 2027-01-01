@@ -2,7 +2,8 @@
 set -eu
 root="$(dirname "$(dirname "$(realpath "$0")")")"
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
-    echo 'i copies Screenshot*.png into ./Screenshots and puts the paths on the clipboard.'
+    echo 'i copies Screenshot*.png into ./Screenshots and puts the paths (oldest first) on the clipboard.'
+    echo "Use i --downloads to include previously copied Downloads screenshots."
     echo 'Use i --history to list recent imports.'
     exit 0
 fi

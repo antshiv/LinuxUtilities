@@ -68,3 +68,17 @@ class DashboardTest(unittest.TestCase):
         with patch.object(dashboard.sp, "run", return_value=subprocess.CompletedProcess([], 0, b'{}')):
             with self.assertRaises(ValueError):
                 dashboard.load_snapshot({}, "worker", lambda data, alias: ["ssh"])
+
+class HubTests(unittest.TestCase):
+    def test_pause_and_resume(self):
+        from unittest.mock import Mock
+        panel = dashboard.Dashboard.__new__(dashboard.Dashboard)
+        panel.widgets = dict.fromkeys([None, "hub", "one", "two", "three"])
+        panel.pool = Mock()
+        panel.busy = set()
+        panel.remote_ready = False
+        panel.poll(True)
+        self.assertEqual(panel.busy, {None})
+        panel.remote_ready = True
+        panel.poll(True)
+        self.assertEqual(panel.busy, set(panel.widgets))

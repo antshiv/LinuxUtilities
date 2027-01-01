@@ -14,6 +14,12 @@ import voice_send_pane as sender
 
 
 class OverlayTests(unittest.TestCase):
+    def test_missing_bus_does_not_enter_native_accessibility(self):
+        with patch.object(v.dbus, "SessionBus", side_effect=v.dbus.DBusException("offline")), \
+                patch.object(v.Atspi, "get_desktop") as desktop:
+            self.assertIsNone(v.focused_field(123))
+            desktop.assert_not_called()
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

@@ -17,6 +17,7 @@ import wave
 scripts = Path(__file__).resolve().parent/"scripts"
 sys.path.insert(0, str(scripts))
 from voice_http import health
+import cke_source
 import voice_models as models
 import voice_speech as speech
 
@@ -30,11 +31,6 @@ def setup(key="whisper", tts=False):
     base.mkdir(parents=True, exist_ok=True)
     with (base/".setup.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if (cke/".git").exists() and not (cke/"server/asr_http.py").is_file():
-            origin = sp.check_output(["git", "-C", cke, "remote", "get-url", "origin"], text=True).strip()
-            if origin != "https://github.com/C-Kernel-Engine/C-Kernel-Engine.git":
-                raise ValueError("Update the custom CKE checkout to include CKE #1600")
-            sp.run(["git", "-C", cke, "pull", "--ff-only", "origin", "main"], check=True)
         prepare(key)
         if tts:
             speech.prepare_tts()
@@ -63,8 +59,7 @@ def prepare_engine(key):
     if missing:
         raise ValueError("Install required build tools: " + ", ".join(missing))
     print("1/3  Download C-Kernel-Engine", flush=True)
-    if not (cke/".git").exists():
-        sp.run(["git", "clone", "--depth=1", "https://github.com/C-Kernel-Engine/C-Kernel-Engine.git", cke], check=True)
+    cke_source.checkout(cke)
     if not py.exists():
         sp.run([sys.executable, "-m", "venv", cke/".venv"], check=True)
     def invoke(*cmd):
@@ -86,7 +81,7 @@ def prepare_whisper():
     weights = base/"models/openai--whisper-base"
     invoke("-c", "from huggingface_hub import snapshot_download; import sys; "
            "snapshot_download('openai/whisper-base',local_dir=sys.argv[1],revision=sys.argv[2] or None,"
-           "allow_patterns=['*.json','*.txt','model.safetensors'])", weights, os.environ.get("VOICE_WHISPER_REVISION", ""))
+           "allow_patterns=['*.json','*.txt','model.safetensors'])", weights, os.environ.get("VOICE_WHISPER_REVISION") or cke_source.WHISPER)
     print("3/3  Build CKE and test the encoder and decoder", flush=True)
     sample = base/"silence.wav"
     with wave.open(str(sample), "wb") as f:
