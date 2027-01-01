@@ -1,0 +1,21 @@
+Package: linuxutilities
+Architecture: all
+Version: 0.1.1798763995
+Priority: optional
+Section: utils
+Maintainer: Antshiv Robotics <124465119+antshiv@users.noreply.github.com>
+Depends: bash, python3 (>= 3.11), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, librsvg2-common, libfontconfig1, git, ca-certificates, openssh-client, iproute2, python3-venv, build-essential
+Recommends: x-terminal-emulator, python3-numpy, python3-pil, python3-qrcode, wireguard-tools, v4l-utils, wl-clipboard, xclip
+Suggests: gir1.2-gtksource-4, pipewire-bin, wireplumber, tesseract-ocr, espeak-ng
+Filename: pool/main/l/linuxutilities/linuxutilities_0.1.1798763995_all.deb
+Size: 434254
+MD5sum: b1a5ae6696673ad4bc0cb08e4824dba8
+SHA1: d3870e31ac0c85d4068b70d8df77bbc6276bd9a1
+SHA256: 5706e0e0b4033eab0ea05c3914055a3957d7c9b57082518d692456a14418c69e
+SHA512: 81781344a665e08d66497fe541f983881c3681f8af5c2fc2700d30adf4ff0c20557265ce5ae29383adb1260901e61b3885ebecfd69606eba25a7cd7869201c93
+Homepage: https://antshiv.github.io/LinuxUtilities/portable.html
+Description: LinuxUtilities portable AI, notes and compute desktop
+ Launch LinuxUtilities from Applications to set up local models,
+ inspect compute nodes and configure keyboard shortcuts.
+ C-Kernel-Engine and model files are fetched per user on first use.
+

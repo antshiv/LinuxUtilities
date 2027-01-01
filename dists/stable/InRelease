@@ -1,0 +1,48 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA256
+
+Origin: Antshiv Robotics
+Label: LinuxUtilities
+Suite: stable
+Codename: stable
+Components: main
+Architectures: amd64 arm64
+Acquire-By-Hash: yes
+Valid-Until: Wed, 30 Jun 2027 00:39:56 +0000
+Date: Fri, 01 Jan 2027 00:39:56 +0000
+MD5Sum:
+ e46798ca7c26c6e60fc67a5dc4db3003             1281 main/binary-amd64/Packages
+ 35e431c3a6214aa4074e4e22fa20a7a2              818 main/binary-amd64/Packages.gz
+ e46798ca7c26c6e60fc67a5dc4db3003             1281 main/binary-arm64/Packages
+ 35e431c3a6214aa4074e4e22fa20a7a2              818 main/binary-arm64/Packages.gz
+SHA1:
+ 77d9891e145015a90ba3286d3fef2a3295a985c0             1281 main/binary-amd64/Packages
+ f1a62b51a21aa4bbf14c6d5f0d42ce7d56ce04fc              818 main/binary-amd64/Packages.gz
+ 77d9891e145015a90ba3286d3fef2a3295a985c0             1281 main/binary-arm64/Packages
+ f1a62b51a21aa4bbf14c6d5f0d42ce7d56ce04fc              818 main/binary-arm64/Packages.gz
+SHA256:
+ 22d0a760d47bd05c438e3cc1c541cc8ac5241ec41ef312a5da2dd0f7913594bc             1281 main/binary-amd64/Packages
+ b1e2d2f077d5b1534c745b7a52d83737d329b37197dbad7e9391e1b285aef55f              818 main/binary-amd64/Packages.gz
+ 22d0a760d47bd05c438e3cc1c541cc8ac5241ec41ef312a5da2dd0f7913594bc             1281 main/binary-arm64/Packages
+ b1e2d2f077d5b1534c745b7a52d83737d329b37197dbad7e9391e1b285aef55f              818 main/binary-arm64/Packages.gz
+SHA512:
+ bf96e533e1b93b24a16abfc0b01140ea88afa1db4dc10f8800c6e34e84db91645b0e70f2c55146c22ce79e5641126e6dbd34ea9e419dc480d3b867561622fa4e             1281 main/binary-amd64/Packages
+ 3b00c6166326244f5f961b5b84404185b4f542527be4dd69b15b35854e4f6be4737e4e76a42d7abc587c16cdcd74b864e16299d1e67821b6245ea6c222dad458              818 main/binary-amd64/Packages.gz
+ bf96e533e1b93b24a16abfc0b01140ea88afa1db4dc10f8800c6e34e84db91645b0e70f2c55146c22ce79e5641126e6dbd34ea9e419dc480d3b867561622fa4e             1281 main/binary-arm64/Packages
+ 3b00c6166326244f5f961b5b84404185b4f542527be4dd69b15b35854e4f6be4737e4e76a42d7abc587c16cdcd74b864e16299d1e67821b6245ea6c222dad458              818 main/binary-arm64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCAAdFiEEt+HTPCulNeFOE/a0spy36BOyI8QFAms29dwACgkQspy36BOy
+I8SXKA//dLWWMBsU//xgYEjVe/SJ4BsocYPIf4HguYjEcfGCLAdM+v1i/qrbPoHW
+RWs53ArcU/gOJmkmwHXaDw42wLr1vw1/pHeN5YWXufSlzk3MvI5r9Ap7unbcyAyq
+AKfGBnfZvaSsU3RlFiZAEmlfeU/QpCUcKBEcVXEWNoz1zrSHkttY2gSSKgYYZdEJ
+7TpgD1et2U3u7TVk0L+rre7oNaVGMGRFQS1BpUese0KJfKxsefDDBiXLIESKTwpG
+35cN7+K/bgc8viJrbSifQF8OBiWoJkPP5g2SdiJmfC1drcCzlXYO+DN0L6PrL4+i
+oDGFUh6XgatnLW+FybwnyeVHhWsbdZvA0WC8zgBLUwI2DiaeX73QrGenZpj4iAPQ
+6P9Jx8mnyS0nAXtQrvJ1zCWlIPTiJHfo0Jl8PiP8HnA3/MfZR0F5G38UtSN8oyto
+l/SXzgpa4MCgnC+spYBBuh5CD4YTIxAlKOmTEFuZ1QCToPXROTvlPVYg6+cunoum
+QIo3l6iWx4YKU5thIFHAE7UVWJx49lNQVO4RU+O6oV4N+tchcwCuPbEHJQdOLOOZ
+qMLVJMX6D1szYud+kuGVpqXAc02Nowc14g4Z93tqeBnNeSM8pbYWHBWD18VGZLaV
+iwaeH9+DxT/ks+bzoEqCJTERcyMTa/AWVtTL3YoFgbvrFbo4Y4Y=
+=M4ok
+-----END PGP SIGNATURE-----
