@@ -6,9 +6,11 @@ import re
 import shutil
 import subprocess as sp
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
+import mouse_backends as backend
 from hardware import can_install, inventory, read
 
 TOOLS = {
@@ -379,7 +381,7 @@ def gui():
     win = Gtk.Window(title="LinuxUtilities · Mouse")
     win.connect("destroy", Gtk.main_quit)
     network_brand.apply(win)
-    win.set_default_size(890, 650)
+    win.set_default_size(920, 710)
     css = Gtk.CssProvider()
     css.load_from_data(b"""
     #compute {background:#10181c}
@@ -492,6 +494,8 @@ def gui():
         return panel
 
     controls = page("Customize")
+    shortcuts = page("Shortcuts")
+    sensor = page("Sensor")
     tools = page("Apps & macros")
     actions = box()
     right.add(actions)
@@ -534,6 +538,10 @@ def gui():
                 if proc.poll() is None and not shutil.which(exe):
                     return True
                 render_tools()
+                render_sensor()
+                status.set_text(
+                    "Press Refresh to reload device controls after installation."
+                )
                 return False
 
             GLib.timeout_add_seconds(2, poll)
@@ -558,12 +566,252 @@ def gui():
             tools.add(line)
         tools.add(
             label(
-                "For shortcuts, choose Input Remapper, select your mouse and record a button in a new preset. Avoid remapping the same button in both apps."
+                "Use Shortcuts for common keyboard actions. Open Input Remapper here for custom macros, button recording and autoload."
             )
         )
         tools.show_all()
 
+    def confirm_action(text):
+        dialog = Gtk.MessageDialog(
+            transient_for=win,
+            modal=True,
+            message_type=Gtk.MessageType.QUESTION,
+            text=text,
+            buttons=Gtk.ButtonsType.OK_CANCEL,
+        )
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        try:
+            return dialog.run() == Gtk.ResponseType.OK
+        finally:
+            dialog.destroy()
+
+    def background(job, done):
+        right.set_sensitive(False)
+        header.set_sensitive(False)
+        select.set_sensitive(False)
+        status.set_text("Checking device settings…")
+
+        def finish(result, error):
+            right.set_sensitive(True)
+            header.set_sensitive(True)
+            select.set_sensitive(bool(devices))
+            if error:
+                status.set_text(error)
+            else:
+                done(result)
+
+        def work():
+            try:
+                result = job()
+            except (ValueError, OSError, sp.SubprocessError) as exc:
+                GLib.idle_add(finish, None, str(exc))
+            else:
+                GLib.idle_add(finish, result, None)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def shortcuts_editor(mouse):
+        shortcuts.add(label("KEYBOARD SHORTCUTS   /   INPUT REMAPPER 2", "section"))
+        available = backend.supported_buttons(mouse)
+        if not available:
+            shortcuts.add(
+                label(
+                    "No supported side buttons reported. Try recording input in Input Remapper."
+                )
+            )
+            return
+        if sum(dev.name == mouse.name for dev in devices) > 1:
+            shortcuts.add(
+                label(
+                    "Multiple mice share this preset name. Use Input Remapper to select the device."
+                )
+            )
+            return
+        try:
+            previous = backend.read_preset(mouse)
+        except (ValueError, OSError) as exc:
+            shortcuts.add(label(str(exc)))
+            return
+        shortcuts.add(
+            label(
+                "These are Linux button names. Leave a button unchanged to keep its normal action."
+            )
+        )
+        entries = {}
+        for code, name in available.items():
+            combo = Gtk.ComboBoxText()
+            combo.append("none", "Unchanged")
+            for action in backend.ACTIONS:
+                combo.append(action, action)
+            combo.set_active_id(previous.get(code, "none"))
+            entries[code] = combo
+            row(shortcuts, f"{name}   ·   {code}", combo)
+
+        def selection():
+            return {
+                code: entry.get_active_id()
+                for code, entry in entries.items()
+                if entry.get_active_id() != "none"
+            }
+
+        def verify():
+            current = mice()
+            if (
+                mouse not in current
+                or sum(dev.name == mouse.name for dev in current) != 1
+            ):
+                raise ValueError("Device changed. Refresh before continuing.")
+
+        def save():
+            verify()
+            choices = selection()
+            backend.save_preset(mouse, previous, choices)
+            previous.clear()
+            previous.update(choices)
+            status.set_text(
+                "Saved the LinuxUtilities preset. Use Input Remapper to run it or configure autoload."
+            )
+
+        def activate(start):
+            if start and (
+                not previous
+                or previous != selection()
+                or previous != backend.read_preset(mouse)
+            ):
+                raise ValueError("Save the selected shortcuts first.")
+            message = (
+                "Replace any active Input Remapper preset on this device with LinuxUtilities?"
+                if start
+                else "Stop the active Input Remapper preset on this device?"
+            )
+            if not confirm_action(message):
+                return
+
+            def job():
+                verify()
+                backend.remap(mouse, start)
+
+            background(
+                job,
+                lambda _: status.set_text(
+                    "Start requested. Test a shortcut in an app."
+                    if start
+                    else "Stop requested."
+                ),
+            )
+
+        line = box()
+        pack(line, btn("Save preset", save, "primary"))
+        if shutil.which("input-remapper-control"):
+            line.add(btn("Start", lambda: activate(True)))
+            line.add(btn("Stop", lambda: activate(False)))
+        else:
+            line.add(btn("Get Input Remapper", lambda: get_tool("input-remapper")))
+        shortcuts.add(line)
+        shortcuts.add(
+            label(
+                "Saving creates a LinuxUtilities preset for this model. Input Remapper is required to run it. Avoid assigning the same button under Customize."
+            )
+        )
+
+    def render_sensor():
+        for item in sensor.get_children():
+            item.destroy()
+        sensor.add(label("SENSOR, WHEEL & LIGHTING", "section"))
+        sensor.add(
+            label(
+                "Scan for compatible mice using Solaar or Piper’s ratbagd service. Each result names its own hardware, independently of the pointer selected on the left."
+            )
+        )
+        results = box(True)
+
+        def display(settings):
+            for item in results.get_children():
+                item.destroy()
+            if not settings:
+                results.add(
+                    label(
+                        "No supported settings reported. Wake the mouse and check the vendor tool under Apps & macros."
+                    )
+                )
+            titles = {
+                "dpi": "DPI",
+                "profile": "Active profile",
+                "thumb-scroll-invert": "Reverse thumb wheel",
+                "hires-smooth-invert": "Reverse wheel",
+                "hires-smooth-resolution": "High-resolution wheel",
+            }
+            for setting in settings:
+                line = box()
+                text = pack(line, box(True))
+                text.add(label(setting.name, "ready"))
+                text.add(label(titles.get(setting.key, setting.key)))
+                selector = Gtk.ComboBoxText(valign=Gtk.Align.CENTER)
+                for value in setting.options:
+                    selector.append(value, value)
+                selector.set_active_id(setting.current)
+                line.add(selector)
+                line.add(btn("Set", lambda s=setting, c=selector: commit(s, c)))
+                results.add(line)
+            results.show_all()
+            status.set_text(
+                "Scan complete. Choose a supported value and select Set to apply."
+            )
+
+        def scan(app):
+            return (
+                backend.solaar_settings if app == "solaar" else backend.ratbag_settings
+            )
+
+        def commit(setting, combo):
+            value = combo.get_active_id()
+            if value == setting.current:
+                raise ValueError("Choose a new value.")
+            if not confirm_action(
+                f"Change {setting.key} on {setting.name} from {setting.current} to {value}? This may persist on the device."
+            ):
+                return
+
+            def verified(settings):
+                display(settings)
+                status.set_text("Device confirmed the new value.")
+
+            background(lambda: backend.change(setting, value), verified)
+
+        def discover(app):
+            for item in results.get_children():
+                item.destroy()
+            background(scan(app), display)
+
+        buttons = box()
+        for app, title, package in [
+            ("solaar", "Solaar", "solaar"),
+            ("ratbagctl", "Piper", "piper"),
+        ]:
+            if shutil.which(app):
+                pack(
+                    buttons,
+                    btn("Scan · " + title, lambda a=app: discover(a), "primary"),
+                )
+            else:
+                pack(buttons, btn("Get " + title, lambda p=package: get_tool(p)))
+        sensor.add(buttons)
+        sensor.add(results)
+        sensor.add(
+            label(
+                "This page only offers values the device reports. Use Customize for desktop speed even if hardware DPI is unavailable."
+            )
+        )
+        sensor.show_all()
+
     def render(*_):
+        for item in shortcuts.get_children():
+            item.destroy()
+        if select.get_active() >= 0:
+            shortcuts_editor(devices[select.get_active()])
+        else:
+            shortcuts.add(label("Connect a mouse and press Refresh."))
+        shortcuts.show_all()
         for item in controls.get_children() + actions.get_children():
             item.destroy()
         area.hit = None
@@ -711,6 +959,7 @@ def gui():
             render()
         select.set_sensitive(bool(devices))
         render_tools()
+        render_sensor()
         ids = [
             item["id"] for item in inventory()["usb"] if item["id"].startswith("046d:")
         ]
