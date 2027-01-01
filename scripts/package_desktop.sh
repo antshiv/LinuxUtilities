@@ -8,6 +8,8 @@ root=$tmp/root
 app=$root/usr/lib/linuxutilities
 mkdir -p "$root"/{DEBIAN,usr/bin,usr/share/applications} "$app/build/bin"
 # Use only versioned runtime files. Never package a home directory or the build tree.
+./build_agent.sh "$app/build/bin/linuxutilities-api"
+ln -s ../lib/linuxutilities/build/bin/linuxutilities-api "$root/usr/bin/linuxutilities-api"
 git ls-files -z -- scripts linuxutils assets icons config packaging/voice terminator_plugins \
     rc.lua install-desktop install-voice linuxutilities voice docs/workday.md docs/guides/SHORTCUTS_CHEATSHEET.md docs/guides/MICROPHONE_HELP.md \
     webapps ':(top,glob)launch*.sh' ':(top,glob)presenter*.sh' \

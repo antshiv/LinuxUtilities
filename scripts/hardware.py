@@ -347,6 +347,11 @@ def gui(tab):
             "Access for this user",
             "Raw USB permissions and webcam or serial access are separate. A driver can expose a working device even when direct USB writes are restricted.",
         )
+        launch(
+            row(devices, "Mouse", "Test buttons and customize USB and Bluetooth mice."),
+            "Customize",
+            [str(ROOT / "linuxutilities"), "mouse"],
+        )
         for port in info["ports"]:
             row(
                 devices,
