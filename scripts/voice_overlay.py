@@ -666,6 +666,11 @@ class Overlay:
     def start(self):
         if not self.target.current():
             raise RuntimeError("Destination changed")
+        self.record_limit = 900
+        key = self.models[self.model][0]
+        if key.startswith("native:"):
+            import voice_native
+            self.record_limit = voice_native.duration_limit(key.removeprefix("native:"))
         stem = "overlay_" + uuid.uuid4().hex[:12]
         command = [
             sys.executable,
@@ -677,7 +682,7 @@ class Overlay:
             "--name",
             stem,
             "--max-seconds",
-            "900",
+            str(self.record_limit + 1 if self.record_limit < 900 else 900),
         ]
         from voice_route import preferred_mic
         mic = preferred_mic()
@@ -808,7 +813,7 @@ class Overlay:
             else:
                 if self.worker is None:
                     self.start()
-                if self.status == "Listening" and now - self.started >= 900:
+                if self.status == "Listening" and now - self.started >= getattr(self, "record_limit", 900):
                     # A long reading may reach the recorder limit while hidden.
                     # Finalize for review only, without stealing focus or sending.
                     self.finish_recording(review=True)
@@ -843,7 +848,8 @@ class Overlay:
                 level = recording_level(audio)
                 if level and self.status == "Preparing":
                     self.status = "Listening"
-                    self.phrase = "Speak now…"
+                    self.phrase = ("Speak now…  " + str(self.record_limit) + "s limit  ·  auto review"
+                                   if getattr(self, "record_limit", 900) < 900 else "Speak now…")
                 self.bars.append(
                     min(1, math.sqrt(level[0] * 5)) if level and self.status == "Listening" else 0
                 )

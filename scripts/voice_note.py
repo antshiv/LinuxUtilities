@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import dbus
+import http.client
 import json
 import os
 from pathlib import Path
@@ -539,7 +540,7 @@ def main() -> int:
                 offer_copy(transcript)
                 return 1
         return 0
-    except (VoiceError, DeliveryError, dbus.DBusException, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+    except (VoiceError, DeliveryError, dbus.DBusException, OSError, ValueError, RuntimeError, wave.Error, http.client.HTTPException, subprocess.SubprocessError) as exc:
         print(f"Voice note failed: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

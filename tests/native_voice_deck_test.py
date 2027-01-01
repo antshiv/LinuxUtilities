@@ -37,6 +37,15 @@ class NativeVoice(unittest.TestCase):
             (Path(tmp)/'manifest.json').write_text(json.dumps(dict(http=spec)))
             with patch.object(voice,'active',return_value=(p,'123')), patch.object(voice,'listener',return_value=18086), \
                     patch.object(voice.http.client,'HTTPConnection') as http, patch.object(voice.uuid,'uuid4') as uuid:
+                import wave
+                self.assertEqual(voice.duration_limit("one"), 27)
+                silence = Path(tmp)/"quiet.wav"
+                with wave.open(str(silence), "wb") as wav:
+                    wav.setparams((1, 2, 16000, 0, "NONE", ""))
+                    wav.writeframes(bytes(64000))
+                with self.assertRaisesRegex(ValueError, "Silent"):
+                    voice.transcribe("one", silence)
+                http.assert_not_called()
                 uuid.return_value.hex = 'note'
                 response = http.return_value.getresponse.return_value
                 response.status = 200

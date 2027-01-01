@@ -27,6 +27,18 @@ def selection():
         return []
 
 
+def duration_limit(name):
+    package, _ = active()
+    if name != package.name:
+        raise ValueError("Native worker changed. Reopen the picker.")
+    http = json.loads((Path(package.path)/"manifest.json").read_bytes())["http"]
+    # Leave headroom for capture shutdown and the WAV header.
+    seconds = min(http["max_frames"] // http["sample_rate"], (http["max_bytes"] - 128) // 32000)
+    if seconds < 2:
+        raise ValueError("Native worker limit too short for dictation")
+    return seconds - 1
+
+
 def listener(pid):
     rows = subprocess.check_output(['ss', '-H', '-ltnp'], text=True, timeout=3)
     for row in rows.splitlines():
@@ -48,6 +60,8 @@ def transcribe(name, audio):
         if (audio.stat().st_size > spec['max_bytes'] or
                 stream.getnframes()*spec['sample_rate'] > spec['max_frames']*stream.getframerate()):
             raise ValueError('Recording exceeds the native worker limit. Nothing sent.')
+        if stream.getsampwidth() != 2 or not any(stream.readframes(stream.getnframes())):
+            raise ValueError('Silent or unsupported recording. Nothing sent.')
     route = spec['post']
     if spec.get('language_required'):
         if 'en' not in spec['languages']:
