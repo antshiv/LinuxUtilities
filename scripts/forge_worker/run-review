@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd /data/cke/forge
+base=$1; head=$2; job=$3; key=$4
+[[ $base =~ ^[0-9a-f]{40}$ && $head =~ ^[0-9a-f]{40}$ && $job =~ ^(boundary|phase-delta|providers|compiler|gradients)$ && $key =~ ^[a-f0-9]{64}$ ]]
+mkdir -p requests reviews
+cat >"requests/$key"
+git -C seed/C-Kernel-Engine.git cat-file -e "$head^{commit}" || exit 75
+git -C seed/C-Kernel-Engine.git cat-file -e "$base^{commit}" || exit 75
+systemd-run --user --pipe --quiet --wait --collect --unit="cke-review-$key" --property=CPUQuota=300% --property=CPUAffinity=16-19 --property=MemoryMax=8G --property=MemorySwapMax=0 --property=TasksMax=256 --property=Nice=10 --property=RuntimeMaxSec=25min "$PWD/ops/lab" "$head" /review/check "$base" "$head" "$job" "$key" >"reviews/$key.log" 2>&1 || { tail -n 18 "reviews/$key.log"; exit 1; }
+tail -n 3 "reviews/$key.log"
