@@ -23,6 +23,24 @@
 <li>Choose <strong>AI Engines</strong> and select a model. Press Enter to review its requirements. Installation fetches pinned CKE sources, Python dependencies and model files as your user. These downloads are separate from APT and can take several GB. Model compatibility varies by CPU, memory and Python version. Indra requires Python 3.12.</li>
 <li>Open <strong>Compute</strong> for local metrics. Remote nodes need separate SSH or WireGuard configuration. Use <strong>Day Notes</strong> to start writing without a model or a network.</li>
 </ol>
+<h2 id="agent-api">Headless agent API</h2>
+<p>Build just the native executable from the checkout with a C compiler and Linux libc development headers. Run it directly on a matching Linux system. The API has no Python, GTK or display requirement. The full desktop and portable desktop still use Python. Debian packages built from this revision include <code>linuxutilities-api</code> and expose the same commands through <code>linuxutilities api</code>.</p>
+<pre><code>./build_agent.sh
+build/bin/linuxutilities-api get /v1/capabilities
+build/bin/linuxutilities-api get /v1/mice
+build/bin/linuxutilities-api get /v1/clock/Asia/Kolkata</code></pre>
+<p>Each CLI request prints JSON and exits nonzero on error. Agents can also run these commands through SSH. Use <code>GET /v1/system</code> for architecture, CPU count, memory and uptime, <code>/v1/usb</code> for USB inventory, <code>/v1/network</code> for interface state and <code>/v1/clock/{zone}</code> for a single installed IANA time zone. The API covers these operations and mouse presets. It does not mirror every desktop control.</p>
+<h3>Optional local HTTP endpoint</h3>
+<p>Start <code>linuxutilities-api serve</code> as your regular user. The server requires a private <code>XDG_RUNTIME_DIR</code>, checks the connecting Linux user and only listens on a Unix socket. Other programs running as your user can access it. Leave it running while the agent works. Ctrl+C stops it. For a temporary background service use the following commands.</p>
+<pre><code>systemd-run --user --collect --unit=linuxutilities-api "$(command -v linuxutilities-api)" serve
+curl --unix-socket "$XDG_RUNTIME_DIR/linuxutilities.sock" http://localhost/v1/capabilities
+systemctl --user stop linuxutilities-api</code></pre>
+<h3>Mouse shortcut previews and saves</h3>
+<p>Read <code>/v1/mice</code> first. Use the current event identifier and supported Linux button codes. Send a form of button and action pairs with a maximum size of 512 bytes. Action names are listed under capabilities. The example assumes event6 with side buttons 275 and 276.</p>
+<pre><code>linuxutilities-api post /v1/mice/event6/preview '275=copy&amp;276=paste'
+curl --unix-socket "$XDG_RUNTIME_DIR/linuxutilities.sock" \
+  -d '275=copy&amp;276=paste' http://localhost/v1/mice/event6/preview</code></pre>
+<p>Replace <code>preview</code> with <code>save</code> to create a LinuxUtilities preset under <code>~/.config/input-remapper-2/presets/</code>. The CLI supports explicit saves. The socket rejects them unless started with <code>serve --allow-save</code>. Saving refuses duplicate models, linked configuration directories and existing files. It never installs software or starts remapping. To activate or edit a preset, use the Mouse panel or Input Remapper. HTTP errors return JSON with an <code>error</code> field.</p>
 <h2 id="forge-sync">Carry the forge offline</h2>
 <p>Keep a full bare Git cache for each repository on a trusted machine. A user timer fetches branch history and tags every three minutes, including after a reconnect. It never resets a worktree. A fallback server is for reading during an outage. Cache redundancy covers Git objects, not live Gitea accounts, issue discussions, submodules, LFS stores or uncommitted edits.</p>
 <h3>Register this device with managed Gitea</h3>
