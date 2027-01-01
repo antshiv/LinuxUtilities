@@ -434,6 +434,7 @@ def gui(data, network=False, engines=False):
     header = network_brand.header(shell, "COMPUTE")
     stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120)
     shell.pack_start(stack, True, True, 0)
+    button(header, "Setup", lambda: sp.Popen([sys.executable, str(Path(__file__).with_name("infrastructure.py"))]))
     def add_manager():
         from engine_manager import panel
         stack.add_titled(panel(Gtk, GLib, win, terminal), "engines", "AI Engines")

@@ -21,7 +21,7 @@ TOOLS = [
         "Ctrl+Alt+A",
     ),
     ("Compute", "compute", "Inspect this machine and linked SSH nodes.", "Ctrl+Alt+C"),
-    ("Gitea", "gitea", "Register this device for read-only Git caches.", "Ctrl+Alt+G"),
+    ("Infrastructure", "gitea", "Set up WireGuard, Gitea and AI workers.", "Ctrl+Alt+G"),
     ("AI Studio", "lab", "Review speech, documents and datasets.", "Ctrl+Alt+I"),
     ("Day Notes", "notes", "Write and search your daily notes.", "Ctrl+Alt+N"),
     ("Mouse", "mouse", "Adjust buttons, pointer speed and scrolling.", "Ctrl+Alt+M"),
