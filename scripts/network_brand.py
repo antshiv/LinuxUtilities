@@ -4,7 +4,7 @@ import ctypes
 import os
 from pathlib import Path
 
-from gi.repository import Gdk, Gtk
+from gi.repository import Gdk, GLib, Gtk
 
 BRAND = Path(__file__).resolve().parents[1] / "assets/antshiv"
 
@@ -15,7 +15,11 @@ def apply(window):
     fc.FcConfigAppFontAddFile.argtypes = (ctypes.c_void_p, ctypes.c_char_p)
     for font in ("oswald.ttf", "oswald_bold.ttf"):
         fc.FcConfigAppFontAddFile(None, os.fsencode(BRAND / font))
-    window.set_icon_from_file(str(BRAND / "antshiv-robotics-icon-on-dark.svg"))
+    try:
+        window.set_icon_from_file(str(BRAND / "antshiv-robotics-icon-on-dark.svg"))
+    except GLib.Error:
+        # Minimal desktops may lack the GdkPixbuf SVG loader during setup.
+        window.set_icon_name("network-workgroup")
     window.set_name("compute")
     css = Gtk.CssProvider()
     css.load_from_data(b"""
@@ -41,11 +45,15 @@ def header(parent, title):
     parent.pack_start(bar, False, False, 0)
     from gi.repository import GdkPixbuf
 
-    mark = Gtk.Image.new_from_pixbuf(
-        GdkPixbuf.Pixbuf.new_from_file_at_scale(
-            str(BRAND / "antshiv-robotics-on-dark.svg"), 224, 36, True
+    try:
+        mark = Gtk.Image.new_from_pixbuf(
+            GdkPixbuf.Pixbuf.new_from_file_at_scale(
+                str(BRAND / "antshiv-robotics-on-dark.svg"), 224, 36, True
+            )
         )
-    )
+    except GLib.Error:
+        mark = Gtk.Label(label="ANTSHIV ROBOTICS")
+        mark.get_style_context().add_class("title")
     mark.get_accessible().set_name("Antshiv Robotics")
     bar.pack_start(mark, False, False, 0)
     bar.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
