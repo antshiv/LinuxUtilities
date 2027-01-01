@@ -383,6 +383,7 @@ def gui(data, network=False, engines=False):
     #mesh button.primary label {font-weight:bold}
     #mesh button.connect {background:linear-gradient(100deg,#088da9,#5355cc);color:white;border-color:#79c8ff;padding:6px 24px}
     #mesh button.primary:hover {background:#94edff;color:#0b2438}
+    #mesh list#capabilities button:disabled {opacity:0.45}
     #mesh button:active {background:#309cb6}
     #mesh button:focus {outline:2px solid #a3eaff;outline-offset:1px}
     #mesh spinbutton button {padding:0 4px;border:0}
