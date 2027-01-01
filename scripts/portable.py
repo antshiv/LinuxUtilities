@@ -25,6 +25,12 @@ TOOLS = [
     ("AI Studio", "lab", "Review speech, documents and datasets.", "Ctrl+Alt+I"),
     ("Day Notes", "notes", "Write and search your daily notes.", "Ctrl+Alt+N"),
     (
+        "World Clock",
+        "clock",
+        "Compare local times and plan meetings across cities.",
+        "Ctrl+Alt+Y",
+    ),
+    (
         "Network",
         "network",
         "Pair a WireGuard device or manage an existing network.",
