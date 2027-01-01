@@ -13,6 +13,10 @@ LinuxUtilities brings the Linux shell, local AI and networked compute into one d
 
 ![LinuxUtilities Control Center with the searchable sidebar and zoomable keyboard guide](docs/control-center/screenshots/shortcuts.png)
 
+## Headless agent API
+
+Build the standalone C binary with `./build_agent.sh`. Run `build/bin/linuxutilities-api get /v1/capabilities` for available JSON operations or `build/bin/linuxutilities-api serve` for local HTTP over a Unix socket. The binary uses libc and Linux interfaces and works without Python, GTK, a display or a desktop login. See the [agent API guide](docs/_pages/portable.html#agent-api).
+
 ## Explore the desktop
 
 | Display comfort | Calendar and notes |

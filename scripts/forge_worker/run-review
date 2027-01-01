@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 cd /data/cke/forge
 base=$1; head=$2; job=$3; key=$4
-[[ $base =~ ^[0-9a-f]{40}$ && $head =~ ^[0-9a-f]{40}$ && $job =~ ^(boundary|phase-delta|providers|compiler|gradients)$ && $key =~ ^[a-f0-9]{64}$ ]]
+[[ $base =~ ^[0-9a-f]{40}$ && $head =~ ^[0-9a-f]{40}$ && $job =~ ^(boundary|phase-delta|providers|compiler|compiler-core|generated-prefill|gradients|native-server)$ && $key =~ ^[a-f0-9]{64}$ ]]
 mkdir -p requests reviews
 cat >"requests/$key"
 git -C seed/C-Kernel-Engine.git cat-file -e "$head^{commit}" || exit 75

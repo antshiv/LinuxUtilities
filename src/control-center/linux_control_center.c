@@ -1118,6 +1118,7 @@ static void gtk4_apply_css(Gtk4State *state) {
     static const gchar *css =
         "window { background: rgba(4,10,20,0.88); }\n"
         ".lcu-root { background: linear-gradient(145deg, rgba(7,17,33,0.91), rgba(12,28,48,0.86)); color: #d8e8ff; }\n"
+        ".lcu-header > button { padding-left: 8px; padding-right: 8px; }\n"
         ".lcu-header { background: linear-gradient(105deg,#133949,#0d2238 72%); border-bottom: 1px solid #365568; padding: 15px 20px; }\n"
         ".lcu-title { color: #f1f6fa; font-weight: 700; font-size: 20px; }\n"
         "notebook, notebook > stack { background: transparent; }\n"
@@ -5642,6 +5643,8 @@ static GtkWidget *gtk4_build_utilities_tab(Gtk4State *state) {
 
     gtk_box_append(GTK_BOX(root), title);
     gtk_box_append(GTK_BOX(root), subtitle);
+    gtk_box_append(GTK_BOX(root), surface_button(state, "World Clock   ·   Compare cities and plan meetings", "clock"));
+    gtk_box_append(GTK_BOX(root), surface_button(state, "Gitea   ·   Register this device and check Git caches", "gitea"));
     gtk_box_append(GTK_BOX(root), surface_button(state, "Hardware   ·   USB, ATEM, embedded tools and web apps", "hardware"));
     gtk_grid_set_column_homogeneous(GTK_GRID(grid),TRUE);
     utility_catalog(state->window,root,grid,buttons);
@@ -7868,6 +7871,8 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     gtk_box_append(GTK_BOX(header), surface_button(state, "AI Lab", "lab"));
     gtk_box_append(GTK_BOX(header), surface_button(state, "Compute", "compute"));
     gtk_box_append(GTK_BOX(header), surface_button(state, "Workspace", "center"));
+    gtk_box_append(GTK_BOX(header), surface_button(state, "World Clock", "clock"));
+    gtk_box_append(GTK_BOX(header), surface_button(state, "Mouse", "mouse"));
     gtk_box_append(GTK_BOX(header), spacer);
     GtkWidget *hide_tabs = gtk_toggle_button_new_with_label("Focus");
     GtkListBox *rows = NULL;
@@ -7947,7 +7952,11 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     gtk_widget_add_css_class(body, "lcu-root");
     gtk_box_append(GTK_BOX(body), sidebar);
     gtk_box_append(GTK_BOX(body), root);
-    gtk_box_append(GTK_BOX(root), header);
+    GtkWidget *header_scroll = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(header_scroll),
+                                   GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(header_scroll), header);
+    gtk_box_append(GTK_BOX(root), header_scroll);
     gtk_widget_set_hexpand(root, TRUE);
     gtk_box_append(GTK_BOX(root), notebook);
     gtk_box_append(GTK_BOX(root), global_status);
