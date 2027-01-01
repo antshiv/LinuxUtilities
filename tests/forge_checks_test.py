@@ -29,6 +29,13 @@ class Preflight(unittest.TestCase):
         self.pr["base"]["ref"] = "staging/other"
         self.assertFalse(eligible(self.pr, self.repo, "dev"))
 
+    def test_compiler_stage_has_dedicated_required_regression(self):
+        key = identity(self.pr, "compiler", "policy")
+        self.pr["base"]["ref"] = "staging/compiler-integrity"
+        self.assertTrue(eligible(self.pr, self.repo, "dev"))
+        self.assertEqual(jobs_for(self.pr), JOBS + ("generated-prefill",))
+        self.assertNotEqual(key, identity(self.pr, "compiler", "policy"))
+
     def test_body_only_invalidates_boundary(self):
         revised = dict(self.pr, body="updated")
         self.assertEqual([job for job in JOBS if identity(self.pr, job, "a") !=

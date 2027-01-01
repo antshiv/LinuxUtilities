@@ -11,22 +11,25 @@ JOBS = ("boundary", "phase-delta", "providers", "compiler", "gradients")
 
 
 SERVER_STAGE = "staging/native-server"
+COMPILER_STAGE = "staging/compiler-integrity"
 
 
 def jobs_for(pr):
+    if pr["base"]["ref"] == COMPILER_STAGE:
+        return JOBS + ("generated-prefill",)
     return JOBS + ("native-server",) if pr["base"]["ref"] == SERVER_STAGE else JOBS
 
 
 def eligible(pr, repo, owner):
     head = pr["head"]
-    return (pr["user"]["login"] == owner and pr["base"]["ref"] in ("main", SERVER_STAGE)
+    return (pr["user"]["login"] == owner and pr["base"]["ref"] in ("main", SERVER_STAGE, COMPILER_STAGE)
             and (head.get("repo") or {}).get("full_name") == repo
             and re.fullmatch(r"lab/[A-Za-z0-9._/-]+", head["ref"])
             and all(re.fullmatch("[a-f0-9]{40}", pr[k]["sha"]) for k in ("base", "head")))
 
 
 def identity(pr, job, policy):
-    payload = [pr["number"], pr["base"]["sha"], pr["head"]["sha"], job, policy]
+    payload = [pr["number"], pr["base"]["ref"], pr["base"]["sha"], pr["head"]["sha"], job, policy]
     if job == "boundary":
         payload.append(pr["body"])
     return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
@@ -57,7 +60,9 @@ def main():
                      description=description, target_url=pr["html_url"]))
             report("pending", "Ryzen preflight against " + base[:10])
             started = time.monotonic()
-            proc = subprocess.run([config / "peer", f"{config}/run-review {base} {head} {job} {key}"],
+            worker_job = ("compiler-core" if job == "compiler" and
+                          pr["base"]["ref"] == COMPILER_STAGE else job)
+            proc = subprocess.run([config / "peer", f"{config}/run-review {base} {head} {worker_job} {key}"],
                                   input=(pr["body"] or "").encode(), stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, timeout=1650)
             (results / (key + ".log")).write_bytes(proc.stdout)

@@ -59,9 +59,14 @@ PY
         fi
         python scripts/coverage_standards.py --out build/coverage/standards
         ;;
-    compiler)
+    generated-prefill)
+        python -m pytest -q tests/test_v8_generated_prefill_bindings.py
+        ;;
+    compiler|compiler-core)
         python version/v8/scripts/audit_dsl_policy_v8.py
         python -m pytest -q tests/test_v8_dsl_policy.py tests/test_v8_dsl_family_neutrality.py             tests/test_v8_circuit_interface_validation.py tests/test_v8_provider_consumer_gate.py
+        # Compiler staging exposes this test as a separate required status.
+        if [[ "$job" == compiler-core ]]; then exit 0; fi
         # Support older CKE bases during rollout. Once present on the base,
         # deleting the emitted-C regression must fail the compiler job.
         regression=tests/test_v8_generated_prefill_bindings.py
