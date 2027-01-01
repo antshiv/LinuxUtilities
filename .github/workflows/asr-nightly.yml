@@ -35,7 +35,7 @@ jobs:
         run: |
           python -m unittest discover -s tests -p 'asr*_test.py'
           # Prepare the local decoder only. Desktop setup also upgrades the HTTP server.
-          python -c "import runpy; runpy.run_path('voice')['prepare']('whisper')"
+          python -c "import runpy; runpy.run_path('voice')['setup']('whisper')"
       - name: Replay synthetic speech through batch and live paths
         run: |
           "$VOICE_HOME/cke/.venv/bin/python" scripts/asr_benchmark.py \
