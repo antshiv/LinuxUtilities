@@ -170,12 +170,15 @@ def switch(c, health=None):
             changed = True
     if c["mode"] == "auto" and changed:
         current = None
+    probe_name = "directory" if c.get("directory_probe") else "SSH"
+    if health is not None and c.get("directory_probe"):
+        health["directory_probe"] = True
     for key in choices(c["mode"], local, current):
         # Reapply after a failed check even when roaming kept the same IP.
         if key != current or previous.get("failures", 0):
             run("wg", "set", dev, "peer", peer, "endpoint", endpoints[key])
         for attempt in range(2):
-            if reachable(c):
+            if (reachable(c, 8787) if c.get("directory_probe") else reachable(c)):
                 if health is not None:
                     health.update(failures=0, handshake=handshake(c))
                     health.pop("directory", None)
@@ -197,13 +200,13 @@ def switch(c, health=None):
                     continue
                 health["endpoint"] = key
                 raise RuntimeError(
-                    "Recent WireGuard handshake but hub SSH did not respond"
+                    f"Recent WireGuard handshake but hub {probe_name} did not respond"
                 )
     if health is not None and "directory" not in health:
         health["directory"] = False
     if old != "(none)":
         run("wg", "set", dev, "peer", peer, "endpoint", old)
-    raise RuntimeError("Hub SSH unreachable. Previous endpoint restored.")
+    raise RuntimeError(f"Hub {probe_name} unreachable. Previous endpoint restored.")
 
 
 def install(c):

@@ -43,15 +43,30 @@ For source installs, <code>git submodule update --init --depth 1 third_party/C-K
 provides the pinned CKE checkout. Without the checkout the installer fetches the pinned commit directly.
 The runtime builds separately from the submodule.</p>
 <h2>Compute nodes and WireGuard</h2>
+<h3>Set up four computers</h3>
+<p>Install LinuxUtilities with WireGuard tools and systemd on each machine. The hub also needs nftables.
+Run <code>linuxutilities wireguard setup</code> on the computer that stays on. Choose <strong>Create network</strong>
+and enter the total number of computers, including this hub. The count tracks progress. Each device needs separate approval.</p>
+<ol>
+<li>Select the hub’s LAN address, enter the router’s public IPv4 and review the suggested private subnet.
+Reserve the LAN address in your router. Choose a subnet that does not overlap the networks your clients use.</li>
+<li>Forward only the displayed UDP port to the same port on the hub. Check the host firewall if handshakes fail.
+A carrier NAT or another upstream router can prevent unsolicited inbound traffic. Update endpoint settings if the public address changes.</li>
+<li>Review the settings in the terminal and type <code>CREATE</code>. The hub creates a dedicated interface,
+local keys, directory and filter rules. The default accepts directory traffic over the VPN and drops forwarded peer traffic.
+The optional SSH checkbox permits inbound TCP 22 on the tunnel address. It leaves your SSH server and its authentication settings unchanged.</li>
+<li>Reopen Network on the hub. Follow the join steps on the other three computers. Use <strong>Manage devices</strong>
+on the hub to revoke a computer. Test from another connection before traveling.</li>
+</ol>
 <h3>Join an existing LinuxUtilities network</h3>
 <p>Open <strong>Compute</strong> on a new laptop or run <code>linuxutilities wireguard setup</code>.
-If WireGuard already connects to the hub, select the trusted interface and hub address,
+If WireGuard already connects to the hub, choose <strong>Scan local VPNs</strong>, select the trusted interface and hub address,
 then choose <strong>Load directory</strong>. Discovery uses local
 WireGuard host routes. Joining the same Wi-Fi does not grant access.</p>
 <ol>
 <li>For a new peer, choose a unique computer name and save a request. Send only that request
 to the administrator over a trusted channel. Keep the pending private key on this laptop.</li>
-<li>On the administrator laptop select <strong>Add device → Approve laptop</strong>.
+<li>On the hub choose <strong>Approve computer</strong>, or use <strong>Add device → Approve computer</strong> on a configured administrator laptop.
 Verify the request key with the owner, confirm the name and authenticate on the hub.
 Return the approved file privately. It contains endpoint addresses and public keys.
 If delivery fails after enrollment, revoke the unused peer before retrying.</li>
@@ -61,8 +76,25 @@ wg-quick service at boot and installs automatic endpoint switching. Reopen Compu
 </ol>
 <p>The hub supplies device names, IPs and handshake times on refresh. Endpoint settings are a snapshot at approval. Choose <strong>Link SSH</strong> locally to enable remote probes. SSH credentials, trusted host keys and
 administrator privileges remain local. Configure matching SSH aliases separately for remote
-shells and metrics. Approval requires the hub directory, administrator SSH access and
+shells and metrics. Remote approval requires the hub directory, administrator SSH access and
 <code>enrollment.json</code> described below.</p>
+<h3>Choose what a peer can do</h3>
+<p>Open <strong>Network → Peer access</strong> beside a discovered computer. Choose trusted local SSH aliases for the hub and peer.
+Verify their host keys independently first. Both machines need working SSH key authentication. The hub must allow SSH forwarding
+to the peer’s SSH port. Use a restricted jump account where possible. The encrypted SSH session passes through the hub
+without enabling general IP forwarding. No public SSH or web port is needed.</p>
+<p>SSH and SFTP open one session. Gitea on the peer’s VPN address at port 3300 and an AI API on its loopback port 11434
+can reconnect after login. Their listeners bind only to IPv4 loopback. Other local processes may reach them, so keep application
+authentication enabled. Use <strong>Saved access → Revoke</strong> to stop a listener and remove its approval.
+Use the hub’s device list to revoke network membership separately.</p>
+<pre><code>linuxutilities peer enable worker gitea --hub-alias central --peer-alias worker
+linuxutilities peer status
+linuxutilities peer open 10.20.0.2-gitea /team/project/pulls/7
+linuxutilities peer revoke 10.20.0.2-gitea</code></pre>
+<p>Replace the example ID with the one printed by status. Open uses a separate Chrome or Chromium profile to map
+only the selected Gitea address and port to the local listener. Other browsers can use the loopback URL shown by status.
+An ordinary browser window keeps its normal routing. Saved services check membership every 30 seconds and retry after outages.
+For errors, check <code>journalctl --user -u linuxutilities-peer-10.20.0.2-gitea.service</code>.</p>
 <h3>Dashboard and manual configuration</h3>
 <p>Choose Compute in Control Center or AI Lab, or run <code>linuxutilities wireguard</code>.
 Refresh checks the SSH identity and shows CPU threads, available RAM and NVIDIA GPU memory when

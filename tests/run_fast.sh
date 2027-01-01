@@ -11,6 +11,7 @@ unset "${git_local_vars[@]}"
 
 python3 tests/forge_sync_test.py
 python3 tests/forge_setup_test.py
+python3 tests/peer_access_test.py
 python3 tests/forge_checks_test.py
 for check in scripts/forge_preflight.sh scripts/forge_worker/{lab,run-review}; do bash -n "$check"; done
 bash tests/import_screenshot_copy.sh

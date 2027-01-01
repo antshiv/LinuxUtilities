@@ -12,8 +12,8 @@ case ${1:-} in
         echo 'Update the linuxutilities-portable package with your package manager.'
         exit ;;
     doctor) exec /usr/bin/python3 "$root/scripts/portable.py" --check ;;
-    engines|compute|forge|network|wireguard|lab|notes|camera|hardware|embedded|atem|web|i|devices|timezone|folders|android-qr|install)
+    engines|compute|forge|network|peer|wireguard|lab|notes|camera|hardware|embedded|atem|web|i|devices|timezone|folders|android-qr|install)
         exec "$root/linuxutilities" "$@" ;;
-    *) echo 'Usage: linuxutilities [setup | doctor | update | engines | compute | forge | network | wireguard | lab | notes | camera | hardware | embedded | atem | web | i | devices | timezone | folders | android-qr]'
+    *) echo 'Usage: linuxutilities [setup | doctor | update | engines | compute | forge | network | peer | wireguard | lab | notes | camera | hardware | embedded | atem | web | i | devices | timezone | folders | android-qr]'
        [[ $1 == --help || $1 == -h ]] || exit 2 ;;
 esac

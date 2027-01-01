@@ -256,6 +256,8 @@ def hub_status(data):
         detail = f"Handshake {elapsed}s ago" if elapsed <= 180 else f"Stale handshake · {elapsed}s ago"
     if reachable(data):
         return True, f"Hub {hub} · SSH reachable · {detail}"
+    if state.get("directory_probe") and reachable(data, 8787):
+        return False, f"VPN directory online · {detail} · SSH is optional"
     if stamp is None and state.get("checked") and state.get("link") == "offline":
         detail += " · Run linuxutilities wireguard sync to update recovery"
     return False, f"Hub {hub}:22 unreachable · {detail} · SSH probes paused · Retrying in 10s"
@@ -353,7 +355,7 @@ def gui(data, network=False, engines=False):
     from compute_dashboard import Dashboard
 
     win = Gtk.Window(title="Antshiv Network • LinuxUtilities")
-    win.set_default_size(1140, 760)
+    win.set_default_size(1140, 690)
     import network_brand
 
     network_brand.apply(win)
@@ -366,6 +368,7 @@ def gui(data, network=False, engines=False):
     #mesh list#capabilities row {border-bottom:1px solid #263a4e;padding:3px 8px}
     #mesh list#capabilities row:hover {background:#1b3045}
     #mesh list#capabilities row:selected {background:#204056}
+    #mesh entry {background:#182b40;color:#eef6ff}
     #mesh .title {font: bold 24px Oswald, sans-serif}
     #mesh .meta {color:#bacbdf;font-size:13px}
     #mesh .ready {color:#f4fbff;font-weight:bold}
@@ -461,7 +464,9 @@ def gui(data, network=False, engines=False):
     root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
     stack.add_titled(root, "network", "Network")
     title = box(root)
-    label(title, "Local Mesh VPN & Node Connectivity", "title", True)
+    import peer_panel
+    label(title, "WireGuard devices", "title", True)
+    button(title, "Saved access", lambda: peer_panel.show(win, data))
     button(
         title,
         "+  Add device",
@@ -627,6 +632,9 @@ def gui(data, network=False, engines=False):
                     labels[alias] = label(col, "Checking SSH…")
                     if alias in metrics:
                         display_metrics(alias, metrics[alias])
+                if local and not self_node and addr != data["hub"]:
+                    label(col, "Via hub   ·   Choose services to allow on this computer")
+                    button(card, "Peer access", lambda n=name, ip=addr: peer_panel.show(win, data, (n, ip)), True)
                 button(card, "Copy IP", lambda ip=addr: copy_text(ip))
                 if not alias and not self_node:
                     button(card, "Link SSH", lambda ip=addr: add_ssh(ip))
@@ -980,6 +988,13 @@ def main():
         data = setup(exc)
         if not data:
             return
+    if data.get("local_hub") and args.action in ("network", "status"):
+        if args.action == "network":
+            from network_setup import setup as pairing
+            return pairing()
+        from vpn_devices import devices
+        print("Local WireGuard hub", data["hub"], "·", len(devices(data)), "devices")
+        return
     if args.action in ("gui", "network", "engines"):
         gui(data, args.action == "network", args.action=="engines")
     elif args.action == "status":
@@ -988,6 +1003,13 @@ def main():
         ready, message = hub_status(data)
         print(message)
         if not ready:
+            state = previous_state(data)
+            if state.get("directory_probe") and state.get("mode") != "off" and not data["nodes"]:
+                from vpn_devices import devices
+                try:
+                    return 0 if devices(data) else 1
+                except (OSError, ValueError, KeyError, sp.SubprocessError):
+                    pass
             return 1
         with concurrent.futures.ThreadPoolExecutor(6) as pool:
             results = list(pool.map(lambda name: inspect(data, name), data["nodes"]))

@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.request import build_opener, ProxyHandler
+from urllib.request import build_opener, ProxyHandler, HTTPRedirectHandler
 from compute_nodes import PROFILE, profile, ssh, terminal, route, save_settings, setup
 from vpn_directory import NAME
 
@@ -22,16 +22,34 @@ def url(d):
     return f"http://{d['hub']}:8787"
 
 
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        raise ValueError("The VPN directory must not redirect")
+
+
 def devices(d):
+    if d.get("local_hub"):
+        from vpn_directory import SNAP
+        if SNAP.stat().st_uid != 0:
+            raise ValueError("Untrusted hub snapshot")
+        inventory = json.loads(SNAP.read_text())
+        if abs(time.time() - inventory["updated"]) > 100:
+            raise ValueError("Hub snapshot expired")
+        if not any(r["ip"] == d["hub"] and r["role"] == "hub" for r in inventory["devices"]):
+            raise ValueError("Wrong hub snapshot")
+        return inventory["devices"]
     route(d)
-    with build_opener(ProxyHandler({})).open(url(d) + "/devices.json", timeout=4) as r:
-        inventory = json.load(r)
+    with build_opener(ProxyHandler({}), NoRedirect()).open(url(d) + "/devices.json", timeout=4) as r:
+        inventory = json.loads(r.read(1024 * 1024))
     if abs(time.time() - inventory["updated"]) > 100:
         raise ValueError("Expired inventory")
     return inventory["devices"]
 
 
 def admin(d, *args):
+    if d.get("local_hub"):
+        subprocess.run(["sudo", ADMIN, *args], check=True)
+        return
     hub = next((name for name, ip in d["nodes"].items() if ip == d["hub"]), None)
     if not hub:
         raise ValueError("Open Compute and link the hub SSH host first.")
@@ -79,9 +97,12 @@ def enrollment_setup(win, data):
     try:
         while dialog.run() == Gtk.ResponseType.OK:
             cfg = {k: w.get_text().strip() for k, w in entries.items()}
+            cfg["interface"] = data["interface"]
             try:
                 enrollment_values(data, cfg)
                 cfg["port"] = int(cfg["port"])
+                from network_setup import settings
+                settings(cfg)
                 save_settings(path, cfg)
                 return True
             except (ValueError, OSError) as exc:
@@ -201,7 +222,7 @@ def manage(d):
                 "Enter a device name with letters, digits, dashes or underscores."
             )
             return
-        if d["hub"] not in d["nodes"].values():
+        if not d.get("local_hub") and d["hub"] not in d["nodes"].values():
             note.set_text("Link the hub SSH host in Compute before adding a device.")
             return
         if not PROFILE.with_name("enrollment.json").exists() and not enrollment_setup(win, d):
