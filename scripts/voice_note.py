@@ -302,6 +302,7 @@ def main() -> int:
     parser.add_argument("--overlay-model", choices=["", "b", *MODELS, *voice_models.KEYS], default="", help=argparse.SUPPRESS)
     parser.add_argument("--overlay-record", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    allow_native_live = args.live is not False
     if args.overlay_model and not args.overlay_record:
         parser.error("--overlay-model requires --overlay-record")
     if args.overlay_record:
@@ -452,7 +453,12 @@ def main() -> int:
         else:
             use_live = args.live if args.live is not None else (
                 bool(args.pane_id or args.pane_window) and os.environ.get("VOICE_LIVE", "1") != "0")
-            if use_live and not args.narrate:
+            if args.native_asr and allow_native_live:
+                import voice_native
+                binding = voice_native.live_binding(args.native_asr)
+                if binding:
+                    live = LiveNote(args.cke, args.run_dir, audio, "native:" + args.native_asr, binding)
+            elif use_live and not args.narrate:
                 try:
                     live = LiveNote(args.cke, args.run_dir, audio, server or remote_model, revision)
                 except OSError:
@@ -471,9 +477,15 @@ def main() -> int:
         print(f"Saved audio: {audio}", flush=True)
         if args.native_asr:
             import voice_native
-            raw, label, revision = voice_native.transcribe(args.native_asr, audio)
+            if live:
+                if not live_text:
+                    raise VoiceError(f"Native stream incomplete. Recording saved in {audio}. Nothing sent.")
+                result = json.loads(report.read_text())
+                raw, label, revision = live_text, result["model"], result["native_manifest_sha256"]
+            else:
+                raw, label, revision = voice_native.transcribe(args.native_asr, audio)
+                atomic(report, {"decoder": {"transcript_text": raw}, "native_manifest_sha256": revision})
             transcript = raw if args.verbatim else technical_dictation(raw)
-            atomic(report, {"decoder": {"transcript_text": raw}, "native_manifest_sha256": revision})
         elif live_text and not (server or remote_model):
             transcript = local_final(audio, report, args.cke, args.run_dir, live_text,
                                      verbatim=args.verbatim)

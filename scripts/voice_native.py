@@ -1,4 +1,4 @@
-"""Explicit batch dictation on the active LinuxUtilities native worker."""
+"""Batch and streaming dictation on the active LinuxUtilities native worker."""
 import hashlib
 import http.client
 import json
@@ -22,7 +22,12 @@ def active():
 def selection():
     try:
         package, _ = active()
-        return [('native:'+package.name, package.title, 'Batch')]
+        try:
+            spec = json.loads((Path(package.path)/'manifest.json').read_bytes())['http']
+            mode = 'Live' if supports_pcm(spec) else 'Batch'
+        except (OSError, KeyError, ValueError, TypeError):
+            mode = 'Batch'
+        return [('native:'+package.name, package.title, mode)]
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):
         return []
 
@@ -86,3 +91,120 @@ def transcribe(name, audio):
             or result.get('finish_reason') != 'stop' or not result.get('text','').strip()):
         raise ValueError('No complete native transcript. Nothing sent.')
     return result['text'].strip(), package.title, digest
+
+
+def supports_pcm(spec):
+    """Only opt in to the cumulative, sequential PCM protocol we understand."""
+    return (spec.get('loopback') is True and spec.get('pcm_media') == 'audio/pcm'
+            and spec.get('post') == '/v1/audio/transcriptions'
+            and spec.get('pcm') == {'channels': 1, 'format': 's16le', 'rate': 16000}
+            and spec.get('language_required') is True and 'en' in spec.get('languages', [])
+            and spec.get('pcm_sessions', 0) > 0
+            and spec.get('chunk_protocol') == dict(first=0, sequence='chunk', flush='final',
+                                                   identity='X-CKE-Request-ID', response='cumulative'))
+
+
+def live_binding(name):
+    package, pid = active()
+    if package.name != name:
+        raise ValueError('Native selection changed. Nothing sent.')
+    raw = (Path(package.path)/'manifest.json').read_bytes()
+    if supports_pcm(json.loads(raw)['http']):
+        return pid + ':' + hashlib.sha256(raw).hexdigest()
+    return ''
+
+
+class PCMSession:
+    def __init__(self, name, binding):
+        self.package, self.pid = active()
+        raw = (Path(self.package.path)/'manifest.json').read_bytes()
+        self.digest = hashlib.sha256(raw).hexdigest()
+        self.spec = json.loads(raw)['http']
+        if (name != self.package.name or binding != self.pid + ':' + self.digest
+                or not supports_pcm(self.spec)):
+            raise ValueError('Native selection changed. Nothing sent.')
+        self.port = listener(self.pid)
+        self.ident = uuid.uuid4().hex
+        self.seq = 0
+        self.pending = False
+        caps = self.request('/v1/capabilities')
+        self.instance = caps.get('service_instance_id')
+        if (not self.instance or caps.get('manifest_sha256') != self.digest
+                or caps.get('http') != self.spec):
+            raise ValueError('Native worker identity mismatch')
+
+    def request(self, path, data=None, cancel=False):
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=2 if cancel else 15)
+        try:
+            conn.connect()
+            if (listener(self.pid) != self.port or
+                    Path('/proc', self.pid, 'exe').resolve() != Path(self.package.path)/'worker'):
+                raise ValueError('Native listener changed')
+            conn.request('GET' if data is None else 'POST', path, data,
+                         {'Content-Type': 'audio/pcm', 'X-CKE-Request-ID': self.ident})
+            reply = conn.getresponse()
+            if reply.status != 200 or (data is not None and not cancel and
+                                       reply.getheader('X-CKE-Request-ID') != self.ident):
+                raise ValueError('Native session rejected')
+            return json.loads(reply.read(1048576))
+        finally:
+            conn.close()
+
+    def send(self, data, final):
+        self.pending = True
+        path = self.spec['post'] + f'?language=en&chunk={self.seq}&final={int(final)}'
+        obj = self.request(path, data)
+        if (obj.get('id') != self.ident or obj.get('service_instance_id') != self.instance
+                or obj.get('chunk') != self.seq or obj.get('complete') is not final
+                or obj.get('stop') != ('eos' if final else 'partial')
+                or obj.get('finish_reason') != ('stop' if final else 'partial')
+                or not isinstance(obj.get('text'), str)):
+            raise ValueError('Incomplete or mismatched native transcript')
+        self.seq += 1
+        self.pending = not final
+        return obj['text'].strip()
+
+    def cancel(self):
+        if self.pending and self.spec.get('cancel') == self.spec['post'] + '/{id}/cancel':
+            try:
+                self.request(self.spec['cancel'].replace('{id}', self.ident), b'', cancel=True)
+            except (ValueError, OSError, subprocess.SubprocessError, http.client.HTTPException):
+                pass  # The server also enforces the advertised idle deadline.
+
+
+def live_transcribe(name, binding, audio, work, finished):
+    """The native server owns feature windows, state and cumulative text."""
+    import time
+    from voice_live import atomic, read_pcm, RATE
+    session = PCMSession(name, binding)
+    offset = 0
+    speech = False
+    try:
+        while True:
+            final = finished()
+            data = read_pcm(audio, offset, final)
+            if not final and len(data) < 2 * RATE * 320 // 1000:
+                time.sleep(.025)
+                continue
+            end = offset + len(data)//2
+            if end > session.spec['max_frames'] or 2*end > session.spec['max_bytes']:
+                raise ValueError('Recording exceeds native session limit')
+            speech = speech or any(data)
+            if final:
+                with wave.open(str(audio)) as source:
+                    if source.getnframes() != end:
+                        raise ValueError('Incomplete capture')
+                if not speech:
+                    raise ValueError('No speech detected')
+            text = session.send(data, final)
+            if final:
+                if not text:
+                    raise ValueError('No speech detected')
+                return dict(decoder=dict(transcript_text=text, stop='eos'),
+                            native_manifest_sha256=session.digest, model=session.package.title,
+                            pcm_chunks=session.seq)
+            offset = end
+            if text:
+                atomic(work/'preview.json', dict(text=text, through=end/RATE, stable=False))
+    finally:
+        session.cancel()

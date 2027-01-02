@@ -248,6 +248,14 @@ def worker(cke, run, audio, work, model="", revision=""):
                 raise EOFError("Recording cancelled")
             stopped = True
         return stopped
+    if model.startswith("native:"):
+        import voice_native
+        def cancel(*_):
+            raise EOFError("Recording cancelled")
+        signal.signal(signal.SIGTERM, cancel)
+        result = voice_native.live_transcribe(model.split(":", 1)[1], revision, audio, work, finished)
+        atomic(work/"complete.json", result)
+        return
     if model.startswith("local:"):
         import voice_models
         key = model.split(":", 1)[1]
@@ -301,7 +309,8 @@ class LiveNote:
         self.process = None
         self.last = None
         self.preview = ""
-        self.extended = model.startswith(("http:", "local:"))
+        self.native = model.startswith("native:")
+        self.extended = model.startswith(("http:", "local:", "native:"))
         try:
             self.process = subprocess.Popen(
                 [sys.executable if self.extended else str(cke/".venv/bin/python"), str(Path(__file__).resolve()), str(cke.resolve()),
@@ -313,6 +322,8 @@ class LiveNote:
 
     def line(self):
         if self.process is None or self.process.poll() is not None:
+            if self.native:
+                return "Native stream interrupted. Recording will be saved."
             return "Live preview unavailable. Full transcription on stop."
         try:
             p = self.work/"preview.json"
