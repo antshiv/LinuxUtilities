@@ -132,6 +132,11 @@ class Workers:
                         name_installed = provision(name)
                     else:
                         command(*args)
+                        if operation=="stop":
+                            from engine_deploy import preference, save
+                            route = preference()
+                            if route.get("name")==name and not route["node"]:
+                                save({})
                         name_installed = name
                     notice = {"install": "Installed", "start": "Started", "stop": "Stopped", "verify": "Verification passed"}[operation] + "  ·  " + name_installed
                 except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
@@ -194,6 +199,8 @@ class Workers:
                 else f"Start {p.name} on 127.0.0.1:{PORT}"
             )
         self.results.invalidate_filter()
+        if hasattr(self.root, "workers_changed"):
+            self.root.workers_changed()
         return False
 
     def add(self, package):

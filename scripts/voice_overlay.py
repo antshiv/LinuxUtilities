@@ -336,13 +336,21 @@ def asr_choices():
     if not whisper_available():
         rows = [row for row in rows if row[0] not in ("", "b")]
     pos = 1 if rows and rows[0][0] not in MODELS else 0
-    rows[pos:pos] = voice_native.selection()
+    active = voice_native.selection()
+    rows[pos:pos] = active
+    from engine_deploy import preference
+    route = preference()
+    if route.get("node"):
+        rows.insert(0, ("native:@" + route["node"] + "/" + route["name"],
+                        route["node"] + " · " + route["title"], "Batch"))
+    elif route and active and active[0][0] == "native:" + route["name"]:
+        rows.insert(0, rows.pop(pos))
     return rows
 
 
 def model_label(row):
     key, name, mode = row
-    location = "Ryzen SSH" if key in MODELS else "Local"
+    location = "Remote" if key.startswith("native:@") else "Ryzen SSH" if key in MODELS else "Local"
     return f"{name}  ·  {location}" + (" batch" if mode == "Batch" else "")
 
 
@@ -417,13 +425,14 @@ def paint(c, label, status, phrase, action, bars, panel):
                 c.fill()
             text(43, y, "A" if key.startswith("native:") else key.upper() or "W", 16, 34, True)
             text(90, y, name, 17, 380, selected)
-            text(464, y, "Ryzen  /  SSH" if key in MODELS else "Local CPU", 16, 155, muted=True)
+            text(464, y, "Remote" if key.startswith("native:@") else "Ryzen  /  SSH" if key in MODELS else "Local CPU", 16, 155, muted=True)
             text(627, y, "Batch" if mode == "Batch" else "Live", 16, 92)
         remote = panel.models[panel.choice][0] in MODELS
         text(
             35,
             298,
             "Continuous English dictation · Local · 15 minute limit" if panel.models[panel.choice][2] == "Continuous"
+            else "Audio goes to the selected computer over SSH." if panel.models[panel.choice][0].startswith("native:@")
             else "Short English notes only. Audio stays on this computer." if panel.models[panel.choice][0].startswith("native:")
             else "New audio goes to Ryzen over SSH." if remote else "New audio stays on this computer.",
             16,
@@ -970,6 +979,8 @@ def main():
                 return 0
         target = None
         if args.mode == "overlay":
+            from engine_deploy import ensure_preferred
+            ensure_preferred()
             if not whisper_available() and not any(key not in MODELS for key, _, _ in asr_choices()):
                 import native_engines
                 packages, active, _ = native_engines.discover()

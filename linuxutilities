@@ -71,7 +71,8 @@ case ${1:-} in
     devices) shift; exec /usr/bin/python3 "$root/scripts/vpn_devices.py" "$@" ;;
     engines)
         case ${2:-} in
-            "") exec /usr/bin/python3 "$root/scripts/compute_nodes.py" engines ;;
+            worker) shift 2; exec /usr/bin/python3 "$root/scripts/engine_deploy.py" "$@" ;;
+            "") exec /usr/bin/python3 "$root/scripts/ai_lab.py" --catalog ;;
             run) [[ $# == 3 ]] || { echo "Usage: linuxutilities engines run MODEL" >&2; exit 2; }
                  exec /usr/bin/python3 "$root/scripts/engine_manager.py" run "$3" ;;
             status|benchmark) exec /usr/bin/python3 "$root/scripts/engine_manager.py" "$2" ;;
@@ -85,7 +86,7 @@ case ${1:-} in
                 shift; exec /usr/bin/python3 "$root/scripts/network_setup.py" "$@" ;;
             manage) exec /usr/bin/python3 "$root/scripts/vpn_devices.py" ;;
         esac ;&
-    compute) shift; exec /usr/bin/python3 "$root/scripts/compute_nodes.py" "$@" ;;
+    compute) shift; if [[ $# == 0 ]]; then exec /usr/bin/python3 "$root/scripts/ai_lab.py" --compute; fi; exec /usr/bin/python3 "$root/scripts/compute_nodes.py" "$@" ;;
     i) shift; exec "$root/scripts/i" "$@" ;;
     atem)
         if [[ ${2:-} == install ]]; then exec /usr/bin/python3 "$root/scripts/hardware.py" atem --install; fi

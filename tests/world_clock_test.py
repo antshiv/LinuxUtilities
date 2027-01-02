@@ -90,3 +90,49 @@ class WorldClockTests(unittest.TestCase):
             self.assertEqual(
                 clock.load(path, cities), ([("Mumbai", "Asia/Kolkata")], True, False)
             )
+
+
+class PlannerTests(unittest.TestCase):
+    def test_subsolar_point_matches_sunlight(self):
+        import math
+
+        for month in (3, 6, 9, 12):
+            time = datetime(2027, month, 20, 13, 25, tzinfo=UTC)
+            dec, lon = clock.solar_position(time)
+            self.assertAlmostEqual(
+                clock.sunlight(time, (math.degrees(dec), lon))[0], 90, places=4
+            )
+
+    def test_shared_weekday_window(self):
+        from scripts.clock_atlas import common_slot
+
+        t = datetime(2027, 1, 4, 8, 53, tzinfo=UTC)
+        cities = [("London", "Europe/London"), ("Paris", "Europe/Paris")]
+        self.assertEqual(common_slot(t, cities), t.replace(hour=9, minute=0))
+        self.assertIsNone(common_slot(t.replace(day=2), cities))
+        self.assertIsNone(common_slot(t, clock.DEFAULTS))
+        self.assertIsNone(common_slot(t, []))
+
+    def test_half_hour_zone(self):
+        from scripts.clock_atlas import bands
+        from zoneinfo import ZoneInfo
+
+        t = datetime(2027, 1, 4, 3, 11, tzinfo=UTC)
+        spans = list(bands(t, ZoneInfo("Asia/Kolkata")))
+        self.assertIn((19, 499, "Work"), spans)
+        self.assertEqual(sum(end - start for start, end, _ in spans), 1440)
+
+    def test_solar_crossings(self):
+        t = datetime(2027, 6, 20, tzinfo=UTC)
+        events = clock.solar_events(
+            t.date(), "America/Vancouver", clock.LOCATIONS["Vancouver"]
+        )
+        self.assertEqual([icon for icon, _ in events], ["↑", "↓"])
+        for _, stamp in events:
+            self.assertEqual(stamp.date(), t.date())
+            self.assertAlmostEqual(
+                clock.sunlight(stamp, clock.LOCATIONS["Vancouver"])[0],
+                -0.833,
+                delta=0.2,
+            )
+        self.assertFalse(clock.solar_events(t.date(), "UTC", (85, 0)))

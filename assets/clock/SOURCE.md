@@ -1,0 +1,1 @@
+The offline map uses [Natural Earth 1:110m country polygons](https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_110m_admin_0_countries.geojson), [public domain](https://www.naturalearthdata.com/about/terms-of-use/). Only exterior rings are retained. Coordinates are longitude and latitude in degrees rounded to two decimal places. The map is illustrative.

@@ -520,7 +520,8 @@ def main() -> int:
                 revision = marker.read_text().strip()
         atomic(note_dir/"asr.json", dict(engine_revision="server" if args.server_port and live_text else revision or "custom or legacy",
                requested=requested, model=actual,
-               execution=("Ryzen SSH" if remote_model and live_text else
+               execution=(args.native_asr[1:].split("/")[0]+" SSH" if (args.native_asr or "").startswith("@") else
+                          "Ryzen SSH" if remote_model and live_text else
                           "Configured server" if args.server_port and live_text else "Local CPU"),
                live=bool(live_text), full_final=bool(getattr(live, "full_final", False)),
                fallback=bool(live and not live_text and not getattr(live, "full_final", False)),

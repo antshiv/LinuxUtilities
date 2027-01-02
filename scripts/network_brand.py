@@ -26,6 +26,8 @@ def apply(window):
     #compute {background:#171b1a;color:#ffffff}
     #compute label, #compute entry {font-family:Oswald,sans-serif;font-size:16px}
     #compute label.title {font-size:25px;font-weight:bold;letter-spacing:1px}
+    #compute label.brand {font:bold 22px Oswald,sans-serif}
+    #compute label.byline {font:11px "DejaVu Sans";color:#9eb5c6}
     #compute .node {background:#232c29;border-radius:10px;padding:8px 12px}
     #compute .meta {color:#c8cdcc}
     #compute .ready {color:#93dbba}
@@ -45,19 +47,28 @@ def header(parent, title):
     parent.pack_start(bar, False, False, 0)
     from gi.repository import GdkPixbuf
 
+    identity = Gtk.Box(spacing=9)
     try:
         mark = Gtk.Image.new_from_pixbuf(
             GdkPixbuf.Pixbuf.new_from_file_at_scale(
-                str(BRAND / "antshiv-robotics-on-dark.svg"), 224, 36, True
+                str(BRAND / "antshiv-robotics-icon-on-dark.svg"), 36, 36, True
             )
         )
+        identity.add(mark)
     except GLib.Error:
-        mark = Gtk.Label(label="ANTSHIV ROBOTICS")
-        mark.get_style_context().add_class("title")
-    mark.get_accessible().set_name("Antshiv Robotics")
-    bar.pack_start(mark, False, False, 0)
+        pass
+    words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    for value, style in (
+        ("LinuxUtilities", "brand"),
+        ("by Antshiv Robotics", "byline"),
+    ):
+        line = Gtk.Label(label=value, xalign=0)
+        line.get_style_context().add_class(style)
+        words.add(line)
+    identity.add(words)
+    bar.pack_start(identity, False, False, 0)
     bar.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
-    text = Gtk.Label(label=title, xalign=0)
+    text = Gtk.Label(label="" if title == "LINUX UTILITIES" else title, xalign=0)
     text.get_style_context().add_class("title")
     bar.pack_start(text, True, True, 0)
     return bar

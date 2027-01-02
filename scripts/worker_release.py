@@ -12,7 +12,7 @@ from urllib.request import urlopen
 import native_engines
 
 BUNDLED = Path(__file__).with_name("cke-workers.json")
-MODELS = ("whisper", "parakeet", "cohere", "cohere-2", "cohere-nano")
+MODELS = ("tiny", "whisper", "parakeet", "cohere", "cohere-2", "cohere-nano")
 MAX_BYTES = 12 * 1024**3
 
 

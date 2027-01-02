@@ -9,7 +9,7 @@ app=$root/usr/lib/linuxutilities
 mkdir -p "$root"/{DEBIAN,usr/bin,usr/share/applications} "$app" build/portable
 ./build_agent.sh "$app/build/bin/linuxutilities-api"
 ln -s ../lib/linuxutilities/build/bin/linuxutilities-api "$root/usr/bin/linuxutilities-api"
-git ls-files -z -- scripts webapps launch_presenter_canvas.sh launch_presenter_storyboard.sh launch_teleprompter.sh assets/antshiv assets/examples linuxutilities voice import_screenshots.sh docs/guides/MICROPHONE_HELP.md |
+git ls-files -z -- scripts webapps launch_presenter_canvas.sh launch_presenter_storyboard.sh launch_teleprompter.sh assets/antshiv assets/clock assets/model-icons assets/examples linuxutilities voice import_screenshots.sh docs/guides/MICROPHONE_HELP.md |
     tar -cf - --null --no-recursion -T - | tar -xf - -C "$app"
 ln -s ../lib/linuxutilities/scripts/portable-launcher "$root/usr/bin/linuxutilities"
 arch=$(dpkg --print-architecture)

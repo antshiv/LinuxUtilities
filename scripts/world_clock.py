@@ -202,14 +202,8 @@ def zone_locations():
     return result
 
 
-def sunlight(local, location):
-    """Return solar elevation and morning/evening at the displayed instant."""
-    if location is None:
-        # Fixed-offset zones and aliases without geographic coordinates.
-        hour = local.hour + local.minute / 60
-        return -50 * math.cos(math.pi * hour / 12), hour < 12
+def solar_position(local):
     # US Naval Observatory approximation https://aa.usno.navy.mil/faq/sun_approx
-    lat, lon = location
     d = (local.timestamp() - 946728000) / 86400
     g = math.radians(357.529 + 0.98560028 * d)
     q = 280.459 + 0.98564736 * d
@@ -217,7 +211,52 @@ def sunlight(local, location):
     longitude = math.radians(q + 1.915 * math.sin(g) + 0.020 * math.sin(2 * g))
     ra = math.atan2(math.cos(e) * math.sin(longitude), math.cos(longitude))
     dec = math.asin(math.sin(e) * math.sin(longitude))
-    hour = math.radians(360 * d + lon + q) - ra
+    return dec, (math.degrees(ra) - 360 * d - q + 180) % 360 - 180
+
+
+@cache
+def solar_events(day, zone, location):
+    """Find sunrise and sunset crossings on the local calendar day, including DST."""
+    if location is None:
+        return ()
+    start = datetime.combine(day, datetime.min.time(), ZoneInfo(zone))
+    end = (start + timedelta(days=1)).astimezone(UTC)
+    a = start.astimezone(UTC)
+    events = []
+
+    def up(t):
+        return sunlight(t, location)[0] >= -0.833
+
+    while a < end:
+        b = min(end, a + timedelta(minutes=20))
+        if up(a) != up(b):
+            rising = up(b)
+            lo, hi = a, b
+            for _ in range(8):
+                mid = lo + (hi - lo) / 2
+                if up(mid) == rising:
+                    hi = mid
+                else:
+                    lo = mid
+            events.append(
+                (
+                    "↑" if rising else "↓",
+                    (hi + timedelta(seconds=30)).astimezone(ZoneInfo(zone)),
+                )
+            )
+        a = b
+    return tuple(events)
+
+
+def sunlight(local, location):
+    """Return solar elevation and morning/evening at the displayed instant."""
+    if location is None:
+        # Fixed-offset zones and aliases without geographic coordinates.
+        hour = local.hour + local.minute / 60
+        return -50 * math.cos(math.pi * hour / 12), hour < 12
+    lat, lon = location
+    dec, sub = solar_position(local)
+    hour = math.radians(lon - sub)
     phi = math.radians(lat)
     sine = math.sin(phi) * math.sin(dec) + math.cos(phi) * math.cos(dec) * math.cos(
         hour
@@ -274,6 +313,14 @@ def landscape(widget, cr, city, light):
         if elevation < 0
         else ("094960", "34a5ad", "b6ead8")
     )
+    if elevation >= 5:
+        target = {
+            "Mumbai": ("307eb4", "84d6e0", "fff0ab"),
+            "Darwin": ("346e8d", "f9bf79", "ffe7aa"),
+            "Brisbane": ("4e5994", "dd93a0", "ffd197"),
+        }.get(city, ("175588", "4cc1c8", "ffecb4"))
+    if night:
+        target = ("101d44", "343f83", "e59c86")
     mix = min(1, abs(elevation) / (10 if elevation < 0 else 16))
 
     def blend(a, b):
@@ -305,12 +352,6 @@ def landscape(widget, cr, city, light):
                 "ffffff",
                 rng.uniform(0.3, 0.9),
             )
-    height = 66 if night else max(55, 110 - elevation * 1.55)
-    x = 340 if night or city != "Mumbai" else 310
-    for radius, alpha in [(66, 0.06), (46, 0.12), (22, 1)]:
-        disc(x, height, radius, "fff2cc", alpha)
-    if night:
-        disc(350, 58, 19, sky[0])
     ink = "102635" if night else "16303a"
     rng.seed(city)
     if city in ("Vancouver", "Darwin"):
@@ -394,16 +435,47 @@ def landscape(widget, cr, city, light):
         for x in range(222, 431, 12):
             y = 102 + min(abs(x - 281), abs(x - 383)) * 0.60
             line([(x, 146), (x + 6, y), (x + 12, 146)], ink, 1.6)
-    rect(0, 170, 440, 32, "162e3e")
+    water = cairo.LinearGradient(0, 170, 0, 202)
+    water.add_color_stop_rgba(0, *color(sky[1]))
+    water.add_color_stop_rgba(1, *color("112945"))
+    cr.rectangle(0, 170, 440, 32)
+    cr.set_source(water)
+    cr.fill()
     for _ in range(70):
         x = rng.randrange(200, 440)
         cr.rectangle(x, rng.randrange(172, 201), rng.randrange(2, 22), 1)
         fill(sky[2], rng.uniform(0.12, 0.55))
-    shade = cairo.LinearGradient(0, 0, 335, 0)
-    for x, a in [(0, 0.97), (0.46, 0.88), (0.73, 0.48), (1, 0)]:
-        shade.add_color_stop_rgba(x, *color("101e27", a))
+    shade = cairo.LinearGradient(0, 0, 338, 0)
+    for x, a in [(0, 0.96), (0.48, 0.87), (0.65, 0.68), (0.87, 0.12), (1, 0)]:
+        shade.add_color_stop_rgba(x, *color("0b172a", a))
     cr.set_source(shade)
     cr.paint()
+
+    # Paint the sun and moon above the contrast wash, compensating for wide cards.
+    cr.save()
+    x = 210 if widget.analog else 293
+    height = 32 if widget.analog else 48
+    cr.translate(x, height)
+    cr.scale(1, (w / 440) / (h / 202))
+    radius = 11 if widget.analog else 21
+    halo = cairo.RadialGradient(0, 0, 0, 0, 0, radius * 3.3)
+    halo.add_color_stop_rgba(0, *color("fff5ce", 0.53))
+    halo.add_color_stop_rgba(1, *color("ffcd77", 0))
+    cr.set_source(halo)
+    cr.paint()
+    disc(0, 0, radius, "ecf6ff" if night else "fff2c1")
+    if night:
+        disc(radius * 0.44, -radius * 0.3, radius * 0.92, "233355")
+    cr.restore()
+    if night:
+        for _ in range(28):
+            disc(
+                rng.randrange(170, 438),
+                rng.randrange(2, 88),
+                rng.uniform(0.3, 1),
+                "daf6ff",
+                rng.uniform(0.25, 0.84),
+            )
 
 
 def hand_angles(local):
@@ -414,7 +486,7 @@ def hand_angles(local):
     return math.tau * hours / 12, math.tau * minutes / 60, math.tau * seconds / 60
 
 
-def dial(cr, hands=None):
+def dial(cr, hands=None, day=False):
     """Paint the static dial or just its moving hands in a 180-unit circle."""
     import cairo
 
@@ -429,7 +501,9 @@ def dial(cr, hands=None):
             (36, 49, 72),
             (6, 3.7, 1.5),
             (6, 8, 15),
-            ((0.97, 0.99, 1), (0.97, 0.99, 1), (1, 0.42, 0.28)),
+            ((0.16, 0.12, 0.13), (0.16, 0.12, 0.13), (0.87, 0.22, 0.07))
+            if day
+            else ((0.97, 0.99, 1), (0.97, 0.99, 1), (1, 0.42, 0.28)),
             strict=True,
         ):
             for dy, thickness, rgba in [
@@ -477,6 +551,11 @@ def dial(cr, hands=None):
     glass.add_color_stop_rgba(0, 0.06, 0.12, 0.17, 0.64)
     glass.add_color_stop_rgba(0.55, 0.03, 0.08, 0.13, 0.47)
     glass.add_color_stop_rgba(1, 0.02, 0.06, 0.11, 0.85)
+    if day:
+        glass = cairo.RadialGradient(-23, -30, 8, 0, 0, 87)
+        glass.add_color_stop_rgba(0, 1, 1, 0.96, 0.98)
+        glass.add_color_stop_rgba(0.85, 1, 0.9, 0.7, 0.96)
+        glass.add_color_stop_rgba(1, 0.84, 0.6, 0.34, 0.97)
     cr.set_source(glass)
     circle(86)
     cr.select_font_face("Oswald", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
@@ -486,7 +565,9 @@ def dial(cr, hands=None):
         cr.save()
         cr.rotate(angle)
         cr.set_line_width(2.6 if major else 1.1)
-        cr.set_source_rgba(0.94, 1, 1, 1 if major else 0.62)
+        cr.set_source_rgba(
+            *((0.17, 0.12, 0.11) if day else (0.94, 1, 1)), 1 if major else 0.62
+        )
         cr.move_to(0, -80)
         cr.line_to(0, -73 if major else -77)
         cr.stroke()
@@ -502,7 +583,7 @@ def dial(cr, hands=None):
             cr.set_source_rgba(0.01, 0.04, 0.08, 0.35)
             cr.set_line_width(2)
             cr.stroke_preserve()
-            cr.set_source_rgb(0.95, 0.99, 1)
+            cr.set_source_rgb(*((0.18, 0.12, 0.09) if day else (0.95, 0.99, 1)))
             cr.fill()
 
 
@@ -514,8 +595,8 @@ def draw_card(widget, cr, city):
     key = width, height, scale, widget.light
 
     def position(ctx):
-        ctx.translate(width - 119, height / 2)
-        size = max(0.55, min(0.97, (width - 204) / 200))
+        size = max(0.42, min(0.82, (width - 142) / 249, height / 350))
+        ctx.translate(width - 25 - size * 90, 15 + size * 90)
         ctx.scale(size, size)
 
     # Cache the illustration and dial, so each tick paints only three hands.
@@ -528,14 +609,14 @@ def draw_card(widget, cr, city):
         ctx.restore()
         if widget.analog:
             position(ctx)
-            dial(ctx)
+            dial(ctx, day=widget.light[0] >= 5)
         widget.layer = surface
         widget.layer_key = key
     cr.set_source_surface(widget.layer)
     cr.paint()
     if widget.analog:
         position(cr)
-        dial(cr, widget.angles)
+        dial(cr, widget.angles, widget.light[0] >= 5)
 
 
 def main():
@@ -544,30 +625,47 @@ def main():
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
     import network_brand
+    import clock_atlas as atlas
     from gi.repository import Gdk, GLib, Gtk, Pango
 
     win = Gtk.Window(title="LinuxUtilities · World Clock")
     network_brand.apply(win)
-    win.set_default_size(950, 660)
+    win.set_default_size(1300, 752)
     win.connect("destroy", Gtk.main_quit)
     css = Gtk.CssProvider()
     css.load_from_data(b"""
-    #compute {background:#10181c}
+    #compute {background:linear-gradient(115deg,#091222,#101e30)}
+    #compute label.brand {font-size:23px;font-weight:bold}
+    #compute label.byline {font:11px "DejaVu Sans";color:#93abc3}
+    #compute label.section {font:bold 12px "DejaVu Sans";letter-spacing:1.2px;color:#adc7de}
+    #compute label.daylight {font:12px "DejaVu Sans";color:#ffe1a0}
+    #compute .planner {background:#101f32;border-radius:13px;border:1px solid #294660;padding:9px 4px 3px}
+    #compute .planner button {padding:4px 10px}
+    #compute button:checked {background:#24526a;border:1px solid #54cacf}
+    #compute button:checked label {color:#95f9ec}
+    #compute button label {font: bold 12px "DejaVu Sans"}
+    #compute label.city,#compute label.small-clock,#compute label.clock {text-shadow:0 2px 5px #0a1931}
+    #compute label.title {font-size:22px;letter-spacing:1px}
+    #compute .large label.city {font-size:30px}
+    #compute .large label.small-clock {font-size:43px}
+    #compute .large label.date {font-size:19px}
+    #compute .large label.daylight,#compute .large label.tag,#compute .large label.offset {font-size:15px}
+    #compute label.tag {font:bold 12px "DejaVu Sans";color:#77efcf}
     #compute label {color:#f3f6fc}
     #compute label.city {font-size:24px;font-weight:bold}
-    #compute label.small-clock {font-size:36px;font-weight:bold}
-    #compute label.clock {font-size:49px;font-weight:bold}
-    #compute label.offset {color:#aad9d4;font-size:15px;letter-spacing:1px}
-    #compute label.date {font-size:17px;color:#e3eaf0}
+    #compute label.small-clock {font-size:33px;font-weight:bold}
+    #compute label.clock {font-size:41px;font-weight:bold}
+    #compute label.offset {color:#b7daf4;font:12px "DejaVu Sans"}
+    #compute label.date {font-size:16px;color:#e3eaf0}
     #compute label.meta {color:#adc2cb}
-    #compute button {background:#25383e;box-shadow:none}
+    #compute button {background:#1b3048;border:1px solid #314d65;box-shadow:none}
     #compute button:hover {background:#36545a}
-    #compute button.primary {background:#99e3c4}
+    #compute button.primary {background:linear-gradient(115deg,#78efd0,#71d9e8)}
     #compute button.primary label {color:#0b2a27}
     #compute button.remove label {font-family:sans-serif;font-size:18px}
     #compute button.remove {background:rgba(10,24,40,.42);padding:2px;border-radius:14px;min-width:24px;min-height:24px}
     #compute button.remove:hover {background:#824653}
-    #compute scale trough {background:#32464c;border:0;border-radius:4px;min-height:4px}
+    #compute scale trough {background:#35516b;border:0;border-radius:4px;min-height:4px}
     #compute scale highlight {background:#83d7bc;border:0}
     #compute scale slider {background:#abebcd;border-radius:50%;min-height:14px;min-width:14px;border:2px solid #20383c}
     #compute entry {background:#233438;color:white}
@@ -605,9 +703,32 @@ def main():
     except (OSError, ValueError) as exc:
         error(f"{exc}\nReview {SETTINGS}")
         return
-    root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=22, spacing=15)
+    root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=16, spacing=11)
     win.add(root)
     bar = network_brand.header(root, "WORLD CLOCK")
+    modes = Gtk.Box(spacing=4)
+    bar.add(modes)
+
+    def switch(b):
+        if b.get_active():
+            view = b.get_label()
+            map_area.set_visible(view != "Planner")
+            grid.set_visible(view != "Map")
+            planner.set_vexpand(view == "Planner")
+            chart.set_vexpand(view == "Planner")
+            planner.set_visible(view != "Map" and bool(selected))
+            map_area.set_size_request(-1, 165 if view == "Overview" else 290)
+            scroll.get_vadjustment().set_value(0)
+
+    for name in ("Overview", "Map", "Planner"):
+        b = Gtk.RadioButton.new_with_label_from_widget(
+            modes.get_children()[0] if modes.get_children() else None, name
+        )
+        b.set_mode(False)
+        b.set_valign(Gtk.Align.CENTER)
+        b.connect("toggled", switch)
+        modes.add(b)
+    bar.add(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
 
     def update(new, mode, *, toggle=False):
         nonlocal selected, use_24h, analog
@@ -697,35 +818,103 @@ def main():
         column_homogeneous=True,
         valign=Gtk.Align.START,
     )
-    scroll.add(grid)
+    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    scroll.add(content)
     root.pack_start(scroll, True, True, 0)
-    controls = Gtk.Box(spacing=14)
+    map_area = Gtk.DrawingArea(height_request=165)
+    map_area.locations = tuple(zone_locations().values())
+    map_area.connect("draw", atlas.atlas)
+    map_area.get_accessible().set_name("Daylight map with selected city times")
+    content.pack_start(map_area, True, True, 0)
+    content.add(grid)
+    planner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+    planner.get_style_context().add_class("planner")
+    content.add(planner)
+    line = Gtk.Box(spacing=12, margin_start=10, margin_end=10)
+    planner.add(line)
+    line.add(label("MEETING PLANNER", "section"))
+    overlap = label("", "tag")
+    overlap.set_ellipsize(Pango.EllipsizeMode.END)
+    line.pack_start(overlap, True, True, 0)
+    chart = Gtk.DrawingArea()
+    chart.connect("draw", atlas.timeline)
+    chart.get_accessible().set_description(
+        "Click a time to preview it. Work hours assume 09:00–17:00 local time."
+    )
+    chart.add_events(
+        Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON1_MOTION_MASK
+    )
+
+    def scrub(_, event):
+        span = chart.get_allocated_width() - 146
+        if (
+            span > 0
+            and event.x >= 132
+            and (
+                event.type == Gdk.EventType.BUTTON_PRESS
+                or event.state & Gdk.ModifierType.BUTTON1_MASK
+            )
+        ):
+            slider.set_value(round(((event.x - 132) / span - 0.5) * 96) * 15)
+
+    chart.connect("button-press-event", scrub)
+    chart.connect("motion-notify-event", scrub)
+    planner.add(chart)
+
+    def copy_meeting(b):
+        instant = chart.base + timedelta(minutes=chart.minutes)
+        rows = []
+        for name, z in selected:
+            local = instant.astimezone(ZoneInfo(z))
+            rows.append(
+                f"{name}  ·  {local:%a, %b %d}  ·  {clock_text(local, use_24h)} {local:%Z}"
+            )
+        cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        cb.set_text("\n".join(rows), -1)
+        cb.store()
+        b.set_label("Copied ✓")
+        GLib.timeout_add(1700, lambda: b.set_label("Copy times"))
+
+    def next_slot(_):
+        if chart.slot:
+            slider.set_value(round((chart.slot - chart.base).total_seconds() / 60))
+
+    jump = btn("Preview overlap", next_slot)
+    jump.set_no_show_all(True)
+    line.add(jump)
+    line.add(btn("Copy times", copy_meeting, "primary"))
+    controls = Gtk.Box(spacing=12)
     root.add(controls)
     reference = label("", "date")
-    controls.pack_start(reference, True, True, 0)
-    delta = label("", "offset")
+    controls.add(reference)
+    delta = label("", "tag")
     controls.add(delta)
     slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, -720, 720, 15)
     slider.set_draw_value(False)
     slider.set_value(0)
     slider.set_round_digits(0)
+
+    def set_quarter(scale, kind, value):
+        scale.set_value(round(value / 15) * 15)
+        return True
+
+    slider.connect("change-value", set_quarter)
     slider.get_accessible().set_name("Compare times in minutes from now")
     slider.add_mark(0, Gtk.PositionType.BOTTOM, None)
+    controls.add(label("−12h"))
+    controls.pack_start(slider, True, True, 0)
+    controls.add(label("+12h"))
     controls.add(btn("Now", lambda _: slider.set_value(0)))
-    track = Gtk.Box(spacing=8)
-    root.add(track)
-    track.add(label("−12h"))
-    track.pack_start(slider, True, True, 0)
-    track.add(label("+12h"))
     cards = []
     last = None
 
     def tick(*_, force=False):
         nonlocal last
         now = datetime.now(UTC)
-        minutes = round(slider.get_value() / 15) * 15
+        minutes = round(slider.get_value())
         key = (int(now.timestamp() / 60), minutes, now.astimezone().utcoffset())
-        instant = now + timedelta(minutes=minutes)
+        base = now.replace(second=0, microsecond=0)
+        instant = base + timedelta(minutes=minutes) if minutes else now
         if analog:
             for zone, _, _, _, art in cards:
                 art.angles = hand_angles(instant.astimezone(ZoneInfo(zone)))
@@ -733,6 +922,27 @@ def main():
         if not force and last == key:
             return True
         last = key
+        map_area.instant = instant
+        map_area.sun = solar_position(instant)
+        map_area.points = []
+        chart.cities = selected
+        chart.use_24h = use_24h
+        chart.base = base
+        chart.minutes = minutes
+        chart.queue_draw()
+        slot = atlas.common_slot(now, selected)
+        chart.slot = slot
+        jump.set_visible(bool(slot and slot <= base + timedelta(hours=12)))
+        shared = (
+            "Next shared half hour   ·   "
+            + slot.astimezone().strftime("%a %H:%M local")
+            if slot
+            else "No shared weekday hours in the next 24h"
+        )
+        overlap.set_text(shared)
+        overlap.get_accessible().set_description(
+            shared + "   ·   09:00–17:00 in each city"
+        )
         local = instant.astimezone()
         reference.set_text(
             f"Local   ·   {clock_text(local, use_24h)}   {local:%Z}     /     {local:%A, %b} {local.day}"
@@ -747,14 +957,33 @@ def main():
             face.set_text(clock_text(time, use_24h))
             date.set_text(day)
             art.light = sunlight(time, art.location)
-            offset.set_text(utc + "   ·   " + phase(*art.light).upper())
+            map_area.points.append(
+                (art.city, art.location, clock_text(time, use_24h), art.light[0])
+            )
+            offset.set_text(utc + "  ·  " + phase(*art.light))
+            state = atlas.period(time)
+            art.badge.set_text("●  " + ("Work hours" if state == "Work" else state))
+            events = solar_events(time.date(), zone, art.location)
+            art.sun.set_text(
+                "   ".join(f"{icon} {value:%H:%M}" for icon, value in events)
+            )
+        map_area.queue_draw()
+        for *_, art in cards:
             art.queue_draw()
         return True
 
     columns = 2
+    card_height = 194
+    row_height = 30
 
     def rebuild():
-        view_button.set_label("Digital" if analog else "Wall clock")
+        view_button.set_label("Digital" if analog else "Analog + digital")
+        chart.row_height = row_height
+        chart.set_size_request(-1, 29 + row_height * len(selected))
+        planner.set_visible(bool(selected) and not modes.get_children()[1].get_active())
+        map_area.set_size_request(
+            -1, 290 if modes.get_children()[1].get_active() else 165
+        )
         view_button.set_tooltip_text(
             "Switch to digital view" if analog else "Show analog wall clocks"
         )
@@ -768,16 +997,19 @@ def main():
         for i, pair in enumerate(selected):
             city, zone = pair
             frame = Gtk.Overlay(hexpand=True)
-            art = Gtk.DrawingArea(height_request=204)
+            if card_height > 222 and scroll.get_allocated_width() / columns >= 395:
+                frame.get_style_context().add_class("large")
+            art = Gtk.DrawingArea(height_request=card_height)
+            art.city = city
             art.location = LOCATIONS.get(city, zone_locations().get(zone))
             art.analog = analog
             art.connect("draw", lambda w, c, name=city: draw_card(w, c, name))
             frame.add(art)
-            info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=20, spacing=3)
+            info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=13, spacing=1)
             row = Gtk.Box(spacing=8)
             title = label(city, "city")
             if analog:
-                title.set_margin_end(155)
+                title.set_margin_end(90)
             title.set_ellipsize(Pango.EllipsizeMode.END)
             title.set_tooltip_text(f"{city}  ·  {zone}")
             row.pack_start(title, True, True, 0)
@@ -794,7 +1026,7 @@ def main():
             row.add(close)
             info.add(row)
             face = label("", "small-clock" if analog else "clock")
-            info.pack_start(face, True, True, 0)
+            info.add(face)
             date = label("", "date")
             offset = label("", "offset")
             info.add(date)
@@ -804,6 +1036,13 @@ def main():
                 else "Estimated from clock time. No coordinates available."
             )
             info.add(offset)
+            art.badge = label("", "tag")
+            info.pack_start(art.badge, True, False, 0)
+            art.sun = label("", "daylight")
+            art.sun.set_tooltip_text(
+                "Approximate local sunrise and sunset • 24-hour time"
+            )
+            info.add(art.sun)
             frame.add_overlay(info)
             cards.append((zone, face, date, offset, art))
             grid.attach(frame, i % columns, i // columns, 1, 1)
@@ -811,10 +1050,14 @@ def main():
         grid.show_all()
 
     def resize(_, allocation):
-        nonlocal columns
-        count = max(1, min(4, allocation.width // 385))
-        if count != columns:
-            columns = count
+        nonlocal columns, card_height, row_height
+        count = max(1, min(4, allocation.width // 291))
+        if count == 3 and len(selected) == 4:
+            count = 2
+        height = max(188, min(274, round(allocation.height * 0.31)))
+        row = max(30, min(46, round(allocation.height * 0.05)))
+        if (columns, card_height, row_height) != (count, height, row):
+            columns, card_height, row_height = count, height, row
             GLib.idle_add(rebuild)
 
     scroll.connect("size-allocate", resize)
@@ -822,6 +1065,7 @@ def main():
     rebuild()
     GLib.timeout_add_seconds(1, tick)
     win.show_all()
+    planner.set_visible(bool(selected))
     Gtk.main()
 
 

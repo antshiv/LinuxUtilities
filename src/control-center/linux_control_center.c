@@ -7890,6 +7890,7 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     gtk_widget_set_halign(theme_dd, GTK_ALIGN_END);
 
     gtk_box_append(GTK_BOX(header), surface_button(state, "AI Lab", "lab"));
+    gtk_box_append(GTK_BOX(header), surface_button(state, "AI Models", "engines"));
     gtk_box_append(GTK_BOX(header), surface_button(state, "Compute", "compute"));
     gtk_box_append(GTK_BOX(header), surface_button(state, "Workspace", "center"));
     gtk_box_append(GTK_BOX(header), surface_button(state, "World Clock", "clock"));

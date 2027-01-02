@@ -20,7 +20,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 import ai_lab_data as data
-from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango, Gio
 
 HERE = Path(__file__).resolve().parent
 CSS = b"""
@@ -334,6 +334,10 @@ class Lab(Gtk.Window):
         self.add(root)
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.nav = {}
+        self.compute = None
+        self.ocr_activity = ""
+        self.skip_demo = False
+        self.inspector_before_compute = True
         self.sidebar = put(
             root, self.scroll(self.navigation(), 210 + max(0, self.zoom) * 12)
         )
@@ -353,7 +357,8 @@ class Lab(Gtk.Window):
         self.status.set_width_chars(12)
         self.focus_state = None
         self.button(bottom, "Home", lambda: self.jump_surface("--home"))
-        self.button(bottom, "Compute", lambda: self.jump_surface("wireguard"))
+        self.button(bottom, "Models", lambda: self.open_compute("engines"))
+        self.button(bottom, "Compute", lambda: self.open_compute("compute"))
         self.button(bottom, "Workspace", lambda: self.jump_surface("center"))
         self.button(
             bottom,
@@ -384,6 +389,9 @@ class Lab(Gtk.Window):
             viewport.add(page)
             self.stack.add_titled(viewport, title, title)
             build(page)
+        self.compute_slot = Gtk.ScrolledWindow()
+        self.compute_slot.set_min_content_height(300)
+        self.stack.add_named(self.compute_slot, "Compute")
         self.switched()
         self.stack.connect("notify::visible-child-name", self.switched)
         self.connect("delete-event", self.close_lab)
@@ -430,11 +438,62 @@ class Lab(Gtk.Window):
             )
         return True
 
+    def open_compute(self, page):
+        import compute_nodes
+
+        if self.compute is None:
+            try:
+                profile = compute_nodes.profile()
+            except (OSError, ValueError, KeyError, sp.SubprocessError):
+                profile = None
+            self.compute = compute_nodes.gui(
+                profile, engines=page == "engines", parent=self
+            )
+            self.compute_slot.add(self.compute)
+            self.compute_slot.show_all()
+            self.compute.pages.connect(
+                "notify::visible-child-name", self.compute_changed
+            )
+        self.compute.pages.set_visible_child_name(page)
+        self.stack.set_visible_child_name("Compute")
+        self.compute_changed()
+
+    def compute_changed(self, *_):
+        if not self.compute or self.stack.get_visible_child_name() != "Compute":
+            return
+        selected = (
+            "Models"
+            if self.compute.pages.get_visible_child_name() == "engines"
+            else "Compute"
+        )
+        for key in ("Models", "Compute"):
+            style = self.nav[key].get_style_context()
+            (style.add_class if key == selected else style.remove_class)("active")
+        self.status.set_text(
+            "Model catalog" if selected == "Models" else "Compute & network"
+        )
+
+    def navigate(self, name):
+        if name in ("Models", "Compute"):
+            self.open_compute("engines" if name == "Models" else "compute")
+        else:
+            self.stack.set_visible_child_name(name)
+
+    def open_ocr_catalog(self):
+        self.open_compute("engines")
+        self.compute.pages.get_child_by_name("engines").show_ocr()
+
     def switched(self, *_):
         self.stop_play()
         if self.recorder:
             self.safe(self.finish_capture)
         name = self.stack.get_visible_child_name() or "Overview"
+        if name == "Compute":
+            self.inspector_before_compute = self.inspector.get_visible()
+            self.inspector.hide()
+        elif getattr(self, "last_surface", None) == "Compute":
+            self.inspector.set_visible(self.inspector_before_compute)
+        self.last_surface = name
         self.context.set_text(self.nav[name].get_label())
         for key, card in self.media_panels.items():
             if name == key:
@@ -444,7 +503,13 @@ class Lab(Gtk.Window):
                 self.safe(self.media_counts)
             else:
                 card.hide()
-        if name == "OCR images" and not self.image:
+        if name == "OCR images" and not self.busy:
+            self.update_ocr_picker()
+            if self.ocr_activity and self.image:
+                self.status.set_text(
+                    "Review extracted text here. Press Copy to use it elsewhere."
+                )
+        if name == "OCR images" and not self.image and not self.skip_demo:
             self.safe(self.demo_invoice)
         if name == "Train":
             self.training_info.set_no_show_all(False)
@@ -592,6 +657,8 @@ class Lab(Gtk.Window):
                 "OVERVIEW",
                 [
                     ("Overview", "Dashboard", "view-grid-symbolic"),
+                    ("Models", "Model catalog", "applications-science-symbolic"),
+                    ("Compute", "Compute", "network-server-symbolic"),
                     ("Activity", "Activity", "document-open-recent-symbolic"),
                 ],
             ),
@@ -622,7 +689,7 @@ class Lab(Gtk.Window):
                 btn = self.button(
                     rail,
                     title,
-                    lambda dest=name: self.stack.set_visible_child_name(dest),
+                    lambda dest=name: self.navigate(dest),
                 )
                 btn.set_image(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.MENU))
                 btn.set_always_show_image(True)
@@ -1303,12 +1370,60 @@ class Lab(Gtk.Window):
 
     def images(self, page):
         import studio_media as media
+        import screen_ocr
+        import model_runner
 
         body = put(page, box(True, 10, "studio"), True)
         body.set_border_width(14)
         heading = put(body, box())
         label(heading, "OCR & Document Studio", "hero", True)
         self.document_count = label(heading, "", "badge")
+        model_bar = put(body, box(False, 8))
+        label(model_bar, "OCR MODEL", "tag")
+        picker = put(model_bar, Gtk.ComboBoxText())
+        self.ocr_picker = picker
+        models = {
+            "tesseract": ("Tesseract", "Local · word boxes"),
+            "qwen-vl": ("Qwen3-VL 8B", "GGUF · Q4_K_M + Q8_0"),
+            "indra": ("Indra Tiny", "ONNX · text only"),
+        }
+        detail = label(model_bar, "", "small", True, True)
+        self.ocr_badge = label(model_bar, "Ready", "badge")
+
+        def update_picker(prefer=None):
+            selected = prefer or picker.get_active_id()
+            picker.remove_all()
+            available = []
+            for key, ready in (
+                ("tesseract", media.tesseract()[0]),
+                ("qwen-vl", screen_ocr.qwen_available()),
+                ("indra", model_runner.verified("indra")),
+            ):
+                if ready:
+                    available.append(key)
+                    picker.append(key, models[key][0])
+            if available:
+                picker.set_active_id(
+                    selected if selected in available else available[0]
+                )
+            else:
+                detail.set_text("No OCR installed. Open Model catalog.")
+            picker.set_sensitive(bool(available))
+
+        def changed(*_):
+            key = picker.get_active_id()
+            if key:
+                detail.set_text(models[key][1])
+                self.ocr_badge.set_text(
+                    self.ocr_activity.split(" · ", 1)[1]
+                    if self.ocr_activity.startswith(models[key][0] + " · ")
+                    else "Ready"
+                )
+
+        picker.connect("changed", changed)
+        self.update_ocr_picker = update_picker
+        update_picker()
+        self.button(model_bar, "Catalog", lambda: self.open_ocr_catalog())
         tools = put(body, box(False, 6))
         imports = put(tools, box(False, 6))
         actions = put(tools, box(False, 6))
@@ -1332,14 +1447,28 @@ class Lab(Gtk.Window):
         baseline = None
         suggestions = {}
         zoom = 1
-        label(right, "Extracted text & labels", "goal")
+        result_header = put(right, box(False, 5))
+        label(result_header, "Extracted text", "goal", True)
+
+        def copy_result():
+            value = read(text)
+            if not value:
+                raise ValueError("Read text first. Clipboard unchanged.")
+            clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            clipboard.set_text(value, -1)
+            clipboard.store()
+            self.status.set_text("Copied to clipboard. Paste with Ctrl+V.")
+
+        self.button(result_header, "Copy", copy_result)
         category = combo(
             right, ["Document", "Invoice", "Receipt", "Technical notes", "Screenshot"]
         )
         text = editor(right)
         self.ocr_text = text
         fields = Gtk.Grid(column_spacing=8, row_spacing=6, column_homogeneous=True)
-        put(right, fields)
+        field_panel = put(right, Gtk.Expander(label="Invoice fields"))
+        field_panel.set_no_show_all(True)
+        field_panel.add(fields)
         inputs = {}
         for i, key in enumerate(media.invoice("")):
             cell = box(True, 2)
@@ -1353,6 +1482,7 @@ class Lab(Gtk.Window):
 
         def show_fields(*_):
             if category.get_active() in (1, 2):
+                field_panel.show()
                 fields.set_no_show_all(False)
                 fields.show_all()
                 fields.set_no_show_all(True)
@@ -1360,6 +1490,7 @@ class Lab(Gtk.Window):
                     if not inputs[key].get_text():
                         inputs[key].set_text(value)
             else:
+                field_panel.hide()
                 fields.hide()
 
         category.connect("changed", show_fields)
@@ -1464,6 +1595,8 @@ class Lab(Gtk.Window):
                 )
             ):
                 return False
+            self.ocr_activity = ""
+            self.ocr_badge.set_text("Ready")
             demo = path == media.DEMO_INVOICE
             suggestions.clear()
             preview_heading.set_text(
@@ -1506,15 +1639,45 @@ class Lab(Gtk.Window):
                     "Rendering PDF page…",
                 )
 
-        def capture():
+        def capture(auto=False):
             path = self.work / f"{time.time_ns()}.png"
 
             def shot():
-                png = sp.check_output(["flameshot", "gui", "--raw"], timeout=120)
-                path.write_bytes(png)
+                shot = sp.run(
+                    ["flameshot", "gui", "--raw", "--accept-on-select"],
+                    stdout=sp.PIPE,
+                    timeout=120,
+                )
+                if shot.returncode or not shot.stdout:
+                    return None
+                path.write_bytes(shot.stdout)
                 return path
 
-            self.background(shot, load_file, "Select an area to capture…")
+            def captured(result):
+                if not result:
+                    self.status.set_text("Capture cancelled. Clipboard unchanged.")
+                elif load_file(result):
+                    if auto:
+                        recognize(True)
+                    else:
+                        self.status.set_text(
+                            "Captured. Choose a model and press Read text."
+                        )
+
+            if self.busy:
+                raise ValueError("Wait for the current task to finish.")
+
+            def after_capture(result):
+                picker.set_sensitive(True)
+                captured(result)
+
+            picker.set_sensitive(False)
+            self.background(
+                shot,
+                after_capture,
+                "Select an area to capture…",
+                lambda: picker.set_sensitive(True),
+            )
 
         self.button(imports, "Open image", load)
         self.button(imports, "Import PDF", pdf)
@@ -1526,7 +1689,13 @@ class Lab(Gtk.Window):
             actions, "Scan", lambda: sp.Popen(["simple-scan"])
         ).set_tooltip_text("Open Document Scanner. Save your scan and import it here.")
 
-        def recognize():
+        def recognize(auto_copy=False):
+            if self.busy:
+                raise ValueError("Wait for the current task to finish.")
+            key = picker.get_active_id()
+            if key not in models:
+                raise ValueError("Choose an installed OCR model first.")
+            model_name, format_name = models[key]
             if not self.image:
                 raise ValueError("Choose an image first.")
             path = self.image
@@ -1537,31 +1706,54 @@ class Lab(Gtk.Window):
                 return
 
             def run():
-                if media.tesseract()[0]:
-                    return (*media.read_words(path), "Tesseract")
-                if not (HERE / "screen_ocr.py").exists():
-                    raise ValueError("Install tesseract-ocr or enter text manually.")
-                import screen_ocr
-
+                if key == "tesseract":
+                    return (*media.read_words(path), model_name, False)
                 with tempfile.TemporaryDirectory() as folder:
-                    if not screen_ocr.MODEL.is_dir():
-                        raise ValueError(
-                            "Local OCR model unavailable. Enter text manually."
-                        )
                     sample = Path(folder) / ("sample" + path.suffix)
                     shutil.copyfile(path, sample)
-                    screen_ocr.CACHE.mkdir(parents=True, exist_ok=True)
+                    screen_ocr.CACHE.mkdir(mode=0o700, parents=True, exist_ok=True)
                     with (screen_ocr.CACHE / "lock").open("a") as lock:
                         try:
                             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                         except BlockingIOError:
                             raise ValueError("Another OCR request is running.")
-                        return screen_ocr.recognize(sample)[0], [], "Local CKE"
+                        try:
+                            raw, stop = screen_ocr.recognize(sample, key)
+                        except sp.CalledProcessError as exc:
+                            raise ValueError(
+                                f"{model_name} failed (exit {exc.returncode}). Try a smaller region or another model."
+                            ) from exc
+                        return raw, [], model_name, stop == "max_tokens"
+
+            def report(state):
+                if state.startswith("Running"):
+                    self.document_info.set_text(f"{model_name}\n{format_name}\n{state}")
+                    notice.set_text("Reading locally… The result will appear here.")
+                elif state == "Failed":
+                    self.document_info.set_text(f"{model_name}\n{format_name}\nFailed")
+                    notice.set_text(
+                        "Read failed. Try a smaller selection or another model."
+                    )
+                elif state == "No text":
+                    notice.set_text("No text detected. Try a clearer image.")
+                self.ocr_badge.set_text(state)
+                self.ocr_activity = model_name + " · " + state
+                if self.compute:
+                    self.compute.pages.get_child_by_name("engines").refresh_header()
+
+            def finish(state):
+                picker.set_sensitive(True)
+                report(state)
 
             def done(result):
                 nonlocal baseline
+                finish("Complete")
                 if self.image == path and review_state() == before:
-                    raw, self.ocr_boxes, engine = result
+                    raw, self.ocr_boxes, engine, partial = result
+                    if not raw.strip():
+                        finish("No text")
+                        self.status.set_text("No text detected. Clipboard unchanged.")
+                        return
                     self.extracted = raw.strip()
                     text.set_text(self.extracted)
                     if re.search(r"\binvoice\b", self.extracted, re.IGNORECASE):
@@ -1585,28 +1777,70 @@ class Lab(Gtk.Window):
                         else "No word scores"
                     )
                     self.document_info.set_text(
-                        f"{engine}\n{len(self.extracted.split())} words\n{details}\n{time.monotonic() - started:.2f} s elapsed"
+                        f"{engine}\n{format_name}\n{len(self.extracted.split())} words\n{details}\n{time.monotonic() - started:.2f} s elapsed"
                     )
-                    self.status.set_text("Read complete. Review the extracted text.")
+                    self.status.set_text(
+                        "Read complete. Review the extracted text or press Copy."
+                    )
+                    if auto_copy:
+                        copy_result()
+                    if partial:
+                        finish("Partial")
+                        notice.set_text(
+                            "Partial result. Select a smaller region to capture the rest."
+                        )
                 else:
+                    finish("Edits kept")
+                    notice.set_text("Kept newer edits. Run OCR again if needed.")
                     self.status.set_text("Kept newer edits. Run OCR again if needed.")
 
             started = time.monotonic()
-            self.background(run, done, "Reading image locally…")
+            picker.set_sensitive(False)
+
+            def tick():
+                if picker.get_sensitive() or not self.ocr_activity.startswith(
+                    model_name + " · Running"
+                ):
+                    return False
+                report(f"Running · {int(time.monotonic() - started)}s")
+                return True
+
+            report("Running")
+            GLib.timeout_add_seconds(1, tick)
+            self.background(
+                run, done, f"Running {model_name} locally…", lambda: finish("Failed")
+            )
 
         def demo_invoice():
-            if self.busy and self.image:
+            if self.busy:
                 raise ValueError(
                     "Let the current task finish before restarting the demo."
                 )
             if load_file(media.DEMO_INVOICE):
-                if media.tesseract()[0] and not self.busy:
+                if picker.get_active_id() and not self.busy:
                     recognize()
                 else:
                     notice.set_text(
                         "Demo invoice · Choose Read text for local OCR or select Invoice to label manually."
                     )
 
+        def from_catalog(key, demo=False):
+            if self.busy:
+                raise ValueError("Wait for the current task to finish.")
+            self.skip_demo = True
+            try:
+                self.navigate("OCR images")
+            finally:
+                self.skip_demo = False
+            update_picker(key)
+            if picker.get_active_id() != key:
+                raise ValueError("Selected model unavailable. Check Model catalog.")
+            if demo:
+                demo_invoice()
+            else:
+                capture(True)
+
+        self.capture_model = from_catalog
         self.demo_invoice = demo_invoice
         self.button(heading, "Try demo", demo_invoice)
         self.button(actions, "Read text", recognize, True)
@@ -2437,16 +2671,29 @@ class Lab(Gtk.Window):
 if __name__ == "__main__":
     os.umask(0o077)
     data.ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
-    app = Gtk.Application(application_id="org.linuxutilities.PersonalLab")
+    app = Gtk.Application(
+        application_id="org.linuxutilities.PersonalLab",
+        flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
+    )
 
-    def activate(application):
-        window = application.get_active_window()
+    def command(application, request):
+        window = next(
+            (w for w in application.get_windows() if isinstance(w, Lab)), None
+        )
         if not window:
             window = Lab()
             application.add_window(window)
             window.show_all()
+        args = request.get_arguments()[1:]
+        name = {
+            "--catalog": "Models",
+            "--compute": "Compute",
+            "--ocr": "OCR images",
+        }.get(args[0] if args else "", "Overview")
+        window.safe(lambda: window.navigate(name))
         window.deiconify()
         window.present()
+        return 0
 
-    app.connect("activate", activate)
-    sys.exit(app.run([sys.argv[0]]))
+    app.connect("command-line", command)
+    sys.exit(app.run(sys.argv))

@@ -33,6 +33,12 @@ def selection():
 
 
 def duration_limit(name, *, live=False):
+    if name.startswith("@"):
+        from engine_deploy import preference
+        saved = preference()
+        if not saved.get("node") or name != "@"+saved["node"]+"/"+saved["name"]:
+            raise ValueError("Voice destination changed. Reopen Start+V.")
+        return max(1, min(27, int(saved["limit"])))
     package, _ = active()
     if name != package.name:
         raise ValueError("Native worker changed. Reopen the picker.")
@@ -59,6 +65,9 @@ def listener(pid):
 
 
 def transcribe(name, audio):
+    if name.startswith("@"):
+        from engine_deploy import remote_transcribe
+        return remote_transcribe(name, audio)
     package, pid = active()
     if package.name != name:
         raise ValueError('Native selection changed. Nothing sent.')
@@ -114,6 +123,8 @@ def continuous(spec):
 
 
 def live_binding(name):
+    if name.startswith("@"):
+        return ""
     package, pid = active()
     if package.name != name:
         raise ValueError('Native selection changed. Nothing sent.')
@@ -138,7 +149,7 @@ class PCMSession:
         self.prefix = self.draft = ''
         self.seq = 0
         self.pending = False
-        caps = self.request('/v1/capabilities')
+        caps = self.request('/health')
         self.instance = caps.get('service_instance_id')
         if (not self.instance or caps.get('manifest_sha256') != self.digest
                 or caps.get('http') != self.spec):
@@ -152,7 +163,7 @@ class PCMSession:
                     Path('/proc', self.pid, 'exe').resolve() != Path(self.package.path)/'worker'):
                 raise ValueError('Native listener changed')
             conn.request('GET' if data is None else 'POST', path, data,
-                         {'Content-Type': 'audio/pcm', 'X-CKE-Request-ID': self.ident})
+                         {'Content-Type': 'audio/pcm', 'X-CKE-Request-ID': self.ident, **({'X-CKE-Service-Instance-ID':self.instance} if data is not None else {})})
             reply = conn.getresponse()
             if reply.status != 200 or (data is not None and not cancel and
                                        reply.getheader('X-CKE-Request-ID') != self.ident):

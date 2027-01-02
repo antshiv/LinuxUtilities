@@ -23,6 +23,7 @@ MODELS = {
     "whisper": Model(
         "ASR", "Whisper Base", "English dictation and live captions", 4, 7, "voice"
     ),
+    "tiny": Model("ASR", "TinyASR Zipformer", "Live English dictation on a small CPU", 2, 2, "native"),
     "parakeet": Model(
         "ASR",
         voice_models.NAMES["parakeet"],
@@ -32,18 +33,18 @@ MODELS = {
         "voice",
     ),
     "cohere": Model(
-        "ASR", voice_models.NAMES["cohere"], "GGUF speech recognition", 12, 12, "voice"
+        "ASR", voice_models.NAMES["cohere"], "speech recognition", 12, 12, "voice"
     ),
     "cohere-nano": Model(
         "ASR",
         voice_models.NAMES["cohere-nano"],
-        "BF16 speech recognition",
+        "speech recognition",
         12,
         12,
         "voice",
     ),
     "cohere-2": Model(
-        "ASR", voice_models.NAMES["cohere-2"], "2B BF16 transcription", 16, 18, "voice"
+        "ASR", voice_models.NAMES["cohere-2"], "2B transcription", 16, 18, "voice"
     ),
     "whisper-large": Model(
         "ASR", "Whisper Large v3", "Recorded speech · CKE reference tests"
@@ -55,7 +56,7 @@ MODELS = {
         "TTS", "Phonon 31M", "Read bounded English sentences into WAV audio"
     ),
     "qwen-tts": Model(
-        "TTS", "Qwen3-TTS", "Speech synthesis · model-specific waveform workflow"
+        "TTS", "Qwen3-TTS", "Speech synthesis"
     ),
     "ming": Model("TTS", "Ming3 TTS 0.5B", "Generate speech from text"),
     "indra": Model(
@@ -76,14 +77,14 @@ MODELS = {
     "qwen": Model(
         "Decode",
         "Qwen2 0.5B Instruct",
-        "Local text generation · Q4_K_M · 1,024 token context",
+        "Local text generation · 1,024 token context",
         6,
         6,
         "qwen",
     ),
-    "gemma": Model("Decode", "Gemma 3 270M IT", "Short instruction prompts · Q5_K_M"),
+    "gemma": Model("Decode", "Gemma 3 270M IT", "Short instruction prompts"),
     "qwen35": Model(
-        "Decode", "Qwen3.5 35B-A3B", "High-memory workstation · Q4_K_M", 48, 50
+        "Decode", "Qwen3.5 35B-A3B", "High-memory workstation", 48, 50
     ),
     "embedding": Model(
         "Embeddings",

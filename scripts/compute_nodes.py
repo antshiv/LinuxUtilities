@@ -345,7 +345,7 @@ def terminal(argv):
     return sp.Popen(terminal_command(argv))
 
 
-def gui(data, network=False, engines=False):
+def gui(data, network=False, engines=False, parent=None):
     import gi
 
     gi.require_version("Gtk", "3.0")
@@ -354,12 +354,14 @@ def gui(data, network=False, engines=False):
     from vpn_devices import devices
     from compute_dashboard import Dashboard
 
-    win = Gtk.Window(title="Antshiv Network • LinuxUtilities")
-    win.set_default_size(1140, 690)
+    win = parent or Gtk.Window(title="Antshiv Network • LinuxUtilities")
+    if parent is None:
+        win.set_default_size(1140, 690)
     import network_brand
 
-    network_brand.apply(win)
-    win.set_name("mesh")
+    if parent is None:
+        network_brand.apply(win)
+        win.set_name("mesh")
     css = Gtk.CssProvider()
     css.load_from_data(b"""
     #mesh {background:#0b1320;color:#f4f9ff}
@@ -430,14 +432,22 @@ def gui(data, network=False, engines=False):
         return b
 
     shell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin=18)
-    win.add(shell)
+    if parent is None:
+        win.add(shell)
+    else:
+        shell.set_name("mesh")
     header = network_brand.header(shell, "COMPUTE")
     stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120)
     shell.pack_start(stack, True, True, 0)
+    shell.pages = stack
     button(header, "Setup", lambda: sp.Popen([sys.executable, str(Path(__file__).with_name("infrastructure.py"))]))
     def add_manager():
         from engine_manager import panel
-        stack.add_titled(panel(Gtk, GLib, win, terminal), "engines", "AI Engines")
+        manager = panel(Gtk, GLib, win, terminal, data, add_ssh if data else None,
+                        lambda: sp.Popen([sys.executable, str(Path(__file__).with_name("network_setup.py"))]))
+        stack.add_titled(manager, "engines", "AI Engines")
+        if data:
+            manager.connect("map", lambda *_: threading.Thread(target=fetch_directory, daemon=True).start())
         chooser = Gtk.StackSwitcher(stack=stack)
         header.pack_start(chooser, False, False, 0)
         stack.show_all()
@@ -450,13 +460,19 @@ def gui(data, network=False, engines=False):
 
         def connect_hub():
             connected = setup("Connect a trusted hub to view other devices.")
-            if connected:
+            if connected and parent is not None:
+                note.set_text("Connected. Reopen AI Lab to load the network.")
+            elif connected:
                 os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), "gui"])
 
         button(header, "Join network", lambda: sp.Popen([sys.executable, str(Path(__file__).with_name("network_setup.py"))]))
         button(header, "Connect network", connect_hub)
         button(header, "Refresh", lambda: stack.get_visible_child().refresh_models() if stack.get_visible_child_name()=="engines" else dashboard.poll(True))
         note = label(shell, "Local mode   ·   Remote compute is optional")
+        if parent is not None:
+            shell.show_all()
+            dashboard.poll(True)
+            return shell
         win.connect("destroy", lambda *_: Gtk.main_quit())
         win.show_all()
         dashboard.poll(True)
@@ -684,6 +700,7 @@ def gui(data, network=False, engines=False):
         nonlocal fetching
         fetching = False
         dashboard.inventory(rows or [], local)
+        stack.get_child_by_name("engines").update_directory(rows or [], local)
         dashboard.hub_status(dashboard.remote_ready, dashboard.health.get_text())
         if rows is None:
             directory_note.set_text(
@@ -878,6 +895,8 @@ def gui(data, network=False, engines=False):
 
     def refresh(force=True):
         nonlocal checking
+        if parent is not None and not force and not shell.get_mapped():
+            return True
         if stack.get_visible_child_name()=="engines":
             if force: stack.get_visible_child().refresh_models()
             return True
@@ -943,6 +962,11 @@ def gui(data, network=False, engines=False):
     stack.connect("notify::visible-child", lambda *_: refresh())
     GLib.timeout_add_seconds(1, poll)
     GLib.timeout_add_seconds(10, lambda: refresh(False))
+    if parent is not None:
+        win.connect("destroy", lambda *_: stop())
+        shell.show_all()
+        refresh()
+        return shell
     win.connect("destroy", lambda *_: (stop(), Gtk.main_quit()))
     win.show_all()
     refresh()

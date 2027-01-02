@@ -30,22 +30,52 @@ linuxutilities compute snapshot
 linuxutilities compute snapshot worker
 linuxutilities network</code></pre>
 <h2>AI Engine Manager</h2>
-<p>Open <strong>Compute → AI Engines</strong> or run <code>linuxutilities engines</code>.
-The manager compares the release CKE revision with the local source and Whisper build.
-It shows local CPU and NVIDIA hardware, compatible models, the last dictation route when recorded,
-and finish time. Hardware detection does not imply GPU acceleration.</p>
-<p>Choose a capability or type a model name. Press Enter to open the first match.
-<strong>Install &amp; run</strong> asks before downloading weights, preparing dependencies and running a local example.
-Select <strong>Runnable only</strong> to hide previews and incompatible recipes.
-RAM and disk budgets are estimates. A warning suggests closing applications or choosing a larger node.
-A verified sample means the model ran successfully. Only a live service can report service readiness.</p>
+<p>Open <strong>AI Models</strong> in the Control Center or run <code>linuxutilities engines</code>.
+<strong>All tasks</strong> summarizes the defaults. Choose <strong>Dictation</strong> for Start+V,
+<strong>Read aloud</strong> for the Start+A reader and its configured destination, or
+<strong>Documents</strong> for Start+Shift+O screen capture. The OCR card follows the same Qwen3-VL and
+Indra selection as the shortcut. A configured reader destination does not imply that its server is online.
+Switching views leaves your defaults unchanged.</p>
+<p>Model catalog, Compute and OCR &amp; documents share the AI Lab window. Open the editor directly with
+<code>linuxutilities lab --ocr</code>. In the catalog, <strong>Capture text</strong> opens the selection
+in the editor and copies the recognized text. <strong>Try demo</strong> reads a sample invoice without
+changing your clipboard. Use <strong>Copy</strong> to copy the current edits.</p>
+<p>The editor lists installed engines. Tesseract supplies word boxes and confidence scores.
+Qwen3-VL reads text with a Q4_K_M decoder and Q8_0 vision projection. Indra Tiny uses ONNX.
+The dropdown applies to the next read in this window. Start+Shift+O still uses the screen default
+and sends results directly to the clipboard. The running timer covers the current OCR task.
+The model is released after inference.</p>
+<p>Filter by task or search by name. <strong>Compare</strong> shows suggested memory alongside each model.
+<strong>Ready only</strong> hides models that need downloading.</p>
+<ol>
+<li>Drag a speech card onto <strong>This computer</strong> or a computer under <strong>Run on</strong>.
+You can also select a computer and click the action on the card.</li>
+<li>For a new WireGuard computer, confirm the saved SSH logins. Both host identities must already be trusted.
+LinuxUtilities checks access before saving the link. A temporary helper checks speech models on the destination.</li>
+<li>Review the destination before choosing <strong>Build &amp; install</strong> or <strong>Set up &amp; use</strong>. Setup checks for installed models
+and approved releases first. TinyASR can download and build from scratch. Whisper needs prepared weights.
+A local build requires GCC, Make, system headers and Python with venv. The destination needs a systemd user session.
+Setup starts the service and verifies its identity and readiness before selecting it.</li>
+<li>Use <strong>Start+V</strong> for short notes of up to 27 seconds. With a remote model selected,
+recordings travel to that computer through SSH. Choose <strong>Reset Start+V</strong> for the default picker
+and longer dictation. Disconnect removes a speech link and leaves the remote service running.</li>
+</ol>
+<p>Small labels under model names show the installed weight format and precision where available.
+For example, FP32 means 32-bit floating-point weights. INT8 enabled means the worker includes an 8-bit variant.
+<strong>Source</strong> and <strong>Build</strong> describe planned input formats.</p>
+<p>During speech setup, <strong>Console</strong> shows the commands, compiler output, server startup and Start+V connection.
+Hide and reopen it while the manager is open. The server runs independently as a user service.
+Use <strong>Check server</strong> to verify the selected endpoint again. The console keeps recent output in memory.
+Review it for local paths or machine names before sharing.</p>
+<p>For local text and document examples, <strong>Install &amp; run</strong> opens a terminal after confirmation.
+Preview cards need a compatible release.</p>
 <p>Try <code>linuxutilities engines run indra</code> for printed Latin OCR (Python 3.12).
 Run again to provide an image or PDF. Screen OCR uses Indra when the Qwen3-VL installation is missing.
 Use <code>qwen</code> for short prompts and <code>digest</code> for summaries.
 They share Qwen2 weights with <code>embedding</code>, which prints token vectors for inspection.
 <code>tabpfn</code> uses a fixed classifier with twelve labeled rows and three queries.
 The example file shows the input format. Robotics entries describe offline work only.</p>
-<p><strong>Benchmark Whisper</strong> decodes a bundled speech sample locally without using the microphone.
+<p><strong>Test Whisper</strong> decodes a bundled speech sample locally without using the microphone.
 Real-time factor is elapsed decode time divided by audio duration. Values below 1 are faster than playback.
 Use <code>linuxutilities engines status</code> for JSON and <code>linuxutilities engines benchmark</code> to measure again.</p>
 <p>Install or rebuild downloads the model revision selected by this release. Finish dictation first.
