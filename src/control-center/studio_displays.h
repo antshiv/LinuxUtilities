@@ -1,74 +1,193 @@
-/* Display geometry is read-only here. Only ARandR applies changes on request. */
+/* Read live GDK geometry here. Only ARandR applies display changes. */
 #pragma once
+
+static GtkWidget *device_banner(GtkWidget *page, const char *title, const char *description) {
+    gtk_widget_add_css_class(page, "device-page");
+    GtkWidget *banner = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_box_append(GTK_BOX(page), banner);
+    gtk_box_append(GTK_BOX(banner), settings_label(title, "device-title"));
+    gtk_box_append(GTK_BOX(banner), settings_label(description, "device-description"));
+    GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(banner), actions);
+    return actions;
+}
+
+static char *studio_monitor_name(GdkMonitor *monitor) {
+    const char *port = gdk_monitor_get_connector(monitor);
+    const char *model = gdk_monitor_get_model(monitor);
+    if (port && (g_str_has_prefix(port, "eDP") || g_str_has_prefix(port, "LVDS")))
+        return g_strdup_printf("%s   ·   Built-in display", port);
+    if (port && model && strcmp(port, model))
+        return g_strdup_printf("%s   ·   %s", port, model);
+    return g_strdup(port ? port : model ? model : "Display");
+}
+
+static char *studio_monitor_rate(GdkMonitor *monitor) {
+    int rate = gdk_monitor_get_refresh_rate(monitor);
+    return rate > 0 ? g_strdup_printf("%.2f Hz", rate / 1000.) : g_strdup("Rate unavailable");
+}
 
 static void studio_display_map(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data) {
     (void)data;
     GListModel *list = gdk_display_get_monitors(gtk_widget_get_display(GTK_WIDGET(area)));
     guint count = g_list_model_get_n_items(list);
-    if (!count) return;
-    GdkRectangle bounds = {0};
-    for (guint i = 0; i < count; ++i) {
-        g_autoptr(GdkMonitor) monitor = g_list_model_get_item(list,i);
-        GdkRectangle g;
-        gdk_monitor_get_geometry(monitor,&g);
-        if (i) gdk_rectangle_union(&bounds,&g,&bounds);
-        else bounds = g;
+    cairo_set_source_rgb(cr, .055, .097, .155);
+    cairo_paint(cr);
+    cairo_set_source_rgba(cr, .42, .66, .9, .085);
+    cairo_set_line_width(cr, 1);
+    for (int i = 0; i < width; i += 24) {
+        cairo_move_to(cr, i + .5, 0);
+        cairo_line_to(cr, i + .5, height);
     }
-    double scale = MIN((width-24.)/MAX(1,bounds.width),(height-24.)/MAX(1,bounds.height));
-    if (scale <= 0) return;
-    cairo_translate(cr,(width-bounds.width*scale)/2,(height-bounds.height*scale)/2);
-    for (guint i = 0; i < count; ++i) {
-        g_autoptr(GdkMonitor) monitor = g_list_model_get_item(list,i);
+    for (int i = 0; i < height; i += 24) {
+        cairo_move_to(cr, 0, i + .5);
+        cairo_line_to(cr, width, i + .5);
+    }
+    cairo_stroke(cr);
+    if (!count)
+        return;
+    GdkRectangle bounds = {0};
+    for (guint i = 0; i < count; i++) {
+        g_autoptr(GdkMonitor) m = g_list_model_get_item(list, i);
         GdkRectangle g;
-        gdk_monitor_get_geometry(monitor,&g);
-        double x=(g.x-bounds.x)*scale, y=(g.y-bounds.y)*scale;
-        double w=g.width*scale, h=g.height*scale;
-        const char *name = gdk_monitor_get_connector(monitor);
+        gdk_monitor_get_geometry(m, &g);
+        if (i)
+            gdk_rectangle_union(&bounds, &g, &bounds);
+        else
+            bounds = g;
+    }
+    double scale = MIN((width - 72.) / MAX(1, bounds.width), (height - 58.) / MAX(1, bounds.height));
+    if (scale <= 0)
+        return;
+    cairo_translate(cr, (width - bounds.width * scale) / 2, (height - bounds.height * scale) / 2 - 6);
+    for (guint i = 0; i < count; i++) {
+        g_autoptr(GdkMonitor) m = g_list_model_get_item(list, i);
+        GdkRectangle g;
+        gdk_monitor_get_geometry(m, &g);
+        double x = (g.x - bounds.x) * scale + 4, y = (g.y - bounds.y) * scale + 4;
+        double w = g.width * scale - 8, h = g.height * scale - 8;
+        if (w < 4 || h < 4)
+            continue;
+        const char *port = gdk_monitor_get_connector(m);
+        gboolean laptop = port && (g_str_has_prefix(port, "eDP") || g_str_has_prefix(port, "LVDS"));
         cairo_save(cr);
-        cairo_rectangle(cr,x+2,y+2,MAX(1,w-4),MAX(1,h-4));
-        cairo_clip(cr);
-        if (g_str_has_prefix(name ? name : "","DVI-I-")) cairo_set_source_rgb(cr,.04,.39,.37);
-        else cairo_set_source_rgb(cr,.10,.24,.39);
-        cairo_paint(cr);
-        g_autofree char *text = g_strdup_printf("%s\n%d × %d",name ? name : "Display",g.width,g.height);
-        g_autoptr(PangoLayout) layout = gtk_widget_create_pango_layout(GTK_WIDGET(area),text);
-        pango_layout_set_alignment(layout,PANGO_ALIGN_CENTER);
-        int tw,th;
-        pango_layout_get_pixel_size(layout,&tw,&th);
-        double zoom=MIN(1.1,MIN((w-10)/MAX(1,tw),(h-8)/MAX(1,th)));
+        cairo_translate(cr, x, y);
+        cairo_set_source_rgb(cr, .24, .33, .44);
+        if (laptop)
+            cairo_rectangle(cr, -10, h + 3, w + 20, 5);
+        else {
+            cairo_rectangle(cr, w * .45, h, w * .1, 17);
+            cairo_rectangle(cr, w * .32, h + 16, w * .36, 4);
+        }
+        cairo_fill(cr);
+        cairo_pattern_t *bg = cairo_pattern_create_linear(0, 0, w, h);
+        cairo_pattern_add_color_stop_rgb(bg, 0, .08, .29, .39);
+        cairo_pattern_add_color_stop_rgb(bg, 1, .18, .14, .37);
+        cairo_set_source(cr, bg);
+        cairo_pattern_destroy(bg);
+        cairo_rectangle(cr, 0, 0, w, h);
+        cairo_fill_preserve(cr);
+        cairo_set_line_width(cr, 2);
+        cairo_set_source_rgb(cr, .32, .82, .9);
+        cairo_stroke(cr);
+        g_autofree char *name = studio_monitor_name(m);
+        g_autofree char *rate = studio_monitor_rate(m);
+        g_autofree char *text = g_markup_printf_escaped(
+            "<span foreground='#79ebdf' size='large'><b>[ %u ]</b></span>\n<b>%s</b>\n%d × %d   ·   %s",
+            i + 1, name, g.width, g.height, rate);
+        g_autoptr(PangoLayout) layout = gtk_widget_create_pango_layout(GTK_WIDGET(area), NULL);
+        pango_layout_set_markup(layout, text, -1);
+        pango_layout_set_alignment(layout, PANGO_ALIGN_CENTER);
+        pango_layout_set_spacing(layout, 6 * PANGO_SCALE);
+        int tw, th;
+        pango_layout_get_pixel_size(layout, &tw, &th);
+        double zoom = MIN(1.2, MIN((w - 18) / MAX(1, tw), (h - 12) / MAX(1, th)));
         if (zoom > 0) {
-            cairo_translate(cr,x+(w-tw*zoom)/2,y+(h-th*zoom)/2);
-            cairo_scale(cr,zoom,zoom);
-            cairo_set_source_rgb(cr,1,1,1);
-            pango_cairo_show_layout(cr,layout);
+            cairo_translate(cr, (w - tw * zoom) / 2, (h - th * zoom) / 2);
+            cairo_scale(cr, zoom, zoom);
+            cairo_set_source_rgb(cr, 1, 1, 1);
+            pango_cairo_show_layout(cr, layout);
         }
         cairo_restore(cr);
     }
 }
 
+static void studio_display_refresh(GtkWidget *map) {
+    GtkWidget *details = g_object_get_data(G_OBJECT(map), "display-details");
+    for (GtkWidget *child; (child = gtk_widget_get_first_child(details));)
+        gtk_box_remove(GTK_BOX(details), child);
+    GListModel *list = gdk_display_get_monitors(gtk_widget_get_display(map));
+    for (guint i = 0; i < g_list_model_get_n_items(list); i++) {
+        g_autoptr(GdkMonitor) m = g_list_model_get_item(list, i);
+        GdkRectangle g;
+        gdk_monitor_get_geometry(m, &g);
+        g_autofree char *name = studio_monitor_name(m);
+        g_autofree char *rate = studio_monitor_rate(m);
+        g_autofree char *label = g_strdup_printf("%u    %s", i + 1, name);
+        g_autofree char *info = g_strdup_printf("%d × %d logical    ·    %s    ·    %d× scale    ·    %s",
+                                                g.width, g.height, rate, gdk_monitor_get_scale_factor(m),
+                                                g.height > g.width ? "Portrait" : "Landscape");
+        GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+        GtkWidget *title = settings_label(label, "device-port");
+        gtk_label_set_ellipsize(GTK_LABEL(title), PANGO_ELLIPSIZE_END);
+        gtk_widget_set_hexpand(title, TRUE);
+        gtk_box_append(GTK_BOX(line), title);
+        gtk_box_append(GTK_BOX(line), settings_label(info, "device-description"));
+        gtk_box_append(GTK_BOX(details), line);
+    }
+    gtk_widget_queue_draw(map);
+}
+
 static GtkWidget *studio_displays_page(Gtk4State *s) {
-    GtkWidget *box=gtk_box_new(GTK_ORIENTATION_VERTICAL,10);
-    gtk_box_append(GTK_BOX(box),gtk_label_new("Displays"));
-    GtkWidget *map=gtk_drawing_area_new();
-    gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(map),164);
-    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(map),studio_display_map,NULL,NULL);
-    gtk_box_append(GTK_BOX(box),map);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
+    GtkWidget *tools = device_banner(box, "Displays",
+                                     "Review your desktop layout and set up a second screen for presenting.");
+    GtkWidget *card = settings_card(box, "DISPLAY LAYOUT");
+    GtkWidget *map = gtk_drawing_area_new();
+    gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(map), 260);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(map), studio_display_map, NULL, NULL);
+    gtk_box_append(GTK_BOX(card), map);
+    GtkWidget *details = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_box_append(GTK_BOX(card), details);
+    g_object_set_data(G_OBJECT(map), "display-details", details);
     g_signal_connect_object(gdk_display_get_monitors(gtk_widget_get_display(map)), "items-changed",
-                            G_CALLBACK(gtk_widget_queue_draw),map,G_CONNECT_SWAPPED);
-    GtkWidget *refresh=gtk_button_new_with_label("Refresh layout");
-    g_signal_connect_swapped(refresh,"clicked",G_CALLBACK(gtk_widget_queue_draw),map);
-    gtk_box_append(GTK_BOX(box),refresh);
-    const char *actions[][3]={
-        {"Arrange displays", "Open ARandR to drag monitors, choose a resolution, rotate or save a layout. Apply in ARandR.", "arandr"},
-        {"Camera controls", "Compact picture, exposure and white balance controls for compatible cameras. Leave the preview in OBS.", "./linuxutilities camera"},
-        {"Prompter editor", "Prepare a script, preview typography and adjust text, background and guide opacity.", "./linuxutilities prompter edit"},
-        {"Toggle reader", "Super + Alt + P   •   Switch between the script and the extended desktop.", "./linuxutilities prompter toggle"},
-        {"Browser teleprompter", "Open the original self-contained reader in your browser.", "./launch_teleprompter.sh"}
-    };
-    for (guint i=0; i<G_N_ELEMENTS(actions); i++) {
-        g_autofree char *cmd=gtk4_repo_shell(s,actions[i][2]);
-        GtkWidget *button=gtk4_make_utility_button(s,actions[i][0],actions[i][1],cmd,actions[i][0]);
-        gtk_box_append(GTK_BOX(box),button);
+                            G_CALLBACK(studio_display_refresh), map, G_CONNECT_SWAPPED);
+    g_signal_connect(map, "map", G_CALLBACK(studio_display_refresh), NULL);
+    GtkWidget *refresh = gtk_button_new_with_label("Refresh layout");
+    g_signal_connect_swapped(refresh, "clicked", G_CALLBACK(studio_display_refresh), map);
+    gtk_box_append(GTK_BOX(tools), refresh);
+    GtkWidget *arrange = gtk_button_new_with_label("Arrange displays ↗");
+    g_object_set_data(G_OBJECT(arrange), "cmd", "arandr");
+    g_signal_connect(arrange, "clicked", G_CALLBACK(gtk4_on_utility_clicked), s);
+    gtk_widget_add_css_class(arrange, "suggested-action");
+    gtk_box_append(GTK_BOX(tools), arrange);
+    gtk_box_append(
+        GTK_BOX(card),
+        settings_label(
+            "Use Arrange displays to move screens, change resolution, rotate or save a layout in ARandR.",
+            "utility-subtitle"));
+    gtk_box_append(GTK_BOX(box), settings_label("PRESENTATION TOOLS", "lcu-section-label"));
+    GtkWidget *grid = gtk_grid_new();
+    gtk_grid_set_column_homogeneous(GTK_GRID(grid), TRUE);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 12);
+    gtk_box_append(GTK_BOX(box), grid);
+    const char *actions[][3] = {
+        {"Camera controls",
+         "Compact picture, exposure and white balance controls for compatible cameras. Leave the preview in "
+         "OBS.",
+         "./linuxutilities camera"},
+        {"Prompter editor",
+         "Prepare a script, preview typography and adjust text, background and guide opacity.",
+         "./linuxutilities prompter edit"},
+        {"Toggle reader", "Super + Alt + P   •   Switch between the script and the extended desktop.",
+         "./linuxutilities prompter toggle"},
+        {"Browser teleprompter", "Open the original self-contained reader in your browser.",
+         "./launch_teleprompter.sh"}};
+    for (guint i = 0; i < G_N_ELEMENTS(actions); i++) {
+        g_autofree char *cmd = gtk4_repo_shell(s, actions[i][2]);
+        GtkWidget *button = gtk4_make_utility_button(s, actions[i][0], actions[i][1], cmd, actions[i][0]);
+        gtk_grid_attach(GTK_GRID(grid), button, i % 2, i / 2, 1, 1);
     }
     return box;
 }
