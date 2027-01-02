@@ -222,7 +222,7 @@ static GtkWidget *sidebar_new(Gtk4State *state, GtkWidget *book, GtkWidget *focu
     gtk_button_set_child(GTK_BUTTON(node), details);
     sidebar_brand_theme(GTK_DROP_DOWN(theme), NULL, GTK_IMAGE(icon));
     g_signal_connect_object(theme, "notify::selected", G_CALLBACK(sidebar_brand_theme), icon, 0);
-    gtk_box_append(GTK_BOX(side), update_menu_new(state->launch_dir));
+    gtk_box_append(GTK_BOX(side), update_menu_new(state));
     gtk_box_append(GTK_BOX(side), node);
     return side;
 }
