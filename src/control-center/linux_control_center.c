@@ -189,6 +189,8 @@ typedef struct {
     GtkWidget *voice_deck_record;
     GtkWidget *voice_deck_stop;
     GtkWidget *voice_deck_play;
+    gboolean restart_after_update, update_installing;
+    const char *restart_panel; /* points to a static panel ID */
     GSubprocess *voice_deck_recorder;
     GSubprocess *voice_deck_player;
     gchar *voice_deck_dir;
@@ -7951,6 +7953,7 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
             gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), page);
             page = scroll;
         }
+        g_object_set_data(G_OBJECT(page), "restart-panel", (gpointer)panels[i].id);
         int index = gtk_notebook_append_page(GTK_NOTEBOOK(notebook), page, tab);
         sidebar_add(rows, state, panels[i].group, panels[i].id, panels[i].label, panels[i].icon);
         g_object_set_data(G_OBJECT(notebook),panels[i].id,GINT_TO_POINTER(index+1));
@@ -8005,6 +8008,10 @@ static gboolean gtk4_on_window_close_request(GtkWindow *window, gpointer user_da
     (void)window;
     if (!state) {
         return FALSE;
+    }
+    if (state->update_installing) {
+        gtk4_set_global_status(state, "Finishing the update. LinuxUtilities will restart automatically.");
+        return TRUE;
     }
     if (state->studio_busy) return TRUE;
     if (desk_pending(window)) return TRUE;
@@ -8193,10 +8200,13 @@ int main(int argc, char **argv) {
     char *routes[] = {argv[0], state->initial_panel ? state->initial_panel : "", date ? date : "", return_home ? "" : state->shots_dir, NULL};
     status = g_application_run(G_APPLICATION(state->app), 4, routes);
 
+    const char *restart_panel = state->restart_panel;
+    g_autofree char *restart_root = state->restart_after_update ? g_strdup(state->launch_dir) : NULL;
     g_object_unref(state->app);
     g_free(target_dir);
     g_free(target_basename);
     g_free(candidate_shots);
     gtk4_state_free(state);
+    if (restart_root) return update_exec(restart_root, restart_panel);
     return status;
 }

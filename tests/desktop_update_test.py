@@ -48,6 +48,7 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(update.git("rev-parse", "HEAD"), self.before)
         update.install(target)
         self.assertEqual(update.git("rev-parse", "HEAD"), target)
+        self.assertEqual(update.check(), (target, target))
         self.assertEqual((self.client / "build/bin/linux_control_center").read_text(), "second\n")
         self.assertEqual(custom.read_text(), "preserved")
 
