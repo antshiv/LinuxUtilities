@@ -107,6 +107,31 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(wb, 'VOICE_LOCK', Path(t
     assert b.clock.snooze == 300 and not b.pending
 """)
 
+    def test_dictation_starting_during_break_publish(self):
+        self.run_python("""
+from unittest.mock import patch
+import workspace_breaks as wb
+import time
+with patch('workspace_breaks.PREFS') as prefs, patch.object(wb, 'voice_active') as busy:
+    prefs.read_text.return_value = '{}'
+    busy.return_value = False
+    b = wb.Breaks(lambda _: None)
+    wb.GLib.source_remove(b.timer)
+    b.clock.elapsed = 1200
+    busy.side_effect = [False, True]
+    b.tick()
+    assert b.pending and not b.popup and not b.covers
+    busy.side_effect = None
+    b.dark, b.last_voice = True, -100
+    b.tick()
+    assert b.popup
+    b.until = time.monotonic()
+    busy.side_effect = [False, True]
+    with patch.object(wb.Gtk.Window, 'is_active', return_value=True):
+        b.tick()
+    assert b.pending and not b.popup and not b.covers
+""")
+
     def test_obscured_break_waits_for_visibility(self):
         self.run_python("""
 from workspace_breaks import Breaks, GLib, Gtk, Gdk
