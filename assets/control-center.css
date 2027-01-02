@@ -247,3 +247,49 @@
 .vh-wave scale trough { min-height: 5px; background: #41506b; }
 .vh-wave scale highlight { background: linear-gradient(100deg,#46ecdf,#a281fc); }
 .vh-wave scale slider { background: #f6f8ff; box-shadow: 0 0 6px #86cffe; }
+
+/* Default Apps — per-format XDG shortcuts and searchable associations. */
+.lcu-root .defaults-page .settings-hero {
+  padding: 15px 0; background-origin: border-box; font-size: 14px; font-weight: normal;
+  border: 1px solid #344967;
+}
+.defaults-page .settings-hero > * { margin-left: 24px; margin-right: 24px; }
+.defaults-page .default-title { font-weight: 800; font-size: 27px; color: #ffffff; }
+.defaults-page .default-subtitle { color: #d3e1f5; font-size: 14px; }
+.defaults-page .settings-hero button { text-shadow: none; }
+.defaults-page flowboxchild { padding: 0; background: none; }
+.lcu-root .defaults-page button.default-tile {
+  background: #1a2c45; border: 1px solid #354969; border-radius: 12px;
+  padding: 14px 12px; text-shadow: none; color: #b2d3f6; box-shadow: none;
+}
+.lcu-root .defaults-page button.default-tile.files { background: linear-gradient(115deg,#163650,#19273e); border-color: #2e5874; }
+.lcu-root .defaults-page button.default-tile.web { background: linear-gradient(115deg,#342951,#22283f); border-color: #524478; }
+.lcu-root .defaults-page button.default-tile.mail { background: linear-gradient(115deg,#193765,#192942); border-color: #355a86; }
+.lcu-root .defaults-page button.default-tile.pdf { background: linear-gradient(115deg,#432939,#262739); border-color: #653f54; }
+.lcu-root .defaults-page button.default-tile.text { background: linear-gradient(115deg,#193a40,#19283a); border-color: #315658; }
+.lcu-root .defaults-page button.default-tile.video { background: linear-gradient(115deg,#433328,#292737); border-color: #66513a; }
+.lcu-root .defaults-page button.default-tile:hover,
+.lcu-root .defaults-page button.default-tile:focus-visible { border-color: #78e2d6; box-shadow: inset 0 0 0 1px #78e2d6; }
+.defaults-page .default-caption { color: #c0d2ec; font-size: 13px; font-weight: 500; }
+.defaults-page .default-choice { color: #f1f6ff; font-size: 14px; font-weight: 700; }
+.defaults-page .default-formats { color: #b3c7df; font-size: 13px; font-weight: 400; }
+.defaults-page .default-tile .default-formats { font-size: 12px; }
+.lcu-root .defaults-page .default-search { padding: 6px 12px; border-radius: 10px; background: #19263b; color: #eff6ff; border: 1px solid #344969; }
+.defaults-page .default-search placeholder { color: #c7d7ec; opacity: 1; }
+.lcu-root .defaults-page .default-search:focus-within { border-color: #65d8d2; }
+.lcu-root .defaults-page button.toggle { border-radius: 8px; padding: 5px 12px; background: #18263a; color: #c6d6e9; border: 1px solid #2c4058; }
+.lcu-root .defaults-page button.toggle:hover { background: #273c56; }
+.lcu-root .defaults-page button.toggle:checked { background: #154046; color: #8dfff0; border-color: #438e8d; }
+.lcu-root .defaults-page .default-group { padding: 0; background: #162239; border: 1px solid #2d4059; border-radius: 12px; }
+.defaults-page .default-group > .lcu-section-label { padding: 10px 16px; background: #203249; border-radius: 11px 11px 0 0; font-size: 13px; letter-spacing: 0; }
+.lcu-root .defaults-page button.default-row {
+  padding: 3px 12px 3px 16px; background: #162239; border: none;
+  border-top: 1px solid #26374f; border-radius: 0; box-shadow: none; color: #91aecf;
+}
+.lcu-root .defaults-page button.default-row:last-child { border-radius: 0 0 11px 11px; }
+.lcu-root .defaults-page button.default-row:hover,
+.lcu-root .defaults-page button.default-row:focus-visible { background: #1f334e; color: #8cf0de; }
+.defaults-page .default-name { color: #ecf2fe; font-size: 14px; font-weight: 600; }
+.defaults-page .default-picker { background: #23364f; padding: 4px 9px; border: 1px solid #354d69; border-radius: 7px; }
+.defaults-page .default-picker .default-choice { font-size: 13px; }
+.defaults-page .default-row:hover .default-picker { border-color: #67c8c3; }

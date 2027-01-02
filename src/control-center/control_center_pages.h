@@ -540,7 +540,7 @@ static GtkWidget *settings_wrap(GtkWidget *page, const char *scene, gboolean scr
     GtkWidget *title = gtk_widget_get_first_child(page);
     gtk_widget_add_css_class(title,"settings-hero");
     gtk_widget_add_css_class(title,scene);
-    gtk_label_set_xalign(GTK_LABEL(title),0.04f);
+    if (GTK_IS_LABEL(title)) gtk_label_set_xalign(GTK_LABEL(title),0.04f);
     gtk_widget_set_margin_top(page,18);
     gtk_widget_set_margin_bottom(page,18);
     gtk_widget_set_margin_start(page,22);
