@@ -293,3 +293,52 @@
 .defaults-page .default-picker { background: #23364f; padding: 4px 9px; border: 1px solid #354d69; border-radius: 7px; }
 .defaults-page .default-picker .default-choice { font-size: 13px; }
 .defaults-page .default-row:hover .default-picker { border-color: #67c8c3; }
+
+/* System monitor */
+.lcu-root .system-monitor .settings-hero { padding: 18px 0; font-size: 14px; font-weight: normal; }
+.system-monitor .settings-hero > *:first-child { margin-left: 20px; }
+.system-monitor .monitor-title { font-size: 27px; font-weight: 800; }
+.system-monitor .monitor-subtitle { color: #d3e1f5; }
+.lcu-root .system-monitor .lcu-panel { padding: 13px 15px; border: 1px solid #30435f; border-radius: 13px; }
+.system-monitor flowboxchild { padding: 0; margin: 0; }
+.system-monitor .monitor-caption { font-size: 12px; font-weight: 700; letter-spacing: 1px; }
+.system-monitor .cpu .monitor-caption, .system-monitor .monitor-load { color: #52e2cb; }
+.system-monitor .memory .monitor-caption { color: #c4a3ff; }
+.system-monitor .disk .monitor-caption { color: #ffba7a; }
+.system-monitor .network .monitor-caption { color: #73ceff; }
+.system-monitor .monitor-core { padding: 7px 9px; border-radius: 8px; background: #101c31; border: 1px solid #2b405c; }
+.system-monitor .monitor-core label { font-size: 12px; font-weight: 600; }
+.system-monitor .monitor-detail { color: #adc2dc; font-size: 12px; }
+.system-monitor .monitor-cell { color: #e1edfa; font-size: 13px; }
+.system-monitor .settings-hero > *:last-child { margin-right: 18px; }
+.lcu-root .system-monitor .settings-hero button { background: #14223c; border: 1px solid #425777; border-radius: 8px; text-shadow: none; color: white; font-size: 13px; font-weight: 600; padding: 7px 11px; }
+.lcu-root .system-monitor .settings-hero .launch-htop { background: #113b42; border-color: #41cdac; box-shadow: 0 0 8px rgba(65,205,172,.35); }
+.lcu-root .system-monitor .settings-hero .launch-tmog { background: linear-gradient(to right,#235fba,#6647b3); border-color: #829fff; }
+.lcu-root .system-monitor .settings-hero button:hover { background: #355c89; }
+.lcu-root .system-monitor .monitor-tabs { border-bottom: 1px solid #30435f; padding-bottom: 5px; }
+.lcu-root .system-monitor .monitor-tabs button.toggle { background: transparent; border: none; border-radius: 6px 6px 0 0; padding: 6px 12px; color: #b4c5dd; }
+.lcu-root .system-monitor .monitor-tabs button.toggle:checked { color: white; background: #223453; box-shadow: inset 0 -2px #8899ff; }
+.lcu-root .system-monitor .monitor-tabs button.toggle:hover { background: #2b4167; }
+.system-monitor .monitor-band { font-size: 13px; font-weight: 600; color: #dce8fe; }
+.system-monitor .monitor-cache { padding: 5px 6px; background: #20324b; border-radius: 9px; }
+.system-monitor .monitor-core { padding: 5px 6px; }
+.system-monitor .efficient .monitor-load { color: #83c7ff; }
+.system-monitor .disk progressbar trough { background: #314562; min-height: 7px; border-radius: 6px; }
+.system-monitor .disk progressbar progress { background: linear-gradient(to right,#45baff,#c089ff); min-height: 7px; border-radius: 6px; }
+.system-monitor .cache-root { color: #c7eaff; background: #16364b; padding: 7px 12px; border: 1px solid #4186b7; border-radius: 8px; font-weight: 700; }
+.system-monitor .cache-branch { padding: 9px 12px; border-radius: 9px; border-top: 2px solid #41dfc5; background: linear-gradient(110deg,#173943,#1c2e49); }
+.system-monitor .cache-branch.efficient { border-color: #72b8ff; background: linear-gradient(110deg,#1c3757,#292b50); }
+.system-monitor .cache-leaf { padding: 6px 3px; border: 1px solid #42637d; border-radius: 7px; font-size: 12px; color: #e0efff; background: #13253b; }
+
+/* Display and document hardware */
+.lcu-root .device-page .settings-hero { padding: 16px 0; font-size: 14px; font-weight: normal; }
+.device-page .settings-hero > * { margin-left: 22px; }
+.device-page .device-title { font-size: 26px; font-weight: 800; color: white; }
+.device-page .device-description { color: #cad9ed; font-size: 14px; }
+.device-page .device-port { font-weight: 700; color: #83ebdc; }
+.device-page .settings-hero button { text-shadow: none; }
+.lcu-root .device-page .lcu-panel { border: 1px solid #30435f; padding: 15px 17px; }
+.lcu-root .device-page image.printer, .lcu-root .device-page image.scanner { padding: 19px; border-radius: 11px; background: radial-gradient(ellipse at center,#2b5075,#111d30); }
+.lcu-root .device-page image.scanner { background: radial-gradient(ellipse at center,#20585b,#111d30); }
+.lcu-root .device-page .utility-btn { border-left: 3px solid #728ff5; background: #192a43; }
+.lcu-root .device-page .utility-btn:hover { background: #294269; }
