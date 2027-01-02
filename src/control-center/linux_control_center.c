@@ -7526,8 +7526,8 @@ static void gtk4_voice_deck_play(GtkButton *button, gpointer user_data) {
 }
 
 static void open_voice_history(GtkButton *button, Gtk4State *state) {
-    (void)button;
-    g_autofree char *script = g_build_filename(state->launch_dir, "scripts", "voice_history.py", NULL);
+    const char *module = g_object_get_data(G_OBJECT(button), "studio") ? "voice_studio.py" : "voice_history.py";
+    g_autofree char *script = g_build_filename(state->launch_dir, "scripts", module, NULL);
     g_autoptr(GError) error = NULL;
     g_autoptr(GSubprocess) child = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error,
                                                     "/usr/bin/python3", script, NULL);
@@ -7689,6 +7689,10 @@ static GtkWidget *gtk4_build_accessibility_tab(Gtk4State *state) {
     gtk_widget_set_tooltip_text(history, "Super+B · Copy a recent dictation");
     g_signal_connect(history, "clicked", G_CALLBACK(open_voice_history), state);
     gtk_flow_box_append(GTK_FLOW_BOX(deck_controls), history);
+    GtkWidget *studio = gtk_button_new_with_label("Voice Studio");
+    g_object_set_data(G_OBJECT(studio), "studio", GINT_TO_POINTER(1));
+    g_signal_connect(studio, "clicked", G_CALLBACK(open_voice_history), state);
+    gtk_flow_box_append(GTK_FLOW_BOX(deck_controls), studio);
     gtk_box_append(GTK_BOX(deck), deck_header);
     gtk_box_append(GTK_BOX(deck), deck_wave);
     gtk_box_append(GTK_BOX(deck), deck_controls);

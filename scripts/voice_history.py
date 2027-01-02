@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 
-def recent(root, limit=10):
+def entries(root, limit=10, query=""):
     candidates = []
     try:
         folders = list(root.iterdir())
@@ -25,13 +25,17 @@ def recent(root, limit=10):
     for stamp, path in sorted(candidates, reverse=True):
         try:
             text = path.read_text(encoding="utf-8").rstrip("\r\n")
-            if text.strip() and "\0" not in text:
-                notes.append((datetime.fromtimestamp(stamp / 1e9), text))
+            if text.strip() and "\0" not in text and query.casefold() in text.casefold():
+                notes.append((datetime.fromtimestamp(stamp / 1e9), text, path))
                 if len(notes) == limit:
                     break
         except (OSError, ValueError, OverflowError):
             continue
     return notes
+
+
+def recent(root, limit=10):
+    return [(stamp, text) for stamp, text, _ in entries(root, limit)]
 
 
 def copy_text(text):
@@ -65,12 +69,12 @@ button:disabled { opacity: 0.45; }
 
 def show(app):
     from gi.repository import Gtk, Gdk, Pango
-    notes = recent(Path.home() / "VoiceNotes")
+    notes = entries(Path.home() / "VoiceNotes")
     old = app.get_active_window()
     win = Gtk.ApplicationWindow(application=app, title="Transcript history")
     win.set_type_hint(Gdk.WindowTypeHint.DIALOG)
     win.set_position(Gtk.WindowPosition.CENTER)
-    win.set_default_size(850, 585)
+    win.set_default_size(930, 640)
     win.set_border_width(18)
 
     def label(text, style, compact=False):
@@ -90,7 +94,22 @@ def show(app):
     win.add(root)
     header = Gtk.Box(spacing=14)
     header.pack_start(label("Transcript history", "heading"), True, True, 0)
-    header.add(label("LOCAL   /   " + str(len(notes)) + " RECENT", "meta"))
+    search = Gtk.SearchEntry(placeholder_text="Search all   Ctrl+F")
+    header.add(search)
+    player = None
+
+    def studio(mode, selected=False):
+        args = [sys.executable, Path(__file__).with_name("voice_studio.py"), mode]
+        row = items.get_selected_row()
+        if selected and row:
+            args.extend(["--note", notes[row.get_index()][2]])
+        subprocess.Popen(args)
+        win.destroy()
+
+    for title, mode in (("Voice Studio", "dictate"), ("Annotate", "annotate")):
+        launch = Gtk.Button(label=title)
+        launch.connect("clicked", lambda _, m=mode: studio(m))
+        header.add(launch)
     root.pack_start(header, False, False, 0)
     content = Gtk.Box(spacing=18)
     root.pack_start(content, True, True, 0)
@@ -117,6 +136,44 @@ def show(app):
     root.pack_start(footer, False, False, 0)
     hint = label("↑ ↓  Select    ·    1–9, 0  Jump    ·    Esc  Close", "hint")
     footer.pack_start(hint, True, True, 0)
+    edit = Gtk.Button(label="Edit in Studio")
+    edit.set_sensitive(bool(notes))
+    edit.connect("clicked", lambda *_: studio("transform", True))
+    footer.add(edit)
+    play = Gtk.Button(label="Replay")
+    play.set_sensitive(False)
+    footer.add(play)
+
+    def stop(*_):
+        nonlocal player
+        if player and player.poll() is None:
+            player.terminate()
+        player = None
+        play.set_label("Replay")
+
+    def replay(*_):
+        nonlocal player
+        if player and player.poll() is None:
+            stop()
+            return
+        path = notes[items.get_selected_row().get_index()][2].parent/"recording.wav"
+        try:
+            from gi.repository import GLib
+            player = subprocess.Popen(["pw-play", path])
+            current = player
+            play.set_label("Stop")
+            def poll():
+                if current != player:
+                    return False
+                if current.poll() is None:
+                    return True
+                stop()
+                return False
+            GLib.timeout_add(150, poll)
+        except OSError:
+            hint.set_text("Playback unavailable.")
+    play.connect("clicked", replay)
+    win.connect("destroy", stop)
     close = Gtk.Button(label="Close")
     close.connect("clicked", lambda *_: win.destroy())
     footer.add(close)
@@ -127,7 +184,10 @@ def show(app):
     def select(_, row):
         if row is None:
             return
-        stamp, text = notes[row.get_index()]
+        stop()
+        stamp, text, path = notes[row.get_index()]
+        audio = path.parent/"recording.wav"
+        play.set_sensitive(audio.is_file() and not audio.is_symlink())
         meta.set_text(stamp.strftime("%a, %d %b  ·  %H:%M:%S") + f"     /     {len(text.split())} words")
         body.set_text(text)
         sheet.get_vadjustment().set_value(0)
@@ -153,14 +213,18 @@ def show(app):
         k = event.keyval
         if k == Gdk.KEY_Escape:
             win.destroy()
+        elif k == Gdk.KEY_f and event.state & Gdk.ModifierType.CONTROL_MASK:
+            search.grab_focus()
+        elif search.has_focus() and k not in (Gdk.KEY_Down, Gdk.KEY_Return):
+            return False
         elif k in (Gdk.KEY_c, Gdk.KEY_C) and event.state & Gdk.ModifierType.CONTROL_MASK:
             take()
-        elif k in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and win.get_focus() != close:
+        elif k in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and not isinstance(win.get_focus(), Gtk.Button):
             take()
         elif Gdk.KEY_0 <= k <= Gdk.KEY_9:
             choose((k - Gdk.KEY_0 - 1) % 10)
         elif k in (Gdk.KEY_Down, Gdk.KEY_Up) and notes:
-            choose(items.get_selected_row().get_index() + (1 if k == Gdk.KEY_Down else -1))
+            choose(0 if search.has_focus() else items.get_selected_row().get_index() + (1 if k == Gdk.KEY_Down else -1))
         elif k in (Gdk.KEY_Page_Down, Gdk.KEY_Page_Up):
             adj = sheet.get_vadjustment()
             adj.set_value(adj.get_value() + adj.get_page_increment() * (1 if k == Gdk.KEY_Page_Down else -1))
@@ -168,16 +232,37 @@ def show(app):
             return False
         return True
 
-    for i, (stamp, text) in enumerate(notes):
-        row = Gtk.Box(spacing=10)
-        number = label(str((i + 1) % 10), "number")
-        number.set_width_chars(2)
-        row.add(number)
-        lines = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        lines.add(label(stamp.strftime("%d %b   %H:%M:%S"), "hint"))
-        lines.add(label(" ".join(text.split())[:160], "snippet", True))
-        row.pack_start(lines, True, True, 0)
-        items.add(row)
+    def populate():
+        for i, (stamp, text, _) in enumerate(notes):
+            row = Gtk.Box(spacing=10)
+            number = label(str((i + 1) % 10), "number")
+            number.set_width_chars(2)
+            row.add(number)
+            lines = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            lines.add(label(stamp.strftime("%d %b   %H:%M:%S"), "hint"))
+            lines.add(label(" ".join(text.split())[:160], "snippet", True))
+            row.pack_start(lines, True, True, 0)
+            items.add(row)
+
+    def filter_notes(*_):
+        nonlocal notes
+        stop()
+        for row in items.get_children():
+            items.remove(row)
+        notes = entries(Path.home() / "VoiceNotes", query=search.get_text())
+        populate()
+        items.show_all()
+        edit.set_sensitive(bool(notes))
+        copy.set_sensitive(bool(notes))
+        if notes:
+            items.select_row(items.get_row_at_index(0))
+            select(items, items.get_selected_row())
+        else:
+            meta.set_text("No matches")
+            body.set_text("")
+            play.set_sensitive(False)
+    search.connect("changed", filter_notes)
+    populate()
     items.connect("row-selected", select)
     items.connect("row-activated", take)
     copy.connect("clicked", take)
@@ -192,6 +277,12 @@ def show(app):
 
 
 def main():
+    if sys.argv[1:] == ["--copy-last"]:
+        notes = recent(Path.home() / "VoiceNotes", 1)
+        if not notes:
+            return 1
+        copy_text(notes[0][1])
+        return 0
     import gi
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk, Gdk

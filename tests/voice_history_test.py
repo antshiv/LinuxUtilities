@@ -52,7 +52,7 @@ for i in range(10):
     p.parent.mkdir(parents=True)
     p.write_text("Synthetic " + str(i))
     os.utime(p, (1000+i, 1000+i))
-for keys,expected in [(('Return',),9), (('Down','Return'),8), (('0','ctrl+c'),0), (('Escape',),0)]:
+for keys,expected in [(('Return',),9), (('Down','Return'),8), (('0','ctrl+c'),0), (('Escape',),0), (('ctrl+f','4','Return'),4)]:
     app=sp.Popen(['./linuxutilities','transcripts'])
     try:
         win=run('xdotool','search','--sync','--onlyvisible','--name','^Transcript history$').splitlines()[-1]
