@@ -3,6 +3,8 @@
 <main class="container">
 <h1>Dictate to a terminal and hear the reply</h1>
 <p>I use this when I have several terminal panes open and want to talk to the agent in just one of them. Start with a microphone check. Once you can hear your own test recording, try a local transcript. Add the agent shortcuts and speech service when you want the round trip.</p>
+<h2>Copy a recent dictation</h2>
+<p>Press <strong>Start+B</strong> in AwesomeWM or run <code>linuxutilities transcripts</code>. Enter copies the newest saved note. Select another with ↑ ↓ or the number keys (0 selects the tenth). Page Up and Page Down scroll the full text. Enter or Ctrl+C copies and closes. Escape leaves the clipboard untouched. This reads completed transcripts in <code>~/VoiceNotes</code> without starting the microphone or sending anything.</p>
 <h2 id="quickstart">Install CKE Voice</h2>
 <p>For client-only setup, run <code>./install-voice</code>. Local builds below opt into CPU PyTorch. Prepared native ASR workers can run without this build step.</p>
 <p>On a Debian-based desktop with Git, sudo and PipeWire, run the following as your regular user. If you already have the repository, run <code>./install-voice --build-tools --desktop</code> inside it.</p>

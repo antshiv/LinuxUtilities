@@ -34,6 +34,7 @@ Reference for the current setup in this repo (`rc.lua`, `workspace_shortcuts.sh`
 
 | Shortcut | Action |
 | --- | --- |
+| `Start+B` | Browse the last ten transcripts. Select with ↑ ↓ or 1–9 and 0, then Enter to copy. Esc closes. |
 | `Start+V` | Start dictation, minimize a live take or restore the recording bar |
 | `F4` | Minimize the listening overlay. Drag the bar to move it or click it to return |
 | `F1` | In the dictation overlay, choose the recognition model |

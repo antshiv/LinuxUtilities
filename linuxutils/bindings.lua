@@ -252,6 +252,10 @@ local function build_global_keys(opts)
             local dir = os.getenv("LINUXUTILITIES_DIR") or os.getenv("HOME") .. "/Workspace/LinuxUtilities"
             awful.spawn({ "/usr/bin/python3", dir .. "/scripts/screen_ocr.py" }, false)
         end, { description = "copy screen text with CKE OCR", group = "LinuxUtilities / desktop" }),
+        awful.key({ modkey }, "b", function()
+            local dir = os.getenv("LINUXUTILITIES_DIR") or os.getenv("HOME") .. "/Workspace/LinuxUtilities"
+            awful.spawn({ "/usr/bin/python3", dir .. "/scripts/voice_history.py" }, false)
+        end, { description = "copy a recent transcript", group = "LinuxUtilities / voice" }),
         awful.key({ modkey }, "v", function()
             local c = client_global.focus
             if c then
