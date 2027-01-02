@@ -82,10 +82,29 @@ def paced(name, clip, expected):
             delay = time.monotonic() - stop
             if not final or final != expected.strip() or first is None:
                 raise RuntimeError("No live preview or live and batch results differ")
-            return dict(first_preview_s=first, stop_to_final_s=delay,
+            metadata = json.loads(report.read_text())
+            if metadata["pcm_frames"] != src.getnframes():
+                raise RuntimeError("Missing or repeated frames")
+            return dict(frames=metadata["pcm_frames"], first_preview_s=first, stop_to_final_s=delay,
                         pcm_requests=json.loads(report.read_text())["pcm_chunks"])
         finally:
             note.close()
+
+
+def pipe_reference(worker, clip):
+    """Independent continuous transport through the same verified C worker."""
+    with wave.open(str(clip)) as source:
+        pcm = source.readframes(source.getnframes())
+    lines = subprocess.check_output([worker, "--listen-fd", "0", "--language", "en"],
+                                    cwd=worker.parent, input=pcm, timeout=180,
+                                    env={"PATH": "/nonexistent", "CK_NUM_THREADS": "4"})
+    events = [json.loads(line) for line in lines.splitlines()]
+    if events[-1]["event"] != "end":
+        raise RuntimeError("Missing native end")
+    finals = [e for e in events if e["event"] == "final"]
+    if [e["segment"] for e in finals] != list(range(len(finals))):
+        raise RuntimeError("Nonsequential reference")
+    return "".join(e["text"] for e in finals).strip()
 
 
 def check(name, port, case, max_wer, live=False):
@@ -104,7 +123,22 @@ def check(name, port, case, max_wer, live=False):
     language = ["--language", "en"] if http.get("language_required") else []
     route = http["post"] + ("?language=en" if language else "")
     if len(raw) > http["max_bytes"] or seconds * http["sample_rate"] > http["max_frames"]:
-        raise ValueError("fixture exceeds worker limits")
+        import sys
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from voice_native import continuous
+        if not live or not continuous(http) or case["id"] != "long":
+            raise ValueError("fixture exceeds worker limits")
+        expected = pipe_reference(worker, clip)
+        ctl("start", name, str(port))
+        try:
+            timing = paced(name, clip, expected)
+        finally:
+            ctl("stop", name)
+        wer = errors(case["reference"], expected)
+        print(json.dumps(dict(model=name, fixture=case["id"], wer=wer, **timing)))
+        if max_wer is not None and wer > max_wer:
+            raise SystemExit("WER exceeds the selected local threshold")
+        return
     before = time.monotonic()
     ctl("start", name, str(port))
     try:
@@ -149,7 +183,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name")
     parser.add_argument("--port", type=int, default=18086)
-    parser.add_argument("--fixture", choices=["calendar", "server"], default="calendar")
+    parser.add_argument("--fixture", choices=["calendar", "server", "long"], default="calendar")
     parser.add_argument("--max-wer", type=float)
     parser.add_argument("--live", action="store_true", help="Require paced PCM preview and final parity")
     opts = parser.parse_args()

@@ -105,6 +105,7 @@ class Breaks:
         self.clock = Clock(time.monotonic())
         self.mode, self.delay = "continuous", 10
         self.monitor = IdleMonitor()
+        self.resting_since = None
         self.popup = None
         self.covers = []
         self.index = 0
@@ -242,6 +243,8 @@ class Breaks:
         if not self.minutes:
             return "Breaks off"
         seconds = max(0,math.ceil((self.clock.snooze or self.interval()*60)-self.clock.elapsed))
+        if self.resting_since is not None:
+            return "Rest detected · Awaiting input"
         if self.clock.away:
             if self.mode == "adaptive":
                 return "Ready · Awaiting input"
@@ -256,12 +259,28 @@ class Breaks:
 
     def tick(self):
         now = time.monotonic()
-        idle = self.monitor.read(now) if self.minutes and self.mode != "continuous" else None
+        expired = self.popup and not self.testing and now - self.shown_at >= 10
+        if expired and self.monitor.seconds is not None:
+            self.monitor.next_check = 0
+        idle = self.monitor.read(now) if self.minutes else None
+        self.monitor.seconds = idle
         if voice_active():
             self.last_voice = now
         # Dictation counts as activity, even without keyboard or mouse input.
         if idle is not None:
             idle = min(idle, now - self.last_voice)
+        if self.resting_since is not None:
+            self.clock.last = now
+            if idle is None or idle < self.resting_since or not self.minutes:
+                self.resting_since = None
+            else:
+                self.resting_since = idle
+        if expired and now - self.last_voice >= 10:
+            if idle is None or idle >= 10:
+                self.finish()
+                self.resting_since = idle
+            elif self.obscured or not self.popup.get_mapped() or (self.auto_dark and not self.popup.is_active()):
+                self.finish(300)
         due = self.clock.tick(now, self.interval(), self.mode, idle, self.delay * 60)
         blocked = now - self.last_voice < 2 or bool(Gtk.grab_get_current())
         if self.popup and not self.testing and (blocked or self.clock.away):
@@ -329,6 +348,7 @@ class Breaks:
             return
         self.pending = self.obscured = False
         self.testing = test
+        self.shown_at = time.monotonic()
         self.auto_dark = self.dark and not test
         self.until = time.monotonic() + (10 if self.auto_dark else 30)
         popup = self.popup = Gtk.Window()
@@ -352,7 +372,7 @@ class Breaks:
             panel.add(Gtk.Label(label="Test reminder · Your countdown continues"))
         panel.add(Gtk.Label(label="Look across the room for 20 seconds. Blink gently."))
         panel.add(Gtk.Label(label=tip))
-        self.warning = Gtk.Label(label="Screens darken in 10 seconds  ·  Esc skips" if self.auto_dark else "Optional break  ·  Continue whenever you like")
+        self.warning = Gtk.Label(label="Screens darken in 10 seconds  ·  Esc skips" if self.auto_dark else "Auto-dismiss after 10 seconds idle")
         panel.add(self.warning)
         row = Gtk.Box(spacing=10)
         panel.add(row)
@@ -383,6 +403,7 @@ class Breaks:
         if self.testing:
             self.testing = False
             return True
+        self.resting_since = None
         self.clock.away = False
         self.clock.last = time.monotonic()
         self.clock.elapsed = 0

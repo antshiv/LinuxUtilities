@@ -423,7 +423,8 @@ def paint(c, label, status, phrase, action, bars, panel):
         text(
             35,
             298,
-            "Short English notes only. Audio stays on this computer." if panel.models[panel.choice][0].startswith("native:")
+            "Continuous English dictation · Local · 15 minute limit" if panel.models[panel.choice][2] == "Continuous"
+            else "Short English notes only. Audio stays on this computer." if panel.models[panel.choice][0].startswith("native:")
             else "New audio goes to Ryzen over SSH." if remote else "New audio stays on this computer.",
             16,
             690,
@@ -702,7 +703,7 @@ class Overlay:
         key = self.models[self.model][0]
         if key.startswith("native:"):
             import voice_native
-            self.record_limit = voice_native.duration_limit(key.removeprefix("native:"))
+            self.record_limit = voice_native.duration_limit(key.removeprefix("native:"), live=True)
         stem = "overlay_" + uuid.uuid4().hex[:12]
         command = [
             sys.executable,

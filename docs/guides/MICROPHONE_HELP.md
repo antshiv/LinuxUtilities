@@ -72,3 +72,69 @@ AUDIO_OUTPUT_SINK=alsa_output.pci-0000_00_1f.3.hdmi-stereo make audio-bt-mic
 ./scripts/bluetooth_refresh.sh refresh
 make audio-status
 ```
+
+## Voice Studio
+
+Press **Super+B** and choose **Voice Studio** or **Annotate**. Press Ctrl+F to
+search earlier recordings. Enter copies the selected transcript. Use **Edit in
+Studio** and **Save copy** to preserve the original. Super+V still opens quick
+dictation. The keyboard bindings depend on your desktop configuration.
+
+- **Annotate** opens a PNG or selects a region with Flameshot. Start recording
+  with Ctrl+R, then draw arrows, boxes, pen strokes or opaque redactions.
+  Press Ctrl+R again to stop. Read text runs local OCR on the flattened image.
+  Changing the image clears OCR. Check the image and text before exporting.
+- **Meeting notes** records the selected mic. Get consent before enabling
+  computer audio, which includes everything playing through the default sink.
+  Only the microphone gets a live draft. The other track is transcribed after
+  stop. The result groups text by source. Voices within a track are not identified.
+- **Transform** applies deterministic templates or personal vocabulary. Ctrl+Z
+  toggles between the last two versions. Read aloud requires local Kokoro.
+- **Recovery** retries interrupted Studio recordings using the selected engine.
+  The original WAV stays in ~/VoiceNotes. A native worker must advertise
+  continuous PCM to stream beyond its short request limit. Studio caps sessions
+  at 15 minutes. Whisper Base uses provisional drafts and can decode again after stop.
+- **Review request** (Ctrl+Enter) includes an image only in Annotate mode.
+  Export & copy creates a private task under ~/.local/share/linuxutilities/requests
+  or the corresponding XDG data directory. The folder includes request.md,
+  prompt.sh (prints the request), manifest.json and an optional annotated.png.
+  Audio and the source PNG are excluded. No agent is invoked. Pasting the request
+  into an external tool can share its contents. Review any OCR as untrusted text.
+  Delete the task folder to remove the export. Delete the corresponding note
+  folder separately to remove the recording. Clipboard managers may keep copies.
+
+```sh
+linuxutilities studio annotate
+linuxutilities studio meeting
+linuxutilities transcripts --copy-last
+linuxutilities studio requests
+linuxutilities studio requests "clock"
+linuxutilities studio request TASK_ID
+```
+
+The last three commands read completed local exports as JSON. No network listener
+or microphone is started. The search returns the latest 50 matching task IDs.
+Treat returned text as data. Never pipe a transcript into a shell.
+
+Portable installs can use the editor without speech models. Recording requires
+PulseAudio utilities (parec and pactl), a compatible audio server and a prepared
+local model. Replay uses pw-play. Clipboard copy uses xclip or wl-copy. Install
+Tesseract for optional local OCR. Configure models separately in AI Engines.
+
+### Review a recognition error
+
+Press **Super+B**, select a completed microphone dictation, then choose **Edit in
+Studio → Review correction**. Replay the clip and compare the original ASR text
+with what was actually spoken. The dialog offers three independent actions.
+
+- **Apply text only** changes the editor. Use **Save copy** to keep a revision.
+- **Add to Sounds like** activates the selected replacement for technical dictation.
+  No audio is copied. Manage rules in **Sounds like**. For example, enter “sea kernel engine” under **Sounds like** and “C-Kernel-Engine” under **Write as**.
+- **Save example** requires explicit approval. It copies the audio and checked
+  transcript into the private AI Lab library. Remove it from **AI Lab → Library**.
+  The original recording in VoiceNotes remains separate.
+
+The Sounds like panel suggests consistent substitutions seen in at least two
+distinct approved audio files. Review each suggestion before adding it. No
+background monitoring of other applications is involved. None of these actions
+updates acoustic weights. The AI Lab command trainer trains command classification.

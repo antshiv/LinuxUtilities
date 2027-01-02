@@ -253,8 +253,33 @@ def show(app):
     count = label("", "hint")
     brand.add(count)
     header.pack_start(brand, True, True, 0)
+    def open_studio(mode, selected=False):
+        args = [sys.executable, Path(__file__).with_name("voice_studio.py"), mode]
+        if selected:
+            if not current:
+                return
+            note = index.root / current["folder"] / "transcript.txt"
+            if note.parent.is_symlink() or note.is_symlink() or not note.is_file():
+                hint.set_text("Note unavailable. Refresh history.")
+                return
+            args.extend(["--note", note])
+        try:
+            subprocess.Popen(args)
+        except OSError:
+            hint.set_text("Could not open Voice Studio.")
+            return
+        win.destroy()
+
+    for title, target in (("Voice Studio", "dictate"), ("Annotate", "annotate")):
+        launch = Gtk.Button(label=title)
+        launch.connect("clicked", lambda _, mode=target: open_studio(mode))
+        header.add(launch)
+    edit = Gtk.Button(label="Edit in Studio")
+    edit.set_tooltip_text("Ctrl+E edits this note. Ctrl+Shift+A adds it to an annotation.")
+    edit.connect("clicked", lambda *_: open_studio("transform", True))
+    header.add(edit)
     focus = Gtk.RadioButton.new_with_label_from_widget(None, "Focus")
-    studio = Gtk.RadioButton.new_with_label_from_widget(focus, "Studio")
+    studio = Gtk.RadioButton.new_with_label_from_widget(focus, "Details")
     for mode in (focus, studio):
         mode.set_mode(False)
         header.add(mode)
@@ -504,7 +529,7 @@ def show(app):
         total = 0
         terms.set_text("—")
         details.set_text("—")
-        for button in (copy, star, compact, export_txt, export_json):
+        for button in (copy, star, compact, export_txt, export_json, edit):
             button.set_sensitive(bool(current))
         player.set_visible(False)
         if not current:
@@ -593,7 +618,11 @@ def show(app):
     def key(_, event):
         k = event.keyval
         ctrl = event.state & Gdk.ModifierType.CONTROL_MASK
-        if k == Gdk.KEY_Escape:
+        if ctrl and event.state & Gdk.ModifierType.SHIFT_MASK and k in (Gdk.KEY_A, Gdk.KEY_a):
+            open_studio("annotate", True)
+        elif ctrl and k == Gdk.KEY_e:
+            open_studio("transform", True)
+        elif k == Gdk.KEY_Escape:
             win.destroy()
         elif ctrl and k in (Gdk.KEY_f, Gdk.KEY_k):
             search.grab_focus()
@@ -724,6 +753,12 @@ def panel_player():
 
 
 def main():
+    if sys.argv[1:] == ["--copy-last"]:
+        notes = recent(Path.home() / "VoiceNotes", 1)
+        if not notes:
+            return 1
+        copy_text(notes[0][1])
+        return 0
     if sys.argv[1:] == ["--panel-play"]:
         return panel_player()
     if sys.argv[1:] in (["--panel"], ["--panel-star"], ["--panel-wave"]):

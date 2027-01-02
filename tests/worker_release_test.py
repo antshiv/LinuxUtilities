@@ -26,6 +26,12 @@ class NativeSetup(unittest.TestCase):
         self.enterContext(patch.object(engine_manager, "HOME", self.root / "voice"))
         self.enterContext(patch.object(engine_manager, "CKE", self.root / "voice/cke"))
 
+        # These paths are cached when the modules load, before HOME is patched.
+        import voice_kokoro
+        self.enterContext(patch.object(engine_manager.model_runner, "BASE", self.root / "voice/capabilities"))
+        self.enterContext(patch.object(engine_manager.voice_models, "HOME", self.root / "voice"))
+        self.enterContext(patch.object(voice_kokoro, "TTS", self.root / "voice/tts/bin/python"))
+
     def fixture(self):
         src = self.root / "native"
         src.mkdir()

@@ -153,6 +153,34 @@ with patch('workspace_breaks.PREFS') as prefs, patch('workspace_breaks.voice_act
     b.finish()
 """)
 
+    def test_unanswered_reminder_rearms_on_input(self):
+        self.run_python("""
+from workspace_breaks import Breaks, GLib
+from unittest.mock import patch
+with patch("workspace_breaks.PREFS") as prefs, patch("workspace_breaks.voice_active", return_value=False):
+    prefs.read_text.return_value='{"minutes":20,"dark":true,"voice":false}'
+    b = Breaks(lambda text: None)
+    b.clock.elapsed = 1200
+    b.remind()
+    b.obscured = True
+    b.shown_at -= 10.2
+    with patch.object(b.monitor, "read", return_value=15):
+        b.tick()
+        assert not b.popup and not b.covers and b.resting_since == 15
+        b.clock.last -= 1800
+        b.tick()
+        assert not b.popup and b.clock.elapsed == 0
+    with patch.object(b.monitor, "read", return_value=0):
+        b.tick()
+        assert b.resting_since is None and b.clock.elapsed == 0
+    b.remind()
+    b.shown_at -= 11
+    with patch.object(b.monitor, "read", return_value=None):
+        b.tick()
+        assert not b.popup and not b.covers and b.resting_since is None
+    GLib.source_remove(b.timer)
+""")
+
     def test_idle_modes(self):
         self.run_python("""
 from workspace_breaks import Clock, Breaks, GLib

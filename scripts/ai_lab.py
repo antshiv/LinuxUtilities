@@ -1238,9 +1238,9 @@ class Lab(Gtk.Window):
             "These rules affect future final dictation. Use specific phrases so ordinary words keep their meaning.",
             icon="rules",
         )
-        label(left, "Recognized", "note")
+        label(left, "Sounds like  ·  what ASR typed", "note")
         self.heard = entry(left, "e.g. sea kernel engine")
-        label(left, "Replace with", "note")
+        label(left, "Write as", "note")
         self.wanted = entry(left, "C-Kernel-Engine")
         right = self.card(
             page,

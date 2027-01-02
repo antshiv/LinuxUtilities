@@ -78,7 +78,7 @@ for i in range(10):
     p.parent.mkdir(parents=True)
     p.write_text("Synthetic " + str(i))
     os.utime(p, (1000+i, 1000+i))
-for keys,expected in [(('Return',),9), (('Down','Return'),8), (('0','ctrl+c'),0), (('Escape',),0), (('ctrl+k','3','Return'),3)]:
+for keys,expected in [(('Return',),9), (('Down','Return'),8), (('0','ctrl+c'),0), (('Escape',),0), (('ctrl+k','3','Return'),3), (('ctrl+f','4','Return'),4)]:
     app=sp.Popen(['./linuxutilities','transcripts'])
     try:
         win=run('xdotool','search','--sync','--onlyvisible','--name','^Transcript history$').splitlines()[-1]
@@ -90,4 +90,20 @@ for keys,expected in [(('Return',),9), (('Down','Return'),8), (('0','ctrl+c'),0)
         if app.poll() is None:
             app.terminate()
             app.wait(timeout=3)
-"""], env=env, cwd=ROOT, check=True, timeout=40)
+for shortcut,mode in [('ctrl+e','transform'), ('ctrl+shift+a','annotate')]:
+    app=sp.Popen(['./linuxutilities','transcripts'])
+    try:
+        win=run('xdotool','search','--sync','--onlyvisible','--name','^Transcript history$').splitlines()[-1]
+        run('xdotool','windowfocus','--sync',win)
+        run('xdotool','key','--delay','50','Down',shortcut)
+        assert app.wait(timeout=5)==0
+        studio=run('xdotool','search','--sync','--onlyvisible','--name','Voice Studio$').splitlines()[-1]
+        pid=run('xdotool','getwindowpid',studio)
+        args=Path('/proc',pid,'cmdline').read_bytes().split(bytes(1))
+        assert mode.encode() in args and str(Path.home()/'VoiceNotes/8/transcript.txt').encode() in args
+        run('xdotool','windowkill',studio)
+    finally:
+        if app.poll() is None:
+            app.terminate()
+            app.wait(timeout=3)
+"""], env=env, cwd=ROOT, check=True, timeout=50)
