@@ -50,7 +50,45 @@ def errors(reference, actual):
     return row[-1] / len(a)
 
 
-def check(name, port, case, max_wer):
+def paced(name, clip, expected):
+    """Run the actual overlay child with a WAV growing at microphone speed."""
+    import sys
+    import tempfile
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from voice_live import LiveNote
+    import voice_native
+
+    binding = voice_native.live_binding(name)
+    if not binding:
+        raise RuntimeError("Worker does not advertise live PCM dictation")
+    with tempfile.TemporaryDirectory() as tmp, wave.open(str(clip)) as src:
+        path = Path(tmp) / "capture.wav"
+        if (src.getframerate(), src.getnchannels(), src.getsampwidth()) != (16000, 1, 2):
+            raise ValueError("Expected mono PCM16 at 16 kHz")
+        note = LiveNote(ROOT, ROOT, path, "native:" + name, binding)
+        try:
+            first = None
+            with wave.open(str(path), 'wb') as out:
+                out.setparams(src.getparams())
+                start = time.monotonic()
+                while buf := src.readframes(640):
+                    time.sleep(max(0, start + src.tell()/16000 - time.monotonic()))
+                    out.writeframes(buf)
+                    if first is None and (note.work / "preview.json").exists():
+                        first = time.monotonic() - start
+            stop = time.monotonic()
+            report = Path(tmp) / "result.json"
+            final = note.finish(report)
+            delay = time.monotonic() - stop
+            if not final or final != expected.strip() or first is None:
+                raise RuntimeError("No live preview or live and batch results differ")
+            return dict(first_preview_s=first, stop_to_final_s=delay,
+                        pcm_requests=json.loads(report.read_text())["pcm_chunks"])
+        finally:
+            note.close()
+
+
+def check(name, port, case, max_wer, live=False):
     clip = CASES / case["audio"]
     raw = clip.read_bytes()
     if hashlib.sha256(raw).hexdigest() != case["sha256"]:
@@ -77,6 +115,7 @@ def check(name, port, case, max_wer):
         first = request(port, route, raw, "first")
         request(port, route, b"invalid", "invalid", 400)
         repeat = request(port, route, raw, "repeat")
+        timing = paced(name, clip, first["text"]) if live else {}
     finally:
         ctl("stop")
 
@@ -101,7 +140,7 @@ def check(name, port, case, max_wer):
     wer = errors(case["reference"], first["text"])
     print(json.dumps(dict(model=name, fixture=case["id"], wer=wer, startup_s=startup,
                           inference_s=first["inference_seconds"],
-                          rtf=first["inference_seconds"] / seconds)))
+                          rtf=first["inference_seconds"] / seconds, **timing)))
     if max_wer is not None and wer > max_wer:
         raise SystemExit("WER exceeds the selected local threshold")
 
@@ -112,6 +151,7 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=18086)
     parser.add_argument("--fixture", choices=["calendar", "server"], default="calendar")
     parser.add_argument("--max-wer", type=float)
+    parser.add_argument("--live", action="store_true", help="Require paced PCM preview and final parity")
     opts = parser.parse_args()
     cases = json.loads((CASES / "cases.json").read_text())
-    check(opts.name, opts.port, next(c for c in cases if c["id"] == opts.fixture), opts.max_wer)
+    check(opts.name, opts.port, next(c for c in cases if c["id"] == opts.fixture), opts.max_wer, opts.live)
