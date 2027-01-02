@@ -39,3 +39,18 @@ def checkout(dest):
         if revision(folder) != REVISION:
             raise ValueError("Unexpected CKE revision")
         folder.rename(dest)
+
+
+# These source recipes at REVISION need a framework for conversion or text
+# preparation. Native release deployment never calls these recipes.
+TORCH_BUILDS = frozenset({
+    "whisper", "parakeet", "cohere-nano", "cohere-2", "kokoro", "tabpfn",
+})
+
+
+def require_build_tools(key, allowed=False):
+    if key in TORCH_BUILDS and not allowed:
+        raise ValueError(
+            f"Local {key} preparation downloads PyTorch. Use a prepared native "
+            "release where available, or explicitly opt in with --build-tools."
+        )

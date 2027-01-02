@@ -27,23 +27,25 @@ py = cke/".venv/bin/python"
 desktop = "/usr/bin/python3"
 
 
-def setup(key="whisper", tts=False):
+def setup(key="whisper", tts=False, build_tools=False):
+    if tts and not speech.tts_ready():
+        cke_source.require_build_tools("kokoro", build_tools)
     base.mkdir(parents=True, exist_ok=True)
     with (base/".setup.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        prepare(key)
+        prepare(key, build_tools)
         if tts:
-            speech.prepare_tts()
+            speech.prepare_tts(build_tools)
 
 
-def prepare(key):
+def prepare(key, build_tools=False):
     if key != "whisper":
         if models.ready(key):
             return
         models.preflight(key)
     elif whisper_ready():
         return
-    prepare_engine(key)
+    prepare_engine(key, build_tools)
     if key != "whisper":
         models.install(key)
     else:
@@ -54,7 +56,8 @@ def whisper_ready():
     return py.exists() and (base/"ready").is_file() and all((run/r/"libmodel.so").is_file() for r in ("encoder", "decoder"))
 
 
-def prepare_engine(key):
+def prepare_engine(key, build_tools=False):
+    cke_source.require_build_tools(key, build_tools)
     missing = [exe for exe in ("git", "make", "gcc") if not shutil.which(exe)]
     if missing:
         raise ValueError("Install required build tools: " + ", ".join(missing))
@@ -65,7 +68,7 @@ def prepare_engine(key):
     def invoke(*cmd):
         sp.run([py, *cmd], cwd=cke, check=True)
     print("2/3  Install CPU conversion tools", flush=True)
-    if key != "cohere":
+    if key in cke_source.TORCH_BUILDS:
         invoke("-m", "pip", "install", "--no-cache-dir", "--index-url", "https://download.pytorch.org/whl/cpu", "torch")
     invoke("-m", "pip", "install", "numpy", "safetensors", "requests", "tqdm", "jsonschema", "huggingface_hub",
            "gguf", "tokenizers==0.22.2", "tiktoken", "fastapi", "uvicorn")
@@ -135,6 +138,7 @@ def main():
     p.add_argument("--ssh-session", help=argparse.SUPPRESS)
     p.add_argument("--port", type=int, default=8110)
     p.add_argument("--model", choices=["whisper", *models.NAMES], help="Install, serve, record or request a server model")
+    p.add_argument("--build-tools", action="store_true", help="Allow local conversion with PyTorch")
     p.add_argument("--tts", action="store_true", help="Also install Kokoro and serve spoken replies")
     p.add_argument("--tts-port", type=int, default=8111)
     p.add_argument("--text", help="Sentence for speak, defaults to standard input")
@@ -164,8 +168,8 @@ def main():
     if a.command == "models":
         for key, label in {"whisper": "Whisper Base", **models.NAMES}.items():
             ready = whisper_ready() if key == "whisper" else models.ready(key)
-            print(f"{key:14} {label:22}", "ready" if ready else f"setup --model {key}")
-        print("kokoro         Speech output         ", "ready" if speech.tts_ready() else "setup --tts")
+            print(f"{key:14} {label:22}", "ready" if ready else f"setup --model {key}" + (" --build-tools" if key in cke_source.TORCH_BUILDS else ""))
+        print("kokoro         Speech output         ", "ready" if speech.tts_ready() else "setup --tts --build-tools")
         return 0
     if a.host and a.command not in ("connect", "pane", "speak", "demo") or not 0 < a.port < 65536:
         p.error("Only connect, pane, speak and demo accept an SSH host. Use a TCP port from 1 to 65535.")
@@ -210,7 +214,7 @@ def main():
     if a.command in ("setup","serve") or (a.command == "record" and (a.model or not (existing or models.installed()))):
         if hotkey:
             print("\n  CKE VOICE    /    Preparing local speech recognition", flush=True)
-        setup(a.model or "whisper", a.tts)
+        setup(a.model or "whisper", a.tts, a.build_tools)
     if a.command == "setup":
         return 0
     if a.command == "serve":

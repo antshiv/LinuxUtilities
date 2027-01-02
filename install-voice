@@ -9,19 +9,34 @@ if [[ ${1:-} == --model ]]; then
         *) echo 'Choose whisper, parakeet, cohere, cohere-nano or cohere-2' >&2; exit 2 ;;
     esac
 fi
+tools=()
+if [[ ${1:-} == --build-tools ]]; then tools=(--build-tools); shift; fi
 mode=${1:---install}
 case "$mode" in
     --awesome|--desktop|--full|--install|--client|--build-only|--check) ;;
     -h|--help)
-        echo 'Usage: ./install-voice [--model NAME] [--awesome | --desktop | --full | --install | --client | --build-only | --check]'
+        echo 'Usage: ./install-voice [--model NAME] [--build-tools] [--awesome | --desktop | --full | --install | --client | --build-only | --check]'
         echo '--awesome installs Whisper and enables the Kokoro login service.'
         echo '--desktop starts Whisper Base and binds Super+V for this X11 session.'
         echo '--full installs and serves the selected model and Kokoro on this computer.'
-        echo 'Default: install the Debian package, prepare Whisper Base and open the picker.'
+        echo 'Default installs the client only. --build-tools opts into local PyTorch builds.'
         echo '--client skips the local model download. --check simulates APT only.'
         exit 0 ;;
     *) echo "Unknown option: $mode" >&2; exit 2 ;;
 esac
+if (( ! ${#tools[@]} )); then
+    case "$mode" in
+        --install)
+            if (( ${#model[@]} )); then
+                echo "Use --build-tools after --model for a local build." >&2
+                exit 2
+            fi
+            mode=--client ;;
+        --awesome|--desktop|--full)
+            echo "Local voice builds require PyTorch. Use ./install-voice --build-tools $mode or --client." >&2
+            exit 2 ;;
+    esac
+fi
 if [[ ( $mode == --awesome || $mode == --install || $mode == --full || $mode == --desktop ) && $EUID == 0 ]]; then
     echo "Run as your desktop user. The installer invokes sudo only for APT." >&2
     exit 1
@@ -38,17 +53,17 @@ app="$root/usr/lib/cke-voice"
 mkdir -p "$root/DEBIAN" "$root/usr/bin" "$app/scripts" "$app/assets"
 cat > "$root/DEBIAN/control" <<'CONTROL'
 Package: cke-voice
-Version: 0.3.0
+Version: 0.3.1
 Architecture: all
 Section: sound
 Priority: optional
 Maintainer: LinuxUtilities contributors <antshiv@users.noreply.github.com>
 Homepage: https://github.com/antshiv/LinuxUtilities
-Depends: espeak-ng, python3-markdown-it, gir1.2-gstreamer-1.0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-pulseaudio, python3-gi, python3-gi-cairo, gir1.2-atspi-2.0, gir1.2-gtk-3.0, libxres1, x11-utils, python3 (>= 3.10), python3-venv, python3-dbus, python3-xlib, python3-numpy, ca-certificates, git, curl, ffmpeg, libssl-dev, libsndfile1, build-essential, cmake, libsleef3, pipewire-bin, wireplumber, pulseaudio-utils, openssh-client, xclip, xdotool, wmctrl, libnotify-bin
-Suggests: terminator, mpv
+Depends: espeak-ng, python3-markdown-it, gir1.2-gstreamer-1.0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-pulseaudio, python3-gi, python3-gi-cairo, gir1.2-atspi-2.0, gir1.2-gtk-3.0, libxres1, x11-utils, python3 (>= 3.10), python3-dbus, python3-xlib, python3-numpy, ca-certificates, git, curl, ffmpeg, libsndfile1, libsleef3, pipewire-bin, wireplumber, pulseaudio-utils, openssh-client, xclip, xdotool, wmctrl, libnotify-bin
+Suggests: terminator, mpv, build-essential, cmake, libssl-dev, python3-venv
 Description: Linux terminal dictation with C-Kernel-Engine
  Record locally, connect to CKE through SSH or recover a recent note.
- First local use downloads CKE and the selected model into the user's home.
+ Local model conversion is optional and requires --build-tools.
 CONTROL
 install -m755 voice "$app/voice"
 # Use the system Python that owns the APT-installed D-Bus bindings.
@@ -84,7 +99,7 @@ Exec=/usr/bin/cke-voice menu
 Terminal=true
 Categories=Utility;Accessibility;
 DESKTOP
-deb=cke-voice_0.3.0_all.deb
+deb=cke-voice_0.3.1_all.deb
 dpkg-deb --root-owner-group --build "$root" "$tmp/$deb"
 if [[ $mode == --build-only ]]; then
     mkdir -p build
@@ -112,11 +127,12 @@ if [[ $mode == --awesome ]]; then
         exit 1
     fi
 fi
-echo 'APT will show the desktop and build dependencies before installation.'
+echo 'APT will show the selected dependencies before installation.'
 extra=()
 if [[ $mode == --desktop ]]; then
     extra=(terminator pavucontrol)
 fi
+if (( ${#tools[@]} )); then extra+=(build-essential cmake libssl-dev python3-venv); fi
 sudo apt-get --no-remove install --reinstall "$tmp/$deb" "${extra[@]}"
 if [[ $mode == --client ]]; then
     echo 'Ready. Run cke-voice connect YOUR_SSH_HOST to use an existing server.'
@@ -124,13 +140,13 @@ if [[ $mode == --client ]]; then
 fi
 echo 'Starting CKE Voice. The first CPU build downloads several GB and may take a few minutes.'
 if [[ $mode == --desktop ]]; then
-    exec /usr/bin/cke-voice desktop "${model[@]}"
+    exec /usr/bin/cke-voice desktop --build-tools "${model[@]}"
 fi
 if [[ $mode == --awesome ]]; then
-    /usr/bin/cke-voice setup
-    if [[ ${model[1]:-whisper} != whisper ]]; then /usr/bin/cke-voice setup "${model[@]}"; fi
+    /usr/bin/cke-voice setup --build-tools
+    if [[ ${model[1]:-whisper} != whisper ]]; then /usr/bin/cke-voice setup --build-tools "${model[@]}"; fi
     tts=/usr/lib/cke-voice/scripts/voice_kokoro.py
-    /usr/bin/python3 "$tts" setup
+    /usr/bin/python3 "$tts" setup --build-tools
     systemctl --user daemon-reload
     systemctl --user enable cke-kokoro.service
     systemctl --user restart cke-kokoro.service
@@ -140,6 +156,7 @@ if [[ $mode == --awesome ]]; then
     exit 0
 fi
 if [[ $mode == --full ]]; then
-    exec /usr/bin/cke-voice serve --tts "${model[@]}"
+    exec /usr/bin/cke-voice serve --build-tools --tts "${model[@]}"
 fi
+/usr/bin/cke-voice setup --build-tools "${model[@]}"
 /usr/bin/cke-voice "${model[@]}"

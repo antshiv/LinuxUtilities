@@ -120,6 +120,7 @@ def inventory():
         capabilities[key] = dict(
             **vars(model),
             installed=ready,
+            requires_torch_build=key in cke_source.TORCH_BUILDS,
             fit=fit,
             hint=hint,
             state=fit if fit != "Ready" else state,
@@ -194,8 +195,11 @@ def activate(stage, paths):
     print("Previous files retained in", backup)
 
 
-def update(key):
+def update(key, build_tools=False):
+    cke_source.require_build_tools(key, build_tools)
     voice = [sys.executable, str(ROOT / "voice"), "setup"]
+    if build_tools:
+        voice.append("--build-tools")
     bundle = HOME / {"whisper": "run", "kokoro": "built"}.get(key, "engines/" + key)
     if not (CKE / ".venv/bin/python").exists() or not bundle.exists():
         sp.run(
@@ -222,7 +226,7 @@ def update(key):
                 [
                     sys.executable,
                     "-c",
-                    "import voice_speech; voice_speech.prepare_tts()",
+                    "import voice_speech; voice_speech.prepare_tts(build_tools=True)",
                 ],
                 cwd=ROOT / "scripts",
                 env=env,
@@ -283,10 +287,16 @@ def panel(Gtk, GLib, win, terminal):
             return
         item = current[key]
         details = item["fit"] in ("Preview", "Blocked")
+        local_build = (rebuild or not item["installed"]) and item["requires_torch_build"]
         if details or rebuild or not item["installed"] or item["fit"] == "Caution":
             message = item["task"] + "\n\n"
             if not details and (rebuild or not item["installed"]):
                 message += "Download dependencies and weights, prepare locally and verify with a sample. Finish active dictation first.\n"
+                if local_build:
+                    message += (
+                        "This local build downloads CPU PyTorch and conversion tools. "
+                        "Cancel to skip this build. Prepared speech workers appear under Native ASR.\n"
+                    )
                 if key == "kokoro" and not installed("whisper"):
                     message += "Initial voice setup also installs Whisper Base.\n"
             if item["ram"]:
@@ -297,6 +307,9 @@ def panel(Gtk, GLib, win, terminal):
                 buttons=Gtk.ButtonsType.CLOSE if details else Gtk.ButtonsType.OK_CANCEL,
                 text=item["name"],
             )
+            if local_build and not details:
+                dlg.get_widget_for_response(Gtk.ResponseType.OK).set_label("Build with PyTorch")
+                dlg.set_default_response(Gtk.ResponseType.CANCEL)
             dlg.format_secondary_text(message + item["hint"])
             ok = dlg.run() == Gtk.ResponseType.OK
             dlg.destroy()
@@ -309,6 +322,7 @@ def panel(Gtk, GLib, win, terminal):
                     str(Path(__file__).resolve()),
                     "update" if rebuild else "run",
                     key,
+                    *(["--build-tools"] if local_build else []),
                 ]
             )
         except OSError as e:
@@ -502,6 +516,8 @@ def panel(Gtk, GLib, win, terminal):
                 if details
                 else "Run"
                 if item["installed"]
+                else "Local build…"
+                if item["requires_torch_build"]
                 else "Install & run"
             )
             btn.set_sensitive(True)
@@ -559,7 +575,7 @@ def panel(Gtk, GLib, win, terminal):
     return root
 
 
-def execute(key, rebuild=False):
+def execute(key, rebuild=False, build_tools=False):
     model = catalog.MODELS[key]
     ready = installed(key) if key in CATALOG else model_runner.verified(key)
     fit, hint = catalog.assess(key, catalog.resources(HOME), rebuild or not ready)
@@ -571,7 +587,7 @@ def execute(key, rebuild=False):
             return
     if key in CATALOG:
         if rebuild or not ready:
-            update(key)
+            update(key, build_tools)
         if key == "whisper":
             print(json.dumps(benchmark(), indent=2))
         elif key == "kokoro":
@@ -613,19 +629,21 @@ def execute(key, rebuild=False):
                 prompt = input("Short text or Enter for the sample › ").strip()
                 if len(prompt.encode()) > 800:
                     raise ValueError("Use at most 800 bytes of text.")
-        model_runner.run(key, path, prompt)
+        model_runner.run(key, path, prompt, build_tools)
     print(model.name, "· local run complete.")
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["benchmark"]:
         print(json.dumps(benchmark(), indent=2))
-    elif len(sys.argv) == 3 and sys.argv[1] in ("run", "update"):
+    elif len(sys.argv) >= 3 and sys.argv[1] in ("run", "update"):
         code = 0
         try:
             if sys.argv[2] not in catalog.MODELS:
                 raise ValueError("Unknown model")
-            execute(sys.argv[2], sys.argv[1] == "update")
+            if sys.argv[3:] not in ([], ["--build-tools"]):
+                raise ValueError("Expected MODEL [--build-tools]")
+            execute(sys.argv[2], sys.argv[1] == "update", bool(sys.argv[3:]))
         except (OSError, RuntimeError, ValueError, sp.SubprocessError) as exc:
             print("Model operation failed.", exc)
             code = 1

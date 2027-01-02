@@ -34,8 +34,8 @@ jobs:
       - name: Check scoring and prepare pinned local Whisper Base
         run: |
           python -m unittest discover -s tests -p 'asr*_test.py'
-          # Prepare the local decoder only. Desktop setup also upgrades the HTTP server.
-          python -c "import runpy; runpy.run_path('voice')['setup']('whisper')"
+          # CI builds the pinned Whisper decoder from source with conversion tools.
+          python voice setup --model whisper --build-tools
       - name: Replay synthetic speech through batch and live paths
         run: |
           "$VOICE_HOME/cke/.venv/bin/python" scripts/asr_benchmark.py \
