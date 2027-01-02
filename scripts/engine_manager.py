@@ -18,6 +18,7 @@ import model_catalog as catalog
 import model_runner
 import voice_models
 import voice_speech
+import worker_release
 
 HOME = voice_models.HOME
 CKE = HOME / "cke"
@@ -41,12 +42,26 @@ def built_revision():
         return ""
 
 
+def prepared_whisper():
+    """Match the verified runtime already selected by voice_note on older installs."""
+    if HOME != Path.home() / ".local/share/linuxutilities/voice":
+        return None
+    active = (Path.home() / ".local/share/voice-cke/current").resolve()
+    if (len(active.name) == 40 and read(active / "verified.json").get("revision") == active.name
+            and (active / ".venv/bin/python").is_file()
+            and (active / "version/v8/scripts/run_whisper_v8.py").is_file()
+            and all((active / role / file).is_file() for role in ("encoder", "decoder")
+                    for file in ("libmodel.so", "libckernel_engine.so", "weights.bump"))):
+        return active
+    return None
+
+
 def installed(key):
     if key == "kokoro":
         return voice_speech.tts_ready()
     if key != "whisper":
         return voice_models.ready(key)
-    return (
+    return bool(prepared_whisper()) or (
         bool(built_revision())
         and (CKE / ".venv/bin/python").is_file()
         and all(
@@ -65,27 +80,8 @@ def inventory():
     result = {}
     for key in CATALOG:
         valid = installed(key)
-        path = HOME / ({"whisper": "run", "kokoro": "built"}.get(key, "engines/" + key))
-        status = (
-            "Compiled" if valid else "Needs repair" if path.exists() else "Available"
-        )
+        status = "Ready" if valid else "Unavailable"
         reason = ""
-        if key in voice_models.NAMES:
-            try:
-                voice_models.preflight(key)
-            except (OSError, ValueError) as exc:
-                reason = str(exc)
-                status = "Unsupported CPU / dependencies"
-        if key == "whisper" and valid:
-            status = "Encoder + decoder compiled"
-            metadata = (
-                HOME
-                / "models/openai--whisper-base/.cache/huggingface/download/model.safetensors.metadata"
-            )
-            if metadata.exists() and metadata.read_text().splitlines()[:1] != [
-                cke_source.WHISPER
-            ]:
-                status = "Weight update available"
         result[key] = (status, reason)
     try:
         gpu = sp.check_output(
@@ -106,30 +102,32 @@ def inventory():
     host = catalog.resources(HOME)
     capabilities = {}
     for key, model in catalog.MODELS.items():
-        ready = installed(key) if key in CATALOG else model_runner.verified(key)
-        fit, hint = catalog.assess(key, host, not ready)
-        state = (
-            result[key][0] if key in result else "Verified" if ready else "Available"
-        )
-        if (
-            key == "kokoro"
-            and ready
-            and compute_probe.get(8111, "/health").get("ready") is True
-        ):
-            state = "Service ready"
+        ready = key in CATALOG and installed(key)
+        # Source recipes are developer tools and cannot make a desktop action runnable.
+        usable = ready and key in CATALOG
+        try:
+            available = not usable and worker_release.release(key) is not None
+        except (OSError, ValueError):
+            available = False
+        fit = "Ready" if usable or available else "Preview" if not model.runner else "Blocked"
+        hint = ("Use the prepared local engine." if usable else
+                "Install and verify the native CKE speech worker." if available else
+                "No compatible native worker is available for this model.")
+        state = "Ready" if usable else "Available" if available else "Unavailable"
         capabilities[key] = dict(
             **vars(model),
-            installed=ready,
+            installed=usable,
+            native_available=available,
             requires_torch_build=key in cke_source.TORCH_BUILDS,
             fit=fit,
             hint=hint,
-            state=fit if fit != "Ready" else state,
+            state=state,
         )
     return {
         "host": host,
         "capabilities": capabilities,
         "source": source,
-        "build": built_revision(),
+        "build": built_revision() or (prepared_whisper() or Path()).name,
         "pin": cke_source.REVISION,
         "gpu": gpu,
         "models": result,
@@ -143,16 +141,18 @@ def benchmark():
 
     if not installed("whisper"):
         raise ValueError("Install Whisper Base first")
-    with wave.open(str(SAMPLE)) as audio:
+    active = prepared_whisper() if not built_revision() else None
+    sample = SAMPLE if SAMPLE.is_file() else ROOT / "tests/asr/calendar.wav"
+    with wave.open(str(sample)) as audio:
         duration = audio.getnframes() / audio.getframerate()
     with tempfile.TemporaryDirectory() as tmp:
         start = time.monotonic()
         text = voice_agent.transcribe(
-            SAMPLE,
+            sample,
             Path(tmp) / "report.json",
-            CKE,
+            active or CKE,
             voice_agent.DEFAULT_MODEL,
-            HOME / "run",
+            active or HOME / "run",
             verbatim=True,
         )
         elapsed = time.monotonic() - start
@@ -162,9 +162,10 @@ def benchmark():
         "seconds": elapsed,
         "audio": duration,
         "rtf": elapsed / duration,
-        "revision": built_revision(),
+        "revision": active.name if active else built_revision(),
         "date": time.strftime("%Y-%m-%d %H:%M"),
     }
+    HOME.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", dir=HOME, delete=False) as out:
         json.dump(data, out)
     Path(out.name).replace(HOME / "benchmark.json")
@@ -276,53 +277,26 @@ def panel(Gtk, GLib, win, terminal):
     running = False
     job = None
 
-    def action(key, rebuild=False):
+    def action(key):
         nonlocal job
-        if key not in current:
+        item = current.get(key)
+        if not item or (job and job.poll() is None):
             return
-        if job and job.poll() is None:
-            status.set_text(
-                "Finish the current model task and close its terminal first."
-            )
+        if item["native_available"]:
+            workers.refresh("install", key)
             return
-        item = current[key]
-        details = item["fit"] in ("Preview", "Blocked")
-        local_build = (rebuild or not item["installed"]) and item["requires_torch_build"]
-        if details or rebuild or not item["installed"] or item["fit"] == "Caution":
-            message = item["task"] + "\n\n"
-            if not details and (rebuild or not item["installed"]):
-                message += "Download dependencies and weights, prepare locally and verify with a sample. Finish active dictation first.\n"
-                if local_build:
-                    message += (
-                        "This local build downloads CPU PyTorch and conversion tools. "
-                        "Cancel to skip this build. Prepared speech workers appear under Native ASR.\n"
-                    )
-                if key == "kokoro" and not installed("whisper"):
-                    message += "Initial voice setup also installs Whisper Base.\n"
-            if item["ram"]:
-                message += f"Suggested budget · {item['ram']} GiB RAM · {item['disk']} GiB setup space\n"
-            dlg = Gtk.MessageDialog(
-                transient_for=win,
-                modal=True,
-                buttons=Gtk.ButtonsType.CLOSE if details else Gtk.ButtonsType.OK_CANCEL,
-                text=item["name"],
-            )
-            if local_build and not details:
-                dlg.get_widget_for_response(Gtk.ResponseType.OK).set_label("Build with PyTorch")
-                dlg.set_default_response(Gtk.ResponseType.CANCEL)
-            dlg.format_secondary_text(message + item["hint"])
-            ok = dlg.run() == Gtk.ResponseType.OK
-            dlg.destroy()
-            if details or not ok:
-                return
+        if not item["installed"]:
+            status.set_text(item["hint"])
+            return
+        if key == "whisper":
+            refresh(True)
+            return
         try:
             job = terminal(
                 [
                     sys.executable,
                     str(Path(__file__).resolve()),
-                    "update" if rebuild else "run",
-                    key,
-                    *(["--build-tools"] if local_build else []),
+                    "run", key,
                 ]
             )
         except OSError as e:
@@ -389,15 +363,12 @@ def panel(Gtk, GLib, win, terminal):
         label(text, model.task, expand=False)
         desc = label(bar, "…", "meta", False)
         desc.set_size_request(115, -1)
-        rebuild = button(bar, "↻", lambda k=key: action(k, True))
-        rebuild.set_tooltip_text("Update weights and rebuild")
-        rebuild.set_no_show_all(True)
         btn = button(bar, "Checking", lambda k=key: action(k))
         btn.set_size_request(125, -1)
         btn.set_sensitive(False)
         if model.runner:
             btn.get_style_context().add_class("primary")
-        items[key] = (desc, btn, rebuild, line)
+        items[key] = (desc, btn, line)
 
     def visible(line):
         if hasattr(line, "package"):
@@ -407,6 +378,8 @@ def panel(Gtk, GLib, win, terminal):
                 and search.get_text().strip().casefold() in f"Native ASR {p.title} {p.detail}".casefold()
                 and (not runnable.get_active() or p.usable)
             )
+        if "cke-" + line.key in workers.rows and not current.get(line.key, {}).get("installed"):
+            return False
         m = catalog.MODELS[line.key]
         return (
             (not groups.get_active() or groups.get_active_text() == m.group)
@@ -453,19 +426,12 @@ def panel(Gtk, GLib, win, terminal):
         running = False
         if not data:
             if not current:
-                for desc, btn, _, _ in items.values():
+                for desc, btn, _ in items.values():
                     desc.set_text("Unavailable")
                     btn.set_label("Check failed")
             status.set_text(error)
             return False
-        status.set_text(
-            "CKE   "
-            + (data["source"][:10] or "not installed")
-            + "    /    Release pin   "
-            + data["pin"][:10]
-            + "    /    Whisper build   "
-            + (data["build"][:10] or "none")
-        )
+        status.set_text("CKE   ·   Local engines   ·   Start + V for dictation")
         device.set_text(
             "Local CPU  ·  {threads} threads    /    RAM  {available:.1f} of {ram:.1f} GiB available    /    Disk  {disk:.0f} GiB free    /    GPU  ·  ".format(
                 **data["host"]
@@ -489,17 +455,17 @@ def panel(Gtk, GLib, win, terminal):
         if isinstance(last.get("finish_seconds"), (int, float)):
             note += f"   ·   {last['finish_seconds']:.2f}s to finish"
         b = data["benchmark"]
-        line = "Run the bundled speech sample to measure end-to-end decoding time."
+        line = "Run the bundled speech sample to measure end-to-end decoding time." if data["capabilities"]["whisper"]["installed"] else "Start a native speech worker to dictate locally."
         if b.get("revision") == data["build"] and all(
             isinstance(b.get(k), (float, int)) for k in ("seconds", "audio", "rtf")
         ):
             line = f"CPU benchmark   ·   {b['seconds']:.2f}s for {b['audio']:.2f}s audio   ·   RTF {b['rtf']:.3f}   ·   {b.get('date', '')}"
         info.set_text(note + "\n" + (error or line))
         current.update(data["capabilities"])
+        bench.set_visible(current["whisper"]["installed"])
         bench.set_sensitive(current["whisper"]["installed"])
         for key, item in current.items():
-            desc, btn, rebuild, line = items[key]
-            details = item["fit"] in ("Blocked", "Preview")
+            desc, btn, line = items[key]
             for style in ("err", "active", "badge"):
                 desc.get_style_context().remove_class(style)
             if item["fit"] in ("Blocked", "Caution"):
@@ -508,24 +474,13 @@ def panel(Gtk, GLib, win, terminal):
                 desc.get_style_context().add_class("badge")
                 desc.get_style_context().add_class("active")
             desc.set_valign(Gtk.Align.CENTER)
-            desc.set_text(
-                item["state"].replace("Encoder + decoder compiled", "Compiled")
-            )
-            btn.set_label(
-                "Details"
-                if details
-                else "Run"
-                if item["installed"]
-                else "Local build…"
-                if item["requires_torch_build"]
-                else "Install & run"
-            )
-            btn.set_sensitive(True)
-            rebuild.set_visible(item["installed"] and key in CATALOG and not details)
-            hint = item["hint"]
-            if item["ram"]:
-                hint += f" Suggested RAM {item['ram']} GiB · setup space {item['disk']} GiB."
-            line.set_tooltip_text(hint.strip())
+            desc.set_text(item["state"])
+            btn.set_label("Install" if item["native_available"] else
+                          "Test" if key == "whisper" and item["installed"] else
+                          "Run" if item["installed"] else "Unavailable")
+            btn.set_visible(item["native_available"] or item["installed"])
+            btn.set_sensitive(item["native_available"] or item["installed"])
+            line.set_tooltip_text(item["hint"])
         results.invalidate_filter()
         return False
 
@@ -578,10 +533,18 @@ def panel(Gtk, GLib, win, terminal):
 def execute(key, rebuild=False, build_tools=False):
     model = catalog.MODELS[key]
     ready = installed(key) if key in CATALOG else model_runner.verified(key)
-    fit, hint = catalog.assess(key, catalog.resources(HOME), rebuild or not ready)
-    if fit in ("Preview", "Blocked"):
+    if not build_tools:
+        if rebuild or not ready:
+            name = worker_release.provision(key)
+            print("Installed and verified", name)
+            return
+        if key not in CATALOG:
+            raise ValueError("No native worker available for this model")
+    if build_tools:
+        fit, hint = catalog.assess(key, catalog.resources(HOME), rebuild or not ready)
+    if build_tools and fit in ("Preview", "Blocked"):
         raise ValueError(hint)
-    if fit == "Caution":
+    if build_tools and fit == "Caution":
         print(hint)
         if not sys.stdin.isatty() or input("Continue? [y/N] ").lower() != "y":
             return

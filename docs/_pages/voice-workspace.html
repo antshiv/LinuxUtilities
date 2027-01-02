@@ -5,48 +5,12 @@
 <p>I use this when I have several terminal panes open and want to talk to the agent in just one of them. Start with a microphone check. Once you can hear your own test recording, try a local transcript. Add the agent shortcuts and speech service when you want the round trip.</p>
 <h2>Copy a recent dictation</h2>
 <p>Press <strong>Start+B</strong> in AwesomeWM or run <code>linuxutilities transcripts</code>. Enter copies the newest saved note. Select another with ↑ ↓ or the number keys (0 selects the tenth). Page Up and Page Down scroll the full text. Enter or Ctrl+C copies and closes. Escape leaves the clipboard untouched. This reads completed transcripts in <code>~/VoiceNotes</code> without starting the microphone or sending anything.</p>
+<p>Ctrl+K or Ctrl+F searches saved text. Star a favorite, resize the panes or use Ctrl+plus and Ctrl+minus to adjust text. Play uses the original WAV when available. Single line previews what you will copy without editing the original. Refresh or reopen to pick up changes.</p>
+<p>The SQLite index includes transcript text, favorites and text size in <code>$XDG_DATA_HOME/linuxutilities/voice-history/index.sqlite3</code> (normally under <code>~/.local/share</code>). Audio stays in the note folder. Run <code>linuxutilities transcripts --refresh</code> to sync the index without opening the window.</p>
 <h2 id="quickstart">Install CKE Voice</h2>
-<p>For client-only setup, run <code>./install-voice</code>. Local builds below opt into CPU PyTorch. Prepared native ASR workers can run without this build step.</p>
-<p>On a Debian-based desktop with Git, sudo and PipeWire, run the following as your regular user. If you already have the repository, run <code>./install-voice --build-tools --desktop</code> inside it.</p>
-<pre><code>git clone --depth 1 https://github.com/antshiv/LinuxUtilities.git &amp;&amp; LinuxUtilities/install-voice --build-tools --desktop</code></pre>
-<p>Use X11 for this shortcut. Review the APT transaction for Terminator, Pavucontrol and CKE Voice. The installer downloads CKE and Whisper Base under your account, starts the local server and opens a practice note after the health check. Allow several minutes and several GB.</p>
-<p>Press Enter to speak and Enter again to finish. Recordings and text stay in <code>~/VoiceNotes</code>. Type COPY and press Enter to copy, then paste with Ctrl+Shift+V in your editor. Open Pavucontrol to choose the microphone.</p>
-<p>Keep the server terminal open. Super+V opens a new note in the focused Terminator window. If the key is taken, use <code>cke-voice note</code>. Ctrl+C in the server terminal stops the session. Run <code>cke-voice desktop</code> next time.</p>
-<ul>
-<li>To use an existing SSH speech host, run <code>./install-voice --client</code> and then <code>cke-voice connect studio</code>. This skips downloading the local model.</li>
-<li>To inspect dependencies first, use <code>./install-voice --check</code>. To build without installing, use <code>./install-voice --build-only</code>.</li>
-<li>Without Git, sign in to GitHub and open a successful <a href="https://github.com/antshiv/LinuxUtilities/actions/workflows/reader-checks.yml">trusted main branch build</a>. Download the <code>cke-voice-deb</code> artifact, unzip it and run <code>bash start.sh</code> in that directory. Run as a regular user. To include local Whisper conversion with CPU PyTorch, use <code>bash start.sh --build-tools</code>.</li>
-<li>Remove the application with <code>sudo apt remove cke-voice</code>. Per-user models and recordings remain in your home directory.</li>
-</ul>
-<h3>Manual setup without the package</h3>
-<p>On Debian or Ubuntu, install missing prerequisites for the standalone recorder and local CPU build. Use a desktop session with PipeWire and WirePlumber running.</p>
-<pre><code>sudo apt install git build-essential python3-venv python3-dbus python3-numpy pipewire-bin wireplumber pulseaudio-utils xclip
-git clone https://github.com/antshiv/LinuxUtilities.git &amp;&amp; cd LinuxUtilities &amp;&amp; ./voice</code></pre>
-<p>Already cloned? Run <code>./voice setup --build-tools</code> and then <code>./voice</code> in the repository. The first local setup downloads C-Kernel-Engine, builds a Python environment, downloads the Whisper Base checkpoint from Hugging Face, compiles the CPU runtime and checks a generated WAV. Conversion uses CPU PyTorch. Inference runs in CKE. Budget several GB and a few minutes for the first build. The tested platform is Linux x86-64 with Python 3.12. The default installation is <code>~/.local/share/linuxutilities/voice</code>. Set <code>VOICE_HOME</code> to choose another directory. A verified paired lab installation also works with the picker.</p>
-<p>For dictation without an agent, press Enter to record and Enter again to finish. Notes go to <code>~/VoiceNotes/</code>. The steps below cover manual setup and the optional Terminator workflow.</p>
-<h3>Choose a local speech model</h3>
-<pre><code>./install-voice --model parakeet --build-tools
-cke-voice models
-cke-voice setup --build-tools --model cohere-nano</code></pre>
-<p>Choose one model on first install. Add local builds with <code>setup --build-tools --model</code>. Only successful speech checks add entries to the local picker. Search for <code>/local</code> to keep recordings on this computer. The Ryzen entries still use their separate lab setup over SSH.</p>
-<ul>
-<li><code>whisper</code> is the default Whisper Base model.</li>
-<li><code>parakeet</code> uses <a href="https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3">NVIDIA Parakeet TDT v3</a> and checks full audio coverage.</li>
-<li><code>cohere</code> uses the checksum-verified <a href="https://huggingface.co/cstr/cohere-transcribe-03-2026-GGUF">community GGUF of original Cohere Transcribe</a>. It can take longer than the recording itself.</li>
-<li><code>cohere-nano</code> and <code>cohere-2</code> use CohereLabs <a href="https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano">Nano</a> and <a href="https://huggingface.co/CohereLabs/cohere-transcribe-2.0">2B</a>. This build checks for AVX-512 BF16 and needs CMake and libsleef3. It builds oneDNN v3.12 once, then generates each model's library. Allow several minutes for compilation.</li>
-</ul>
-<p>Review the upstream terms. Downloads and converted weights stay in the user's voice directory. Allow space for both copies and native builds. Restart the server after installing additional models so it can refresh its catalog.</p>
-<h3>Run both speech services</h3>
-<p>From a checkout, <code>./install-voice --model parakeet --build-tools --full</code> installs the Debian package and starts both services. The equivalent commands after package installation are shown below. Use an x86-64 machine with AVX2, FMA and Python 3.11–3.13 with venv support for this Kokoro build. Leave room for several GB of downloads and generated files. The server stays in the foreground. Ctrl+C stops both processes.</p>
-<pre><code># Terminal 1
-cke-voice serve --model parakeet --tts
-# Terminal 2
-cke-voice demo --output sample.wav
-cke-voice speak --text "Hello from the terminal."
-cke-voice connect
-cke-voice pane --model parakeet</code></pre>
-<p>The demo uses a fixed sentence, checks Kokoro's chunk hashes and sample coverage, converts the WAV to 16 kHz mono, and sends it through the same ASR client as dictation. It opens no microphone. The pane command targets Terminator on X11. Review the destination before sending. For compatible local agents, the reader waits for a request-matched summary before speaking. For ordinary dictation the transcript stays in your notes.</p>
-<p>The installer uses the <a href="https://github.com/C-Kernel-Engine/C-Kernel-Engine/pull/1600">CKE resident ASR catalog</a>. Older managed CKE checkouts without it get a fast-forward update. Kokoro uses the English af_heart voice from <a href="https://huggingface.co/hexgrad/Kokoro-82M">Kokoro 82M</a>. CKE verifies pinned weights and frontend files. Both services bind to loopback. The installer registers no background daemon.</p>
+<p>Use <code>./install-desktop --install</code> for LinuxUtilities or <code>./install-voice</code> for the voice client. When the distribution supplies a matching native Whisper release, setup verifies and installs it. Existing registered workers are preserved. Without a compatible release the client stays available for saved notes and remote speech.</p>
+<p>Open AI Engine Manager to see available local workers. Press Start+V for dictation. Start+B remembers your Focus or Studio view. Studio adds local key terms, recording details and TXT or JSON export. Space plays or pauses the selected recording when the list has focus.</p>
+<p>To browse without leaving the Control Center, open Voice History under Tools &amp; Automation. Click the waveform or drag the slider to seek. The player shows elapsed time and supports pause, resume, volume and playback speeds from 0.5× to 2×. Search and favorites use the same SQLite library. Refresh to see changes made in another window.</p>
 <h3>Run speech recognition on another computer</h3>
 <p>On the host with the CPU, install Git, build-essential, curl, libssl-dev, libsndfile1 and python3-venv. Add cmake and libsleef3 for Cohere 2. Clone the same repository and run <code>./voice serve</code>. It performs setup if needed. Leave it running on 127.0.0.1 port 8110. Use Ctrl+C to stop it. The server has no public authentication layer. Keep it on a trusted host.</p>
 <p>On the desktop, install the recording dependencies and OpenSSH client. Clone LinuxUtilities. Replace <code>studio</code> with your trusted SSH alias. The command checks CKE health through a temporary loopback tunnel before recording. Audio is sent while you speak. Use a trusted machine, even if you plan to cancel before sending text.</p>

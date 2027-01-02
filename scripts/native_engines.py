@@ -16,8 +16,9 @@ PORT = "18086"
 
 
 def command(*args):
+    launcher = [LAUNCHER, "asr"] if LAUNCHER.exists() else ["/bin/bash", Path(__file__).with_name("asr_worker.sh")]
     result = subprocess.run(
-        [LAUNCHER, "asr", *args], capture_output=True, text=True, errors="replace",
+        [*launcher, *args], capture_output=True, text=True, errors="replace",
         timeout=10 if args[0] in ("list", "status") else 300,
     )
     if result.returncode:
@@ -45,13 +46,17 @@ def describe(name, path):
         if (manifest["schema"] != "cke.native.worker.v1" or http["loopback"] is not True
                 or http["post"] != "/v1/audio/transcriptions"):
             raise ValueError
-        family = http["family"]
+        family = http.get("family")
+        if not family and manifest.get("circuit") == "whisper_audio_frontend":
+            family = "whisper"
+        if not family:
+            raise ValueError
         title = {
             "cohere_asr_v2": "Cohere 2", "tinyasr": "TinyASR Zipformer",
             "whisper": "Whisper", "parakeet": "Parakeet TDT",
         }.get(family, str(family).replace("_", " ").title())
         formats = ", ".join({"audio/mpeg": "MP3"}.get(t, t.removeprefix("audio/").upper())
-                            for t in http["input_types"])
+                            for t in http.get("input_types", [http.get("media", "audio/wav")]))
         languages = ", ".join(http.get("languages", []))
         detail = "  ·  ".join(filter(None, (formats, languages, http.get("native_backend", ""))))
         return Package(name, path, f"{title}  ·  {name}", detail[:120])
@@ -122,13 +127,18 @@ class Workers:
                     args = [operation, name]
                     if operation == "start":
                         args.append(PORT)
-                    command(*args)
-                    notice = {"start": "Started", "stop": "Stopped", "verify": "Verification passed"}[operation] + "  ·  " + name
-                except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                    if operation == "install":
+                        from worker_release import provision
+                        name_installed = provision(name)
+                    else:
+                        command(*args)
+                        name_installed = name
+                    notice = {"install": "Installed", "start": "Started", "stop": "Stopped", "verify": "Verification passed"}[operation] + "  ·  " + name_installed
+                except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
                     notice = f"{operation.title()} failed for {name}  ·  {exc}"
             try:
                 state = discover()
-            except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
                 self.GLib.idle_add(self.show, None, f"Refresh failed  ·  {exc}")
             else:
                 self.GLib.idle_add(self.show, state, notice)

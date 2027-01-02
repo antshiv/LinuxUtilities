@@ -333,7 +333,10 @@ def box(c, x, y, w, h, r):
 def asr_choices():
     import voice_native
     rows = [row for row in choices(True) if row[0] != "n"]
-    rows[1:1] = voice_native.selection()
+    if not whisper_available():
+        rows = [row for row in rows if row[0] not in ("", "b")]
+    pos = 1 if rows and rows[0][0] not in MODELS else 0
+    rows[pos:pos] = voice_native.selection()
     return rows
 
 
@@ -967,7 +970,12 @@ def main():
         target = None
         if args.mode == "overlay":
             if not whisper_available() and not any(key not in MODELS for key, _, _ in asr_choices()):
-                raise RuntimeError("Use Native ASR or run cke-voice setup --build-tools for local Whisper with PyTorch")
+                import native_engines
+                packages, active, _ = native_engines.discover()
+                if not active and any(p.name == "cke-whisper" and p.usable for p in packages):
+                    native_engines.command("start", "cke-whisper", native_engines.PORT)
+                else:
+                    raise RuntimeError("Open AI Engine Manager to start a compatible speech worker.")
             if args.from_center:
                 target = route_destination(args.from_center, args.active_window, args.route_uid)
             else:
