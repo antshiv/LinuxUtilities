@@ -62,6 +62,42 @@ class LabTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), b"changed")
             self.assertFalse(data.examples(kind))
 
+    def test_speech_approval_and_repeat_suggestions(self):
+        import wave
+        with patch.dict(os.environ, HOME=str(self.base)):
+            for i, replacement in enumerate(["Ryzen", "Ryzen", "Rising"]):
+                folder = self.base/"VoiceNotes"/f"studio-{i}"
+                folder.mkdir(parents=True)
+                note = folder/"transcript.txt"
+                note.write_text("Check Ryzen.")
+                (folder/"transcript.raw.txt").write_text("Check horizon.")
+                audio = folder/"recording.wav"
+                with wave.open(str(audio), "wb") as out:
+                    out.setparams((1, 2, 16000, 0, "NONE", ""))
+                    out.writeframes(bytes([i+1, 0])*16000)
+                review = data.speech_review(note)
+                self.assertEqual(review[0], "Check horizon.")
+                data.approve_speech(note, f"Check {replacement}.", review)
+                self.assertEqual(data.repeated_corrections(),
+                                 [(2, "horizon", "Ryzen")] if i == 1 else [])
+                self.assertFalse(data.vocabulary())
+                with self.assertRaises(ValueError):
+                    data.approve_speech(note, "Duplicate", review)
+            self.assertIn(note, data.recordings())
+            note.with_name("system.wav").touch()
+            self.assertNotIn(note, data.recordings())
+            with self.assertRaises(ValueError):
+                data.speech_review(note)
+            note.with_name("system.wav").unlink()
+            audio.write_bytes(audio.read_bytes() + b"x")
+            with self.assertRaises(ValueError):
+                data.approve_speech(note, "Changed", review)
+            audio.unlink()
+            audio.symlink_to(note)
+            self.assertFalse(data.speech_source(note))
+            self.assertFalse(data.corrections("same", "same extra"))
+            self.assertFalse(data.corrections("1234", "4567"))
+
     def test_intent_validation(self):
         for label, text in (
             ("window", "Window NUMBER seven!"),

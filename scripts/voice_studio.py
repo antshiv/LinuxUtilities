@@ -89,6 +89,7 @@ class Studio(Gtk.Window):
         self.set_position(Gtk.WindowPosition.CENTER)
         self.set_type_hint(Gdk.WindowTypeHint.DIALOG)
         self.set_border_width(18)
+        self.note = note
         self.session = self.previous = self.last_export = None
         self.busy = False
         self.ocr = ""
@@ -114,8 +115,10 @@ class Studio(Gtk.Window):
         rail.add(Gtk.Separator())
         rail.add(button("History   ·   Start+B", self.history))
         rail.add(button("Recovery", self.recover))
-        rail.add(button("Vocabulary", self.vocabulary))
+        rail.add(button("Review correction", self.correction))
+        rail.add(button("Sounds like", self.vocabulary))
         if (ROOT/"linuxutilities").exists():
+            rail.add(button("AI Lab", lambda: utilities("lab")))
             rail.add(button("AI Engines", lambda: utilities("engines")))
             rail.add(button("Break settings", lambda: utilities("breaks", "settings")))
         rail.pack_end(label("LOCAL   /   CKE", "meta"), False, False, 4)
@@ -320,7 +323,8 @@ class Studio(Gtk.Window):
             self.record.set_name("copy")
             self.clock.set_text("")
             self.preview.hide()
-            self.job("Transcribing · audio saved under VoiceNotes", recording.finish, self.append)
+            self.job("Transcribing · audio saved under VoiceNotes", recording.finish,
+                     lambda result: self.append(result, recording.path))
             return
         try:
             source = None
@@ -357,9 +361,10 @@ class Studio(Gtk.Window):
                 self.preview.set_text(self.session.live.line())
         return True
 
-    def append(self, result):
+    def append(self, result, path=None):
         text, failed = result
         existing = contents(self.view)
+        self.note = path/"transcript.txt" if path and not existing else None
         self.change(existing + ("\n\n" if existing else "") + text)
         if not existing:
             self.view.get_buffer().set_modified(False)
@@ -388,7 +393,8 @@ class Studio(Gtk.Window):
         if retry == 1:
             model = self.model_name()
             runtime = Path(GLib.get_user_runtime_dir())
-            self.job("Recovering audio", lambda: session.recover(runtime, path, model), self.append)
+            self.job("Recovering audio", lambda: session.recover(runtime, path, model),
+                     lambda result: self.append(result, path))
 
     def speak(self):
         text = contents(self.view)
@@ -505,33 +511,187 @@ class Studio(Gtk.Window):
             except OSError:
                 self.status.set_text("Export failed. Check disk space and permissions.")
 
+    def correction(self):
+        import ai_lab_data as lab
+        if self.session or self.busy:
+            self.status.set_text("Finish recording before reviewing corrections.")
+            return
+        try:
+            review = lab.speech_review(self.note)
+        except (OSError, ValueError) as error:
+            self.status.set_text(str(error))
+            return
+        original, _, frames = review
+        dialog = Gtk.Dialog(title="Review speech correction", transient_for=self, modal=True)
+        dialog.set_default_size(800, 490)
+        area = dialog.get_content_area()
+        area.set_border_width(18)
+        area.set_spacing(12)
+        area.add(label("Review speech correction", "hero"))
+        area.add(label("Check every spoken word. Leave out summaries, extra instructions and edits for style."))
+        columns = box()
+        area.pack_start(columns, True, True, 0)
+        corrected = editor()
+        for title, view, text in (("ORIGINAL ASR", editor(), original),
+                                  ("CHECKED TRANSCRIPT", corrected, contents(self.view))):
+            column = box(True)
+            columns.pack_start(column, True, True, 0)
+            column.add(label(title, "meta"))
+            view.set_editable(view is corrected)
+            view.get_buffer().set_text(text)
+            column.pack_start(scroll(view), True, True, 0)
+        actions = box()
+        area.add(actions)
+        status = label("Saving a local example leaves the speech model unchanged.")
+        status.set_line_wrap(True)
+        status.set_max_width_chars(80)
+        player = None
+
+        def play():
+            nonlocal player
+            if player and player.poll() is None:
+                player.terminate()
+                return
+            try:
+                player = sp.Popen(["pw-play", self.note.with_name("recording.wav")])
+            except OSError:
+                status.set_text("Replay requires pw-play.")
+
+        actions.add(button(f"Replay / stop   {frames/16000:.1f}s", play))
+        combo = Gtk.ComboBoxText()
+        actions.pack_start(combo, True, True, 0)
+        pairs = []
+
+        def add_rule():
+            if combo.get_active() < 0:
+                return
+            try:
+                lab.change_term(*pairs[combo.get_active()])
+                status.set_text("Word rule active for technical dictation. No audio copied.")
+            except (OSError, ValueError) as error:
+                status.set_text(str(error))
+
+        rule = button("Add to Sounds like", add_rule)
+        actions.add(rule)
+
+        def refresh(*_):
+            pairs[:] = lab.corrections(original, contents(corrected))
+            combo.remove_all()
+            for heard, wanted in pairs:
+                combo.append_text(f"{heard[:22]}  →  {wanted[:22]}")
+            if not pairs:
+                combo.append_text("No short substitutions")
+            combo.set_active(0)
+            rule.set_sensitive(bool(pairs))
+
+        corrected.get_buffer().connect("changed", refresh)
+        refresh()
+        consent = Gtk.CheckButton(label="I checked the transcript and approve a private copy of this audio and text in AI Lab.")
+        area.add(consent)
+        area.add(status)
+        dialog.add_button("Close", 0)
+        dialog.add_button("Apply text only", 1)
+        save = dialog.add_button("Save example", 2)
+        save.set_sensitive(False)
+        consent.connect("toggled", lambda c: save.set_sensitive(c.get_active()))
+        corrected.get_buffer().connect("changed", lambda *_: consent.set_active(False))
+        dialog.show_all()
+        try:
+            while True:
+                result = dialog.run()
+                if result not in (1, 2):
+                    break
+                text = contents(corrected)
+                if result == 2:
+                    if not consent.get_active():
+                        continue
+                    try:
+                        lab.approve_speech(self.note, text, review)
+                    except (OSError, ValueError) as error:
+                        status.set_text(str(error))
+                        continue
+                    self.status.set_text("Example saved locally. Manage it in AI Lab → Library. ASR weights unchanged.")
+                else:
+                    self.status.set_text("Applied to editor only. Save a copy to keep this revision.")
+                self.change(text)
+                break
+        finally:
+            if player and player.poll() is None:
+                player.terminate()
+            dialog.destroy()
+
     def vocabulary(self):
         import ai_lab_data as lab
-        dialog = Gtk.Dialog(title="Personal vocabulary", transient_for=self)
-        dialog.set_default_size(520, 400)
+        dialog = Gtk.Dialog(title="Sounds like · Personal vocabulary", transient_for=self)
+        dialog.set_default_size(570, 470)
         area = dialog.get_content_area()
         area.set_border_width(16)
         area.set_spacing(10)
-        rules = editor()
-        rules.set_editable(False)
-        area.pack_start(scroll(rules), True, True, 0)
-        heard, wanted = Gtk.Entry(placeholder_text="Spoken phrase"), Gtk.Entry(placeholder_text="Preferred spelling")
-        area.add(heard)
-        area.add(wanted)
-        status = label("Applies to technical dictation.")
+        area.add(label("Sounds like", "hero"))
+        area.add(label("Enter the words ASR typed. Use a specific phrase to avoid unwanted changes."))
+        heard = Gtk.Entry(placeholder_text="sea kernel engine", max_length=96)
+        wanted = Gtk.Entry(placeholder_text="C-Kernel-Engine", max_length=96)
+        inputs = box()
+        area.add(inputs)
+        for title, field in (("Sounds like", heard), ("Write as", wanted)):
+            column = box(True, 5)
+            column.add(label(title, "meta"))
+            column.add(field)
+            inputs.pack_start(column, True, True, 0)
+        rules = Gtk.ComboBoxText()
+        area.add(label("Active word rules   ·   select to inspect or remove", "meta"))
+        area.add(rules)
+        active = []
+        def inspect(combo):
+            if combo.get_active() >= 0:
+                source, target = active[combo.get_active()]
+                heard.set_text(source)
+                wanted.set_text(target)
+        rules.connect("changed", inspect)
+        suggestions = Gtk.ComboBoxText()
+        area.add(label("Repeated corrections   ·   review before adding", "meta"))
+        area.add(suggestions)
+        options = []
+        def fill(combo):
+            if options and combo.get_active() >= 0:
+                _, source, target = options[combo.get_active()]
+                heard.set_text(source)
+                wanted.set_text(target)
+        suggestions.connect("changed", fill)
+        status = label("Applies to technical dictation. Model weights stay unchanged.")
         area.add(status)
         def update(action=None):
             try:
-                if action:
-                    lab.change_term(heard.get_text(), wanted.get_text() if action == 1 else None)
-                    status.set_text("Vocabulary saved.")
-                rules.get_buffer().set_text("\n".join(f"{a}   →   {b}" for a,b in lab.vocabulary().items()))
+                if action == 2:
+                    if rules.get_active() < 0:
+                        raise ValueError("Select an active rule to remove.")
+                    lab.change_term(active[rules.get_active()][0])
+                    status.set_text("Selected rule removed.")
+                elif action == 1:
+                    lab.change_term(heard.get_text(), wanted.get_text())
+                    status.set_text("Word rule active for future technical dictation.")
+                rules.remove_all()
+                active[:] = sorted(lab.vocabulary().items())
+                for source, target in active:
+                    rules.append_text(f"{source[:32]}   →   {target[:32]}")
+                rules.set_sensitive(bool(active))
+                rules.set_tooltip_text(f"{len(active)} active rules")
+                suggestions.remove_all()
+                options[:] = lab.repeated_corrections()
+                for count, source, target in options:
+                    suggestions.append_text(f"{count} clips   ·   {source} → {target}")
+                suggestions.set_sensitive(bool(options))
+                if not options:
+                    suggestions.append_text("No repeated substitutions yet")
+                    suggestions.set_active(0)
+                if options:
+                    status.set_text(f"{len(options)} suggestions from approved recordings. Choose one to review.")
             except (ValueError, OSError) as e:
                 status.set_text(str(e))
         update()
         dialog.add_button("Close", 0)
-        dialog.add_button("Remove", 2)
-        dialog.add_button("Add", 1)
+        dialog.add_button("Remove selected", 2)
+        dialog.add_button("Add rule", 1)
         dialog.show_all()
         while (action := dialog.run()) in (1, 2):
             update(action)

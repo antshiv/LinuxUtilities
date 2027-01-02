@@ -120,3 +120,21 @@ Portable installs can use the editor without speech models. Recording requires
 PulseAudio utilities (parec and pactl), a compatible audio server and a prepared
 local model. Replay uses pw-play. Clipboard copy uses xclip or wl-copy. Install
 Tesseract for optional local OCR. Configure models separately in AI Engines.
+
+### Review a recognition error
+
+Press **Super+B**, select a completed microphone dictation, then choose **Edit in
+Studio → Review correction**. Replay the clip and compare the original ASR text
+with what was actually spoken. The dialog offers three independent actions.
+
+- **Apply text only** changes the editor. Use **Save copy** to keep a revision.
+- **Add to Sounds like** activates the selected replacement for technical dictation.
+  No audio is copied. Manage rules in **Sounds like**. For example, enter “sea kernel engine” under **Sounds like** and “C-Kernel-Engine” under **Write as**.
+- **Save example** requires explicit approval. It copies the audio and checked
+  transcript into the private AI Lab library. Remove it from **AI Lab → Library**.
+  The original recording in VoiceNotes remains separate.
+
+The Sounds like panel suggests consistent substitutions seen in at least two
+distinct approved audio files. Review each suggestion before adding it. No
+background monitoring of other applications is involved. None of these actions
+updates acoustic weights. The AI Lab command trainer trains command classification.

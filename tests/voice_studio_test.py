@@ -110,6 +110,46 @@ with patch("voice_studio.voice_history.copy_text") as copy, patch.object(Gtk.Dia
 c.undo()
 assert not c.shapes
 w.switch("transform")
+import wave
+from pathlib import Path
+import ai_lab_data as lab
+folder = Path.home()/"VoiceNotes"/"studio-test"
+folder.mkdir(parents=True)
+w.note = folder/"transcript.txt"
+w.note.write_text("Check horizon")
+with wave.open(str(folder/"recording.wav"), "wb") as out:
+    out.setparams((1, 2, 16000, 0, "NONE", ""))
+    out.writeframes(bytes([2, 0])*16000)
+w.change("Check Ryzen")
+def approve():
+    dialog = next(win for win in Gtk.Window.list_toplevels() if isinstance(win,Gtk.Dialog) and win.get_visible())
+    assert not dialog.get_widget_for_response(2).get_sensitive()
+    consent = next(x for x in dialog.get_content_area().get_children() if isinstance(x,Gtk.CheckButton))
+    consent.set_active(True)
+    dialog.response(2)
+    return False
+GLib.idle_add(approve)
+w.correction()
+assert lab.examples("dictation")[0]["text"] == "Check Ryzen"
+assert not lab.vocabulary()
+def add_rule():
+    dialog = next(win for win in Gtk.Window.list_toplevels() if isinstance(win,Gtk.Dialog) and win.get_visible())
+    def fields(widget):
+        if isinstance(widget, Gtk.Entry):
+            yield widget
+        elif isinstance(widget, Gtk.Container):
+            for child in widget.get_children():
+                yield from fields(child)
+    heard, wanted = list(fields(dialog.get_content_area()))
+    heard.set_text("sea kernel engine")
+    wanted.set_text("C-Kernel-Engine")
+    dialog.response(1)
+    GLib.idle_add(lambda: dialog.response(0))
+    return False
+GLib.idle_add(add_rule)
+w.vocabulary()
+assert lab.vocabulary() == {"sea kernel engine": "C-Kernel-Engine"}
+assert len(lab.examples("dictation")) == 1
 w.transform()
 w.undo()
 w.destroy()

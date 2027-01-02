@@ -80,15 +80,23 @@ def change_term(heard, wanted=None):
 
 
 def recordings():
-    paths = (Path.home() / "VoiceNotes").glob("overlay_*/transcript.txt")
+    paths = (Path.home() / "VoiceNotes").glob("*/transcript.txt")
     return sorted(
-        (p for p in paths if (p.parent / "recording.wav").is_file()),
+        (p for p in paths if speech_source(p)),
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )
 
 
-def approve(kind, source, original, text, metadata=None):
+def stream_digest(stream):
+    # Standalone voice packages also support Python 3.10.
+    digest = hashlib.sha256()
+    for block in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(block)
+    return digest.hexdigest()
+
+
+def approve(kind, source, original, text, metadata=None, *, expected_digest=None):
     text = text.strip()
     if kind not in KINDS or not text:
         raise ValueError("Add the checked text before approving.")
@@ -112,7 +120,9 @@ def approve(kind, source, original, text, metadata=None):
         if ext not in ((".jpg", ".jpeg", ".png") if kind == "ocr" else (".wav",)):
             raise ValueError("Unsupported sample format.")
         with source.open("rb") as f:
-            digest = hashlib.file_digest(f, "sha256").hexdigest()
+            digest = stream_digest(f)
+    if expected_digest and expected_digest != digest:
+        raise ValueError("Recording changed during review.")
     key = kind + "-" + digest
     path = ROOT / (key + ".json")
     with locked(ROOT / "examples"):
@@ -126,7 +136,7 @@ def approve(kind, source, original, text, metadata=None):
                 shutil.copyfile(source, copy)
                 copy.chmod(0o600)
                 with copy.open("rb") as f:
-                    if hashlib.file_digest(f, "sha256").hexdigest() != digest:
+                    if stream_digest(f) != digest:
                         raise ValueError("Source changed. Please review it again.")
                 copy.replace(ROOT / (key + ext))
         write_json(
@@ -230,3 +240,115 @@ def changed_spans(before, after):
         for op, i, j, k, l in matches.get_opcodes()
         if op != "equal"
     ]
+
+
+def speech_source(note):
+    """Only single-source, finalized microphone notes can teach the recognizer."""
+    if not note or note.name != "transcript.txt":
+        return False
+    folder = note.parent
+    audio = folder / "recording.wav"
+    if (folder.parent != Path.home() / "VoiceNotes" or folder.is_symlink()
+            or not folder.name.startswith(("overlay_", "studio-"))
+            or any(os.path.lexists(folder / name) for name in ("system.wav", ".pending"))
+            or any(p.is_symlink() or not p.is_file() for p in (note, audio))):
+        return False
+    capture = folder / "capture.json"
+    if capture.is_symlink():
+        return False
+    if capture.exists():
+        try:
+            if len(json.loads(capture.read_text())["sources"]) != 1:
+                return False
+        except (OSError, ValueError, TypeError, KeyError):
+            return False
+    return True
+
+
+def speech_review(note):
+    import wave
+    if not speech_source(note):
+        raise ValueError("Choose one completed microphone dictation from Start+B.")
+    audio = note.with_name("recording.wav")
+    raw = note.with_name("transcript.raw.txt")
+    if raw.is_symlink():
+        raise ValueError("Invalid source transcript.")
+    original = (raw if raw.exists() else note).read_text().strip()
+    with audio.open("rb") as stream:
+        digest = stream_digest(stream)
+        stream.seek(0)
+        try:
+            with wave.open(stream) as wav:
+                if (wav.getnchannels(), wav.getframerate(), wav.getsampwidth()) != (1, 16000, 2):
+                    raise ValueError("Expected mono PCM16 at 16 kHz.")
+                frames = wav.getnframes()
+                if not frames or wav.getparams().comptype != "NONE":
+                    raise ValueError("Empty or unsupported recording.")
+                wav.setpos(frames-1)
+                if len(wav.readframes(1)) != 2:
+                    raise ValueError("Incomplete recording.")
+        except (wave.Error, EOFError) as error:
+            raise ValueError("Invalid WAV recording.") from error
+    if not original:
+        raise ValueError("Missing original transcript.")
+    return original, digest, frames
+
+
+def approve_speech(note, checked, review):
+    if speech_review(note) != review:
+        raise ValueError("The source changed. Review this clip again.")
+    original, digest, frames = review
+    metadata = {"sample_rate": 16000, "frames": frames, "source": "voice-studio"}
+    for filename in ("asr.json", "capture.json", "recording.json"):
+        report = note.with_name(filename)
+        if report.is_symlink() or not report.is_file() or report.stat().st_size > 1048576:
+            continue
+        try:
+            info = json.loads(report.read_text())
+            if not isinstance(info, dict):
+                continue
+            model = info.get("model")
+            revision = info.get("native_manifest_sha256", info.get("engine_revision"))
+            if isinstance(model, str) and re.fullmatch(r"[\w .·+-]{1,96}", model):
+                metadata["model"] = model
+            if isinstance(revision, str) and re.fullmatch("[0-9a-f]{40}|[0-9a-f]{64}", revision):
+                metadata["revision"] = revision
+        except (OSError, ValueError):
+            continue
+    return approve("dictation", note.with_name("recording.wav"), original, checked,
+                   metadata, expected_digest=digest)
+
+
+def corrections(before, after):
+    """Only short lexical substitutions, never insertions or whole sentences."""
+    if max(len(before), len(after)) > 12000:
+        return []
+    pairs = []
+    for left, right in changed_spans(before, after):
+        if not left or not right:
+            continue
+        a, b = before[slice(*left)], after[slice(*right)]
+        if not all(len(x.split()) <= 3 and re.fullmatch(r"[\w][\w +'-]{0,47}", x)
+                   and any(c.isalpha() for c in x) for x in (a, b)):
+            continue
+        if (a, b) not in pairs:
+            pairs.append((a, b))
+    return pairs
+
+
+def repeated_corrections():
+    """Each approved audio hash contributes one vote per substitution."""
+    votes = {}
+    known = {word.lower() for word in vocabulary()}
+    for row in examples("dictation"):
+        for heard, wanted in corrections(row["original"], row["text"]):
+            word = heard.lower()
+            if word not in known:
+                votes.setdefault(word, {}).setdefault(wanted, set()).add(row["id"])
+    suggestions = []
+    for heard, choices in votes.items():
+        if len(choices) == 1:
+            wanted, clips = next(iter(choices.items()))
+            if len(clips) >= 2:
+                suggestions.append((len(clips), heard, wanted))
+    return sorted(suggestions, reverse=True)
