@@ -270,6 +270,8 @@ class Center(Gtk.Application):
         self.output = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.CHAR,
                                    left_margin=10, right_margin=10, top_margin=10)
         scroll(side, self.output)
+        self.access_notice = add(body, label("", "dim"))
+        self.access_notice.set_no_show_all(True)
         self.info = add(body, label("Select a pane   ·   Start+V or Ctrl+V to dictate   ·   Double-click to inspect   ·   Start+C to return", "dim"))
         self.size.connect("changed", self.resize_text)
         self.size.set_active(SIZES.index(read_size()))
@@ -393,7 +395,10 @@ class Center(Gtk.Application):
                 if live.awesome('return _G.lu_visit and "yes" or "no"') == "yes":
                     return True
                 self.restore()
-            self.rows = live.snapshot(self.win.get_window().get_xid())
+            warnings = []
+            self.rows = live.snapshot(self.win.get_window().get_xid(), warnings=warnings)
+            self.access_notice.set_text(warnings[0] if warnings else "")
+            self.access_notice.set_visible(bool(warnings))
             signature = [tuple(r.get(k) for k in ("workspace","screen","xid","tab","number","uid",
                                                    "status","pid","allowed","exit","title")) for r in self.rows]
             if signature != self.signature:

@@ -1,6 +1,8 @@
 """Live Awesome tags and Terminator panes. Never derive command targets from titles."""
 from collections import Counter
 import json
+import os
+import socket
 import re
 import time
 import subprocess
@@ -62,6 +64,29 @@ def terminals(node, tab=1, book=None):
             yield from terminals(child, tab, book)
 
 
+def accessibility_ready(bus):
+    """libatspi can abort the process on first use if its socket disappeared."""
+    try:
+        address = os.environ.get("AT_SPI_BUS_ADDRESS") or str(
+            bus.get_object("org.a11y.Bus", "/org/a11y/bus", introspect=False)
+            .GetAddress(dbus_interface="org.a11y.Bus", timeout=1))
+        if not address:
+            return False
+        # Leave other transports to libatspi.
+        if not address.startswith(("unix:path=", "unix:abstract=")):
+            return True
+        from urllib.parse import unquote
+        path = unquote(address.split("=", 1)[1].split(",")[0])
+        if address.startswith("unix:abstract="):
+            path = "\0" + path
+        with socket.socket(socket.AF_UNIX) as probe:
+            probe.settimeout(0.15)
+            probe.connect(path)
+        return True
+    except (OSError, dbus.DBusException, ValueError):
+        return False
+
+
 def legacy(wins, covered):
     # Older processes have no bridge. Match only a unique PID + exact X11 title.
     for app in children(Atspi.get_desktop(0)):
@@ -84,7 +109,7 @@ def legacy(wins, covered):
                            title=node.get_name() or name, allowed=False)
 
 
-def snapshot(exclude=None):
+def snapshot(exclude=None, warnings=None):
     wins = windows()
     wins.pop(exclude, None)
     rows = []
@@ -102,11 +127,15 @@ def snapshot(exclude=None):
             if win and name == f"{IFACE}.p{win['owner']}":
                 rows.append({**win, **pane, "api":api})
     covered = {row["xid"] for row in rows}
-    try:
-        rows.extend(legacy(wins, covered))
-    except GLib.Error:
-        if not rows:
-            raise
+    if wins.keys() - covered:
+        ready = accessibility_ready(bus)
+        if ready:
+            try:
+                rows.extend(legacy(wins, covered))
+            except GLib.Error:
+                ready = False
+        if not ready and warnings is not None:
+            warnings.append("Accessibility service unavailable. Older terminals appear as windows. Retrying…")
     for win in wins.values():
         if not any(p["xid"] == win["xid"] for p in rows):
             rows.append(dict(win, uid=str(win["xid"]), tab=0, number=0, status="Window",

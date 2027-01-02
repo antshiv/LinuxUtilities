@@ -1,5 +1,6 @@
 /* Awesome Workday profile. Changes stay in memory until Save layout. */
 #pragma once
+#include "desk_scene.h"
 
 typedef struct {
     guint kind;
@@ -12,7 +13,9 @@ typedef struct {
 typedef struct {
     DeskTag tags[9];
     guint current;
-    gboolean syncing, dirty, busy;
+    gboolean syncing, dirty, busy, polling;
+    GtkWidget *screens, *quad;
+    char *screen_key;
     char *script, *revision;
     GtkWidget *page, *form, *login, *tabs[9], *summary[9], *app, *swap, *shape, *layout, *preview, *edit, *name,
         *target, *kind, *add, *remove, *earlier, *later, *status, *save, *open, *message, *discard;
@@ -36,6 +39,7 @@ static void desk_free(gpointer data) {
     DeskEditor *d = data;
     desk_clear(d);
     g_free(d->revision);
+    g_free(d->screen_key);
     g_free(d->script);
     g_free(d);
 }
@@ -70,6 +74,58 @@ static char *desk_io(DeskEditor *d, const char *action, const char *input) {
 }
 
 static void desk_render(DeskEditor *d);
+/* Local widget references only. Never interpret clipboard text as a launch target. */
+static gboolean desk_drop(GtkDropTarget *drop, const GValue *value, double x, double y, DeskEditor *d) {
+    (void)x;
+    (void)y;
+    GtkWidget *from = g_value_get_object(value);
+    GtkWidget *to = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(drop));
+    if (!from || from == to || !gtk_widget_is_ancestor(from, d->form) ||
+        gtk_widget_has_css_class(from, "desk-tab") != gtk_widget_has_css_class(to, "desk-tab"))
+        return FALSE;
+    if (gtk_widget_has_css_class(to, "desk-tab")) {
+        guint a = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(from), "tag"));
+        guint b = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(to), "tag"));
+        DeskTag tmp = d->tags[a];
+        d->tags[a] = d->tags[b];
+        d->tags[b] = tmp;
+        d->current = b;
+    } else {
+        if (!gtk_widget_has_css_class(from, "desk-pane"))
+            return FALSE;
+        DeskTag *t = &d->tags[d->current];
+        guint a = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(from), "index"));
+        guint b = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(to), "index"));
+        if (a >= t->count || b >= t->count)
+            return FALSE;
+        DeskPane tmp = t->panes[a];
+        t->panes[a] = t->panes[b];
+        t->panes[b] = tmp;
+        t->selected = b;
+    }
+    desk_render(d);
+    desk_changed(d);
+    return TRUE;
+}
+
+static GdkContentProvider *desk_drag(GtkDragSource *source, double x, double y, gpointer data) {
+    (void)x;
+    (void)y;
+    (void)data;
+    return gdk_content_provider_new_typed(GTK_TYPE_BUTTON,
+                                          gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(source)));
+}
+
+static void desk_draggable(GtkWidget *widget, DeskEditor *d) {
+    GtkDragSource *src = gtk_drag_source_new();
+    gtk_drag_source_set_actions(src, GDK_ACTION_MOVE);
+    g_signal_connect(src, "prepare", G_CALLBACK(desk_drag), NULL);
+    gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(src));
+    GtkDropTarget *drop = gtk_drop_target_new(GTK_TYPE_BUTTON, GDK_ACTION_MOVE);
+    g_signal_connect(drop, "drop", G_CALLBACK(desk_drop), d);
+    gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(drop));
+}
+
 static void desk_pick(GtkButton *b, DeskEditor *d) {
     d->tags[d->current].selected = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(b), "index"));
     desk_render(d);
@@ -117,6 +173,7 @@ static void desk_preview(DeskEditor *d) {
                 gtk_widget_add_css_class(btn, "desk-active");
             g_object_set_data(G_OBJECT(btn), "index", GUINT_TO_POINTER(j));
             g_signal_connect(btn, "clicked", G_CALLBACK(desk_pick), d);
+            desk_draggable(btn,d);
             gtk_box_append(GTK_BOX(section), btn);
         }
     }
@@ -137,7 +194,8 @@ static void desk_render(DeskEditor *d) {
         else
             gtk_widget_remove_css_class(d->tabs[i], "desk-active");
     }
-    g_autofree char *header = g_strdup_printf("Workspace %u    /    Start + %u", d->current + 1, d->current + 1);
+    g_autofree char *header = g_strdup_printf("Workspace %u", d->current + 1);
+    gtk_widget_set_sensitive(d->quad, t->count <= 4 && (t->count < 4 || t->shape != 0));
     gtk_label_set_text(GTK_LABEL(d->message), header);
     gtk_drop_down_set_selected(GTK_DROP_DOWN(d->app), t->app);
     gtk_drop_down_set_selected(GTK_DROP_DOWN(d->shape), t->shape);
@@ -193,7 +251,12 @@ static void desk_select(GtkButton *button, DeskEditor *d) {
 static void desk_adjust(GtkButton *button, DeskEditor *d) {
     DeskTag *t = &d->tags[d->current];
     guint i = t->selected;
-    if (GTK_WIDGET(button) == d->add && t->count < 9)
+    if (GTK_WIDGET(button) == d->quad) {
+        if (t->count > 4 || t->app != 1) return;
+        while (t->count < 4) desk_add(d);
+        t->selected = i;
+        t->shape = 0;
+    } else if (GTK_WIDGET(button) == d->add && t->count < 9)
         desk_add(d);
     else if (GTK_WIDGET(button) == d->remove && t->count > 1) {
         g_free(t->panes[i].name);
@@ -306,7 +369,7 @@ static void desk_load(DeskEditor *d, gboolean previous) {
     d->dirty = previous;
     desk_render(d);
     desk_status(d, previous ? "Previewing the previous layout. Save to restore it."
-                            : "Choose a workspace, then click a pane to edit it.");
+                            : "Select a pane to edit it. Drag panes or workspaces to swap their positions.");
 }
 
 static void desk_map(GtkWidget *page, DeskEditor *d) {
@@ -412,31 +475,155 @@ static gboolean desk_pending(GtkWindow *window) {
     return TRUE;
 }
 
+static void desk_displays(GtkButton *b, gpointer unused) {
+    (void)unused;
+    GtkWidget *book = gtk_widget_get_ancestor(GTK_WIDGET(b), GTK_TYPE_NOTEBOOK);
+    if (!book)
+        return;
+    int index = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(book), "displays"));
+    if (index)
+        gtk_notebook_set_current_page(GTK_NOTEBOOK(book), index - 1);
+}
+
+static void desk_screens(DeskEditor *d, const char *live) {
+    GListModel *list = gdk_display_get_monitors(gtk_widget_get_display(d->page));
+    guint n = g_list_model_get_n_items(list);
+    g_autoptr(GString) key = g_string_new(live);
+    for (guint i = 0; i < n; ++i) {
+        g_autoptr(GdkMonitor) mon = g_list_model_get_item(list, i);
+        GdkRectangle r;
+        gdk_monitor_get_geometry(mon, &r);
+        g_string_append_printf(key, "/%s:%d,%d,%d,%d",
+                               gdk_monitor_get_connector(mon) ? gdk_monitor_get_connector(mon) : "", r.x, r.y, r.width,
+                               r.height);
+    }
+    if (!g_strcmp0(d->screen_key, key->str))
+        return;
+    g_free(d->screen_key);
+    d->screen_key = g_strdup(key->str);
+    while (gtk_widget_get_first_child(d->screens))
+        gtk_box_remove(GTK_BOX(d->screens), gtk_widget_get_first_child(d->screens));
+    for (guint i = 0; i < n; ++i) {
+        g_autoptr(GdkMonitor) mon = g_list_model_get_item(list, i);
+        GdkRectangle r;
+        gdk_monitor_get_geometry(mon, &r);
+        const char *port = gdk_monitor_get_connector(mon);
+        g_autofree char *find = g_strdup_printf("[%d,%d:", r.x, r.y);
+        const char *row = live ? strstr(live, find) : NULL;
+        int primary = 0, tag = 0, windows = 0;
+        gboolean ok = row && sscanf(row + strlen(find), "%d,%d,%d]", &primary, &tag, &windows) == 3;
+        g_autofree char *desc = g_strdup_printf("%s  ·  %d × %d", port ? port : "Display", r.width, r.height);
+        g_autofree char *state =
+            ok ? g_strdup_printf("%sW%d active  ·  %d window%s", primary ? "Startup display  ·  " : "", tag, windows,
+                                 windows == 1 ? "" : "s")
+               : g_strdup("Display settings  ↗");
+        GtkWidget *card = gtk_button_new(), *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+        gtk_widget_add_css_class(card, primary ? "desk-primary" : "desk-screen");
+        gtk_box_append(GTK_BOX(box), gtk_image_new_from_icon_name("video-display-symbolic"));
+        GtkWidget *label = settings_label(desc, "utility-title"), *detail = settings_label(state, "utility-subtitle");
+        gtk_label_set_ellipsize(GTK_LABEL(detail), PANGO_ELLIPSIZE_END);
+        gtk_widget_set_hexpand(detail, TRUE);
+        GtkWidget *text = gtk_box_new(n > 1 ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL, n > 1 ? 3 : 12);
+        gtk_box_append(GTK_BOX(text), label);
+        gtk_box_append(GTK_BOX(text), detail);
+        gtk_box_append(GTK_BOX(box), text);
+        gtk_button_set_child(GTK_BUTTON(card), box);
+        gtk_widget_set_tooltip_text(card,
+                                    "Open Displays to arrange monitors. Startup windows use the primary display.");
+        gtk_widget_set_hexpand(card, TRUE);
+        g_signal_connect(card, "clicked", G_CALLBACK(desk_displays), NULL);
+        gtk_box_append(GTK_BOX(d->screens), card);
+    }
+}
+
+static void desk_activity_done(GObject *obj, GAsyncResult *res, gpointer data) {
+    DeskEditor *d = data;
+    g_autofree char *result = NULL;
+    gboolean ok = g_subprocess_communicate_utf8_finish(G_SUBPROCESS(obj), res, &result, NULL, NULL) &&
+                  g_subprocess_get_successful(G_SUBPROCESS(obj));
+    d->polling = FALSE;
+    if (gtk_widget_get_mapped(d->page))
+        desk_screens(d, ok ? result : NULL);
+    g_object_unref(d->page);
+}
+
+static gboolean desk_activity(gpointer data) {
+    DeskEditor *d = data;
+    if (d->polling)
+        return G_SOURCE_CONTINUE;
+    const char *lua =
+        "local rows={} for s in screen do local g=s.geometry "
+        "table.insert(rows,'['..g.x..','..g.y..':'..(s==(screen.primary or screen[1]) and 1 or 0)..','.."
+        "(s.selected_tag and s.selected_tag.index or 0)..','..(s.selected_tag and #s.selected_tag:clients() or 0)..']') end return table.concat(rows)";
+    g_autoptr(GSubprocess) proc = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE,
+                                                   NULL, "timeout", "2", "awesome-client", lua, NULL);
+    if (!proc)
+        desk_screens(d, NULL);
+    else {
+        d->polling = TRUE;
+        g_object_ref(d->page);
+        g_subprocess_communicate_utf8_async(proc, NULL, NULL, desk_activity_done, d);
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static void desk_live_finished(GObject *obj, GAsyncResult *result, gpointer data) {
+    g_autoptr(GtkWidget) page = data;
+    g_autoptr(GError) error = NULL;
+    if (!g_subprocess_wait_check_finish(G_SUBPROCESS(obj), result, &error) && gtk_widget_get_root(page)) {
+        DeskEditor *d = g_object_get_data(G_OBJECT(page), "editor");
+        g_autofree char *message = g_strdup_printf("Command Center could not open. %s", error->message);
+        desk_status(d, message);
+    }
+}
+
 static void desk_live(GtkButton *button, DeskEditor *d) {
     (void)button;
     g_autofree char *dir = g_path_get_dirname(d->script);
     g_autofree char *script = g_build_filename(dir, "workspace_center.py", NULL);
     g_autoptr(GError) error = NULL;
-    g_autoptr(GSubprocess) proc = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error,
-                                                   "/usr/bin/python3", script, NULL);
-    if (!proc) desk_status(d, error->message);
-    else gtk_window_minimize(GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(button))));
+    g_autoptr(GSubprocess) proc = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error, "/usr/bin/python3", script, NULL);
+    if (!proc)
+        desk_status(d, error->message);
+    else
+        g_subprocess_wait_check_async(proc, NULL, desk_live_finished, g_object_ref(d->page));
 }
 
 static GtkWidget *desk_page(Gtk4State *app) {
     DeskEditor *d = g_new0(DeskEditor, 1);
     d->script = g_build_filename(app->launch_dir, "scripts", "workday.py", NULL);
-    d->page = settings_page("Awesome Layout");
+    d->page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    GtkWidget *hero = gtk_overlay_new();
+    gtk_widget_set_overflow(hero, GTK_OVERFLOW_HIDDEN);
+    GtkWidget *scene = gtk_drawing_area_new();
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(scene), desk_panorama, NULL, NULL);
+    gtk_overlay_set_child(GTK_OVERLAY(hero), scene);
+    GtkWidget *live = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+    gtk_widget_set_margin_start(live, 20);
+    gtk_widget_set_margin_end(live, 20);
+    gtk_widget_set_margin_top(live, 16);
+    gtk_widget_set_margin_bottom(live, 16);
+    gtk_overlay_add_overlay(GTK_OVERLAY(hero), live);
+    gtk_overlay_set_measure_overlay(GTK_OVERLAY(hero), live, TRUE);
+    gtk_box_append(GTK_BOX(d->page), hero);
+    GtkWidget *titles = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
+    gtk_box_append(GTK_BOX(titles), settings_label("Awesome Layout", "desk-title"));
+    gtk_box_append(GTK_BOX(titles), settings_label("Workspace designer   /   Startup settings", "desk-caption"));
+    gtk_box_append(GTK_BOX(live), titles);
     gtk_widget_add_css_class(d->page, "desk-editor");
     g_object_set_data_full(G_OBJECT(d->page), "editor", d, desk_free);
     g_object_set_data(G_OBJECT(app->window), "desk-editor", d);
-    GtkWidget *live = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-    gtk_box_append(GTK_BOX(d->page), live);
-    GtkWidget *launch = desk_button(live, "Workspace Command Center  ↗", G_CALLBACK(desk_live), d);
+    GtkWidget *launch = desk_button(live, "Command Center   ↗   Start+C", G_CALLBACK(desk_live), d);
+    gtk_widget_set_valign(launch, GTK_ALIGN_CENTER);
     gtk_widget_add_css_class(launch, "suggested-action");
-    GtkWidget *hint = settings_label("Inspect live windows, tabs and panes. Start+C returns from fullscreen.", "device-hint");
-    gtk_label_set_wrap(GTK_LABEL(hint), TRUE);
-    gtk_box_append(GTK_BOX(live), hint);
+    gtk_widget_set_tooltip_text(launch, "Inspect live windows, tabs and panes. Start+C returns from fullscreen.");
+    GtkWidget *expander = gtk_expander_new("Connected displays");
+    gtk_expander_set_expanded(GTK_EXPANDER(expander), TRUE);
+    d->screens = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_margin_top(d->screens, 6);
+    gtk_expander_set_child(GTK_EXPANDER(expander), d->screens);
+    gtk_box_append(GTK_BOX(d->page), expander);
+    page_timer(d->page, 5, desk_activity, d);
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 9);
     gtk_box_append(GTK_BOX(d->page), bar);
     d->login = gtk_switch_new();
@@ -466,7 +653,8 @@ static GtkWidget *desk_page(Gtk4State *app) {
     gtk_box_append(GTK_BOX(d->page), d->form);
     gtk_widget_set_sensitive(d->form, FALSE);
     GtkWidget *rail = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    gtk_widget_set_size_request(rail, 246, -1);
+    gtk_widget_set_size_request(rail, 220, -1);
+    gtk_box_append(GTK_BOX(rail),settings_label("WORKSPACES    /    START + 1–9","lcu-section-label"));
     gtk_box_append(GTK_BOX(d->form), rail);
     for (int i = 0; i < 9; i++) {
         GtkWidget *b = d->tabs[i] = gtk_button_new();
@@ -481,12 +669,16 @@ static GtkWidget *desk_page(Gtk4State *app) {
         gtk_widget_add_css_class(b, "desk-tab");
         g_object_set_data(G_OBJECT(b), "tag", GINT_TO_POINTER(i));
         g_signal_connect(b, "clicked", G_CALLBACK(desk_select), d);
+        desk_draggable(b,d);
+        gtk_widget_set_tooltip_text(b,"Drag onto another workspace to swap startup layouts.");
         gtk_box_append(GTK_BOX(rail), b);
     }
     GtkWidget *body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
     gtk_widget_set_hexpand(body, TRUE);
     gtk_box_append(GTK_BOX(d->form), body);
-    GtkWidget *card = settings_card(body, "STARTUP WINDOW");
+    GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL,8);
+    gtk_widget_add_css_class(card,"lcu-panel");
+    gtk_box_append(GTK_BOX(body),card);
     GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
     gtk_box_append(GTK_BOX(card), line);
     d->message = settings_label("", "device-name");
@@ -508,6 +700,8 @@ static GtkWidget *desk_page(Gtk4State *app) {
     gtk_box_append(GTK_BOX(d->layout), d->shape);
     d->add = desk_button(d->layout, "+ Add pane", G_CALLBACK(desk_adjust), d);
     d->remove = desk_button(d->layout, "Remove pane", G_CALLBACK(desk_adjust), d);
+    d->quad = desk_button(d->layout, "2 × 2 grid", G_CALLBACK(desk_adjust), d);
+    gtk_widget_set_tooltip_text(d->quad, "Fill four slots using the selected connection. Existing panes are preserved.");
     d->preview = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_box_set_homogeneous(GTK_BOX(d->preview), TRUE);
     gtk_widget_set_size_request(d->preview, -1, 182);

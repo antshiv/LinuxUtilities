@@ -18,8 +18,14 @@ int main(void) {
     gtk_editable_set_text(GTK_EDITABLE(d->name), "Build");
     gtk_drop_down_set_selected(GTK_DROP_DOWN(d->kind), 1);
     gtk_editable_set_text(GTK_EDITABLE(d->target), "devbox");
-    for (int i = 0; i < 3; i++)
-        g_signal_emit_by_name(d->add, "clicked");
+    g_signal_emit_by_name(d->quad, "clicked");
+    g_assert_cmpuint(d->tags[0].count, ==, 4);
+    g_assert_cmpstr(d->tags[0].panes[3].target, ==, "devbox");
+    g_assert_false(gtk_widget_get_sensitive(d->quad));
+    g_signal_emit_by_name(d->add, "clicked");
+    g_signal_emit_by_name(d->quad, "clicked");
+    g_assert_cmpuint(d->tags[0].count, ==, 5);
+    g_signal_emit_by_name(d->remove, "clicked");
     gtk_drop_down_set_selected(GTK_DROP_DOWN(d->shape), 1);
     gtk_switch_set_active(GTK_SWITCH(d->login), TRUE);
     desk_save(NULL, d);
