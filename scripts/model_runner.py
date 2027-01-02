@@ -102,7 +102,7 @@ def tables(folder, path, setup):
             build = Path(d) / "bundle"
             invoke(
                 [
-                    PY,
+                    folder / "builder/bin/python",
                     "version/v8/tabular/tabpfn_v1.py",
                     weights,
                     build,
@@ -231,69 +231,42 @@ def verified(key):
         return (
             runner in files
             and marker(key).read_text().strip() == cke_source.REVISION
-            and (runner == "indra" or PY.is_file())
+            and (runner != "qwen" or PY.is_file())
             and all((folder / f).stat().st_size > 0 for f in files[runner])
         )
     except OSError:
         return False
 
 
-def prepare_runtime(runner):
-    modules = (
-        "torch,numpy"
-        if runner == "tabpfn"
-        else "gguf,numpy,jsonschema,tokenizers,requests,transformers,PIL,torch,jinja2"
+def prepare_runtime(key, build_tools=False):
+    cke_source.require_build_tools(key, build_tools)
+    modules = {"tabpfn": "torch,numpy", "embedding": "gguf,numpy"}.get(
+        key, "gguf,numpy,jsonschema,tokenizers,requests,transformers,PIL,jinja2"
     )
-    if (
-        PY.is_file()
-        and sp.run(
-            [PY, "-c", "import " + modules], cwd=CKE, check=False, stderr=sp.DEVNULL
-        ).returncode
-        == 0
-    ):
+    python = BASE / "tabpfn/builder/bin/python" if key == "tabpfn" else PY
+    if not python.exists():
+        invoke([sys.executable, "-m", "venv", python.parent.parent])
+    if sp.run([python, "-c", "import " + modules], cwd=CKE, stderr=sp.DEVNULL).returncode == 0:
         return
-    if not PY.exists():
-        invoke([sys.executable, "-m", "venv", CKE / ".venv"])
-    if (
-        not PY.is_file()
-        or sp.run(
-            [PY, "-c", "import torch"], cwd=CKE, check=False, stderr=sp.DEVNULL
-        ).returncode
-    ):
-        invoke(
-            [
-                PY,
-                "-m",
-                "pip",
-                "install",
-                "--index-url",
-                "https://download.pytorch.org/whl/cpu",
-                "torch",
-            ]
-        )
-    invoke(
-        [
-            PY,
-            "-m",
-            "pip",
-            "install",
-            "numpy",
-            "gguf",
-            "jsonschema",
-            "tokenizers==0.22.2",
-            "requests",
-            "safetensors",
-            "tqdm",
-            "huggingface_hub",
-            "tiktoken",
-            "transformers",
-            "Pillow",
-            "jinja2",
-        ]
-    )
+    pip = [python, "-m", "pip", "install"]
+    if key == "tabpfn":
+        invoke([*pip, "--index-url", "https://download.pytorch.org/whl/cpu", "torch"])
+        invoke([*pip, "numpy"])
+        return
+    packages = ["numpy", "gguf"]
+    if key != "embedding":
+        packages.extend([
+            "jsonschema", "tokenizers==0.22.2", "requests", "safetensors", "tqdm",
+            "huggingface_hub", "tiktoken", "transformers", "Pillow", "jinja2",
+        ])
+    # Fail closed if a future dependency starts requiring the framework.
+    with tempfile.NamedTemporaryFile(mode="w") as constraint:
+        constraint.write("torch<0\n")
+        constraint.flush()
+        invoke([*pip, "--constraint", constraint.name, *packages])
 
 
-def run(key, path=None, prompt=None):
+def run(key, path=None, prompt=None, build_tools=False):
     model = MODELS[key]
     if model.runner not in ("indra", "tabpfn", "qwen"):
         raise ValueError("No local recipe")
@@ -302,6 +275,8 @@ def run(key, path=None, prompt=None):
     state, reason = assess(key, resources(HOME), setup)
     if state == "Blocked":
         raise ValueError(reason)
+    if setup:
+        cke_source.require_build_tools(key, build_tools)
     if path and setup:
         raise ValueError("Run the bundled example first.")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -309,7 +284,7 @@ def run(key, path=None, prompt=None):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         cke_source.checkout(CKE)
         if model.runner != "indra" and setup:
-            prepare_runtime(model.runner)
+            prepare_runtime(key, build_tools)
         if key == "indra":
             print(
                 indra(

@@ -20,7 +20,7 @@ case "$mode" in
     --check|--install|--update|--deploy|--build-deb) ;;
     *) echo 'Keep your desktop: ./install-desktop --check-portable | --portable | --build-portable-deb'
        echo 'Usage: ./install-desktop --check | --install [--without-voice] | --update | --build-deb'
-       echo '--deploy applies a prebuilt desktop without APT. Full setup also downloads several GB of local voice models.'
+       echo '--deploy applies a prebuilt desktop without APT. Local voice builds are optional via ./install-voice --build-tools --awesome.'
        [[ "$mode" == --help || "$mode" == -h ]] && exit 0
        exit 2 ;;
 esac
@@ -61,7 +61,7 @@ if [[ "$mode" == --install ]]; then
             echo "Offline APK unavailable. Install on Android still works via GitHub." >&2
     fi
     if (( voice )); then
-        ./install-voice --awesome
+        ./install-voice --client
     fi
 fi
 test -x build/bin/linux_control_center || { echo 'Build Control Center before deploying.' >&2; exit 1; }

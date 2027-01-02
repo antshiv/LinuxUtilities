@@ -8,6 +8,7 @@ import sys
 import tempfile
 import uuid
 
+import cke_source
 import voice_models
 
 HOME = voice_models.HOME
@@ -23,9 +24,10 @@ def tts_ready():
             and (BUILD/"bundle/64/generated.so").is_file() and (BUILD/"checked").is_file())
 
 
-def prepare_tts():
+def prepare_tts(build_tools=False):
     if tts_ready():
         return
+    cke_source.require_build_tools("kokoro", build_tools)
     flags = Path("/proc/cpuinfo").read_text().split()
     if not all(flag in flags for flag in ("avx2", "fma")):
         raise ValueError("The CKE Kokoro CPU build needs AVX2 and FMA")
@@ -68,13 +70,13 @@ def prepare_tts():
         (BUILD/"checked").write_text(pin["model"]["revision"])
 
 
-def install():
+def install(build_tools=False):
     import fcntl
     if not (CKE/"server/kokoro_http.py").is_file():
         raise ValueError(f"Update {CKE} to include server/kokoro_http.py and retry")
     with (HOME/".setup.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        prepare_tts()
+        prepare_tts(build_tools)
         if not tts_ready():
             raise ValueError("Kokoro build incomplete. Check the model build log.")
 
@@ -105,8 +107,8 @@ def check():
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:] == ["setup"]:
-            install()
+        if sys.argv[1:] in (["setup"], ["setup", "--build-tools"]):
+            install("--build-tools" in sys.argv)
         elif sys.argv[1:] == ["check"]:
             check()
         elif sys.argv[1:] == ["serve"]:

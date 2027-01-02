@@ -928,7 +928,7 @@ def main():
         target = None
         if args.mode == "overlay":
             if not whisper_available() and not any(key not in MODELS for key, _, _ in asr_choices()):
-                raise RuntimeError("Run cke-voice setup to prepare local Whisper")
+                raise RuntimeError("Use Native ASR or run cke-voice setup --build-tools for local Whisper with PyTorch")
             if args.from_center:
                 target = route_destination(args.from_center, args.active_window, args.route_uid)
             else:

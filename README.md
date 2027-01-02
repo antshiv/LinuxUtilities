@@ -65,6 +65,8 @@ cd "$HOME/Workspace/LinuxUtilities" &&
 ./install-desktop --install
 ```
 
+The voice client installs without PyTorch or model downloads. Refresh reads local status. Use **Native ASR** for prepared workers. **Local build…** asks before downloading CPU PyTorch. For a headless source build, use `linuxutilities engines run MODEL --build-tools`. Debian source builds may require `python3-venv build-essential cmake libssl-dev`.
+
 For a smaller install, use `./install-desktop --install --without-voice` in the checkout. To preview the package plan first, run `./install-desktop --check`.
 
 Choose **Awesome** at login. If you're already using AwesomeWM, save your work and press **Super+Ctrl+R** to reload. Open Control Center with `~/.local/bin/linuxutilities`. Keep the checkout in place for updates.

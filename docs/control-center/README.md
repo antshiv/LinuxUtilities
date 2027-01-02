@@ -30,9 +30,9 @@ Samba lets you use a folder shared by another computer or network drive. Enter `
 
 ## Installation
 
-From `~/Workspace/LinuxUtilities` on a Debian or Ubuntu AwesomeWM desktop with systemd user services, run `./install-desktop --check` to simulate the package changes. Run `./install-desktop --install` for the combined installation. This downloads several GB, installs the system packages, builds Whisper and Kokoro for the user, enables the local Kokoro service at login, installs Control Center and monitor-sync, and backs up and replaces the user Awesome configuration. Reload with **Start+Ctrl+R**. Setup records the checkout path automatically. See [installation and updates](../desktop-install.md).
+From `~/Workspace/LinuxUtilities` on a Debian or Ubuntu AwesomeWM desktop with systemd user services, run `./install-desktop --check` to simulate the package changes. Run `./install-desktop --install` for the combined installation. This installs the voice client, Control Center and monitor-sync, and backs up and replaces the user Awesome configuration. Reload with **Start+Ctrl+R**. Setup records the checkout path automatically. See [installation and updates](../desktop-install.md).
 
-For the standalone voice server, use `./install-voice --full`. The Awesome installer uses `./install-voice --awesome` to configure the login service. The Kokoro build requires AVX2, FMA and Python 3.11–3.13 with venv. The service listens on loopback port 8111 and the installer checks a short audio response. Check logs with `journalctl --user -u cke-kokoro`. An existing reader-host setting or LINUXUTILS_KOKORO_SSH_HOST can still route speech to a remote host. Day Notes opens this same reader. Check the displayed host before pressing Space to play.
+For the standalone voice server, use `./install-voice --build-tools --full`. Run `./install-voice --build-tools --awesome` to configure the login service. The Kokoro build requires AVX2, FMA and Python 3.11–3.13 with venv. The service listens on loopback port 8111 and the installer checks a short audio response. Check logs with `journalctl --user -u cke-kokoro`. An existing reader-host setting or LINUXUTILS_KOKORO_SSH_HOST can still route speech to a remote host. Day Notes opens this same reader. Check the displayed host before pressing Space to play.
 
 ## Calendar and notes
 
