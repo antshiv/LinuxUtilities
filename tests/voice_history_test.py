@@ -32,6 +32,32 @@ class HistoryTest(unittest.TestCase):
                              [f"Test {i} — café" for i in range(14, 4, -1)])
             self.assertFalse(history.recent(root / "missing"))
 
+    def test_history_survives_reopen_and_tracks_edits_and_deletions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "notes"
+            path = root / "first/transcript.txt"
+            path.parent.mkdir(parents=True)
+            path.write_text("Café 100%_ready")
+            db = Path(tmp) / "private/index.sqlite3"
+            index = history.Library(root, db)
+            index.refresh()
+            index.toggle("first")
+            index.db.close()
+            self.assertEqual(db.stat().st_mode & 0o777, 0o600)
+            index = history.Library(root, db)
+            self.addCleanup(index.db.close)
+            self.assertEqual(len(index.find("CAFÉ 100%_", True)), 1)
+            self.assertFalse(index.find("100%X"))
+            path.write_text("Updated note")
+            path.with_name("recording.wav").symlink_to(path)
+            index.refresh()
+            self.assertIsNone(index.audio("first"))
+            self.assertFalse(index.find("café"))
+            self.assertEqual(len(index.find("update", True)), 1)
+            path.unlink()
+            index.refresh()
+            self.assertFalse(index.find())
+
     def test_copy_keeps_text_out_of_command_line(self):
         with patch.dict(os.environ, WAYLAND_DISPLAY=""), patch.object(subprocess, "run") as run:
             history.copy_text("private\ntext")
@@ -40,7 +66,7 @@ class HistoryTest(unittest.TestCase):
 
     def test_shortcuts(self):
         with tempfile.TemporaryDirectory() as tmp:
-            env = dict(os.environ, HOME=tmp, XDG_RUNTIME_DIR=tmp, NO_AT_BRIDGE="1")
+            env = dict(os.environ, HOME=tmp, XDG_DATA_HOME=tmp, XDG_RUNTIME_DIR=tmp, NO_AT_BRIDGE="1")
             env.pop("WAYLAND_DISPLAY", None)
             subprocess.run(["xvfb-run", "-a", "dbus-run-session", "--", sys.executable, "-c", """
 import os, subprocess as sp, time
@@ -52,7 +78,7 @@ for i in range(10):
     p.parent.mkdir(parents=True)
     p.write_text("Synthetic " + str(i))
     os.utime(p, (1000+i, 1000+i))
-for keys,expected in [(('Return',),9), (('Down','Return'),8), (('0','ctrl+c'),0), (('Escape',),0), (('ctrl+f','4','Return'),4)]:
+for keys,expected in [(('Return',),9), (('Down','Return'),8), (('0','ctrl+c'),0), (('Escape',),0), (('ctrl+k','3','Return'),3), (('ctrl+f','4','Return'),4)]:
     app=sp.Popen(['./linuxutilities','transcripts'])
     try:
         win=run('xdotool','search','--sync','--onlyvisible','--name','^Transcript history$').splitlines()[-1]

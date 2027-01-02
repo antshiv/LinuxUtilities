@@ -65,7 +65,7 @@ cd "$HOME/Workspace/LinuxUtilities" &&
 ./install-desktop --install
 ```
 
-The voice client installs without PyTorch or model downloads. Refresh reads local status. Use **Native ASR** for prepared workers. **Local build…** asks before downloading CPU PyTorch. For a headless source build, use `linuxutilities engines run MODEL --build-tools`. Debian source builds may require `python3-venv build-essential cmake libssl-dev`.
+Desktop setup uses verified native CKE workers from the distribution inventory when available. It preserves existing voice installations. Open **AI Engine Manager** to start or verify a worker. **Start+B** opens searchable local history in Focus or Studio view. The same notes are available under **Voice History** in Control Center.
 
 For a smaller install, use `./install-desktop --install --without-voice` in the checkout. To preview the package plan first, run `./install-desktop --check`.
 

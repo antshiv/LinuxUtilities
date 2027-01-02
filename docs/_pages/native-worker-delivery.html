@@ -1,0 +1,36 @@
+<!-- TITLE: Delivering native CKE speech workers -->
+<!-- NAV: setup -->
+<main class="container">
+<h1>Delivering native CKE speech workers</h1>
+<p>The desktop installer checks for a compatible Whisper release after installing the voice client. Engine Manager can install additional supported ASR releases. Opening the manager only reads local inventory. The first Start+V invocation on a machine without an existing local voice engine can start the provisioned Whisper service on loopback.</p>
+<p>Distributors ship a trusted <code>scripts/cke-workers.json</code> next to the installer. A managed deployment may instead supply <code>$XDG_CONFIG_HOME/linuxutilities/cke-workers.json</code> (usually under <code>~/.config</code>). This file authorizes executable code. Only use an authenticated release inventory supplied independently of the download.</p>
+<p>Each key is a model identifier from <code>worker_release.MODELS</code>. Each entry has these fields.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>arch</td>
+<td>Machine architecture such as <code>x86_64</code></td>
+</tr>
+<tr>
+<td>glibc</td>
+<td>Minimum supported glibc version such as <code>2.39</code></td>
+</tr>
+<tr>
+<td>source</td>
+<td>Absolute release directory or HTTPS directory containing SHA256SUMS and the worker files</td>
+</tr>
+<tr>
+<td>sha256</td>
+<td>Trusted lowercase SHA-256 digest of SHA256SUMS</td>
+</tr>
+</tbody>
+</table>
+<p>The native installer checks the inventory digest before running code, checks file coverage and platform compatibility, and runs the worker self-test with an empty executable search path before registration. It preserves existing worker registrations. Validate a real WAV request on every supported target during release testing because a self-test can miss dynamically loaded dependencies.</p>
+<p>This checkout does not ship a public model inventory. Without a compatible entry, local files, installed engines and remote connections remain usable. There is no fallback to model conversion.</p>
+</main>

@@ -149,10 +149,15 @@ class Studio(Gtk.Window):
         self.mic.set_active(0)
         self.sources.add(self.mic)
         self.model = Gtk.ComboBoxText()
-        self.model.append("base", "Whisper Base · Live draft")
+        base_ready = (session.CKE/".venv/bin/python").is_file() and all(
+            (session.RUN/name/"libmodel.so").is_file() for name in ("encoder", "decoder"))
+        if base_ready:
+            self.model.append("base", "Whisper Base · Live draft")
         import voice_native
         for ident, title, mode_hint in voice_native.selection():
             self.model.append(ident, title + " · " + mode_hint)
+        if not self.model.get_model():
+            self.model.append("base", "Choose a model in AI Engines")
         self.model.set_active(0)
         self.sources.add(self.model)
         self.system = Gtk.CheckButton(label="Include computer audio")
@@ -316,7 +321,8 @@ class Studio(Gtk.Window):
         threading.Thread(target=run, daemon=True).start()
 
     def model_name(self):
-        return self.model.get_active_id().removeprefix("native:") if self.model.get_active() else ""
+        ident = self.model.get_active_id() or ""
+        return ident.removeprefix("native:") if ident.startswith("native:") else ""
 
     def toggle(self):
         if self.busy:

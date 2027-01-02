@@ -255,7 +255,7 @@ local function build_global_keys(opts)
         awful.key({ modkey }, "b", function()
             local dir = os.getenv("LINUXUTILITIES_DIR") or os.getenv("HOME") .. "/Workspace/LinuxUtilities"
             awful.spawn({ "/usr/bin/python3", dir .. "/scripts/voice_history.py" }, false)
-        end, { description = "copy a recent transcript", group = "LinuxUtilities / voice" }),
+        end, { description = "search and replay transcripts", group = "LinuxUtilities / voice" }),
         awful.key({ modkey }, "v", function()
             local c = client_global.focus
             if c then

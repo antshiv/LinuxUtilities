@@ -12,7 +12,8 @@ case ${1:-} in
     stop) [[ $# -le 2 ]] || die "$(usage)" ;;
     list|status) [[ $# == 1 ]] || die "$(usage)" ;;
     path|verify|capabilities) [[ $# == 2 ]] || die "$(usage)" ;;
-    install|relocate|start|restart) [[ $# == 3 ]] || die "$(usage)" ;;
+    install-pinned) [[ $# == 4 ]] || die "$(usage)" ;;
+    verify-pinned|install|relocate|start|restart) [[ $# == 3 ]] || die "$(usage)" ;;
     *) die "$(usage)" ;;
 esac
 name=${2:-}
@@ -37,10 +38,10 @@ home=$(canonical -m "$home")
 if [[ $1 == list && ! -d $home ]]; then exit 0; fi
 mkdir -p -- "$home"
 [[ -O $home && $(stat -c %a "$home") == 700 ]] || die 'Use a dedicated, private (0700) ASR directory'
-for entry in "$home"/{packages,index,logs,lock}; do
+for entry in "$home"/{packages,index,logs,lock,pins}; do
     [[ ! -L $entry ]] || die "Refusing symbolic link $entry"
 done
-mkdir -p "$home"/{packages,index,logs}
+mkdir -p "$home"/{packages,index,logs,pins}
 exec 9>>"$home/lock"
 case $1 in
     path|list|status) lock=-s ;;
@@ -62,6 +63,9 @@ trap 'exit 143' TERM HUP
 # SHA256SUMS detects corruption. It is not a signature. Only accept a trusted source.
 check_tree() (
     cd -- "$1"
+    if [[ -f "$home/pins/$name" ]]; then
+        echo "$(<"$home/pins/$name")  SHA256SUMS" | sha256sum --strict --quiet -c -
+    fi
     [[ -f SHA256SUMS && -f manifest.json && -x worker && -f worker ]] || die 'Incomplete ASR release'
     [[ -z $(find . ! -type f ! -type d -print -quit) ]] || die 'Links and special files are unsupported'
     [[ $(head -c 4 worker) == $'\x7fELF' ]] || die 'Expected a native ELF worker'
@@ -103,7 +107,7 @@ stop() {
     fi
 }
 case $1 in
-    install)
+    install|install-pinned)
         dest=$home/packages/$name
         [[ ! -e $dest && ! -L $dest && ! -L $index && ! -e $index ]] || die 'Package already installed'
         src=$(canonical -e "$3")
@@ -111,7 +115,33 @@ case $1 in
         stage=$(mktemp -d "$home/packages/.install-XXXXXXXX")
         cp -R --reflink=auto -- "$src/." "$stage/"
         chmod 700 "$stage"
+        if [[ $1 == install-pinned ]]; then
+            [[ $4 =~ ^[a-f0-9]{64}$ ]] || die 'Invalid worker digest'
+            echo "$4  $stage/SHA256SUMS" | sha256sum --strict --quiet -c -
+        fi
         check_tree "$stage"
+        if [[ $1 == install-pinned ]]; then
+            # --verify can pass before a worker dlopens the generated model libraries.
+            /usr/bin/python3 -I - "$stage" <<'PYTHON'
+import mmap, os, pathlib, re, sys
+host = tuple(map(int, os.confstr("CS_GNU_LIBC_VERSION").split()[-1].split(".")))
+root = pathlib.Path(sys.argv[1])
+for path in [root / "worker", *root.rglob("*.so*")]:
+    if not path.is_file():
+        continue
+    with path.open("rb") as f:
+        if f.read(4) != b"\x7fELF":
+            continue
+        with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as elf:
+            for match in re.finditer(rb"GLIBC_(\d+)\.(\d+)\x00", elf):
+                version = tuple(map(int, match.groups()))
+                if version > host:
+                    sys.exit(f"Incompatible native worker. Requires glibc {version[0]}.{version[1]}.")
+PYTHON
+            dir=$stage
+            native --verify
+            printf '%s\n' "$4" > "$home/pins/$name"
+        fi
         mv -T -- "$stage" "$dest"
         stage=
         ln -s -- "$dest" "$index"
@@ -123,6 +153,12 @@ case $1 in
             printf '%s\t%s\n' "${link##*/}" "$(realpath -e "$link" || echo MISSING)"
         done ;;
     path) release ;;
+    verify-pinned)
+        dir=$(release)
+        [[ $3 =~ ^[a-f0-9]{64}$ ]] || die 'Invalid worker digest'
+        echo "$3  $dir/SHA256SUMS" | sha256sum --strict --quiet -c -
+        check_tree "$dir"
+        native --verify ;;
     verify|capabilities)
         dir=$(release)
         check_tree "$dir"

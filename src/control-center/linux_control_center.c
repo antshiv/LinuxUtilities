@@ -7686,7 +7686,7 @@ static GtkWidget *gtk4_build_accessibility_tab(Gtk4State *state) {
     gtk_flow_box_append(GTK_FLOW_BOX(deck_controls), deck_play);
     gtk_flow_box_append(GTK_FLOW_BOX(deck_controls), voice);
     GtkWidget *history = gtk_button_new_with_label("Transcript history");
-    gtk_widget_set_tooltip_text(history, "Super+B · Copy a recent dictation");
+    gtk_widget_set_tooltip_text(history, "Super+B · Search, play, favorite and copy dictations");
     g_signal_connect(history, "clicked", G_CALLBACK(open_voice_history), state);
     gtk_flow_box_append(GTK_FLOW_BOX(deck_controls), history);
     GtkWidget *studio = gtk_button_new_with_label("Voice Studio");
@@ -7847,10 +7847,12 @@ static GtkWidget *gtk4_build_accessibility_tab(Gtk4State *state) {
 #ifdef HAVE_FONTCONFIG
 #include <fontconfig/fontconfig.h>
 #endif
+#include "control_updates.h"
 #include "control_sidebar.h"
 #include "awesome_layout.h"
 #include "studio_displays.h"
 #include "printer_panel.h"
+#include "voice_history.h"
 
 static GtkWidget *gtk4_build_ui(Gtk4State *state) {
     static const char *themes[] = { "Dark", "Light", NULL };
@@ -7927,6 +7929,7 @@ static GtkWidget *gtk4_build_ui(Gtk4State *state) {
         {"WORKSPACE & FILES","drives","Drives","drive-harddisk-symbolic",settings_wrap(tab_storage,"forest",TRUE),NULL},
         {"WORKSPACE & FILES","calendar","Calendar","x-office-calendar-symbolic",settings_wrap(calendar_page(state),"sky",TRUE),NULL},
         {"TOOLS & AUTOMATION","defaults","Default Apps","view-grid-symbolic",settings_wrap(defaults_page(state),"sky",TRUE),NULL},
+        {"TOOLS & AUTOMATION","voice-history","Voice History","audio-input-microphone-symbolic",voice_history_page(state),NULL},
         {"TOOLS & AUTOMATION","commands","Commands","utilities-terminal-symbolic",settings_wrap(tab_commands,"sky",FALSE),NULL},
         {"TOOLS & AUTOMATION","shortcuts","Shortcuts","input-keyboard-symbolic",settings_wrap(tab_shortcuts,"sun",FALSE),NULL},
         {"TOOLS & AUTOMATION","accessibility","Accessibility","preferences-desktop-accessibility-symbolic",tab_accessibility,&state->accessibility_page},

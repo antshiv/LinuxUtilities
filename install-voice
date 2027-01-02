@@ -9,6 +9,7 @@ if [[ ${1:-} == --model ]]; then
         *) echo 'Choose whisper, parakeet, cohere, cohere-nano or cohere-2' >&2; exit 2 ;;
     esac
 fi
+native_default=0
 tools=()
 if [[ ${1:-} == --build-tools ]]; then tools=(--build-tools); shift; fi
 mode=${1:---install}
@@ -19,7 +20,7 @@ case "$mode" in
         echo '--awesome installs Whisper and enables the Kokoro login service.'
         echo '--desktop starts Whisper Base and binds Super+V for this X11 session.'
         echo '--full installs and serves the selected model and Kokoro on this computer.'
-        echo 'Default installs the client only. --build-tools opts into local PyTorch builds.'
+        echo 'Default installs the client and compatible prebuilt speech release when available.'
         echo '--client skips the local model download. --check simulates APT only.'
         exit 0 ;;
     *) echo "Unknown option: $mode" >&2; exit 2 ;;
@@ -31,6 +32,7 @@ if (( ! ${#tools[@]} )); then
                 echo "Use --build-tools after --model for a local build." >&2
                 exit 2
             fi
+            native_default=1
             mode=--client ;;
         --awesome|--desktop|--full)
             echo "Local voice builds require PyTorch. Use ./install-voice --build-tools $mode or --client." >&2
@@ -60,7 +62,7 @@ Priority: optional
 Maintainer: LinuxUtilities contributors <antshiv@users.noreply.github.com>
 Homepage: https://github.com/antshiv/LinuxUtilities
 Depends: espeak-ng, python3-markdown-it, gir1.2-gstreamer-1.0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-pulseaudio, python3-gi, python3-gi-cairo, gir1.2-atspi-2.0, gir1.2-gtk-3.0, libxres1, x11-utils, python3 (>= 3.10), python3-dbus, python3-xlib, python3-numpy, ca-certificates, git, curl, ffmpeg, libsndfile1, libsleef3, pipewire-bin, wireplumber, pulseaudio-utils, openssh-client, xclip, xdotool, wmctrl, libnotify-bin
-Suggests: terminator, mpv, build-essential, cmake, libssl-dev, python3-venv
+Suggests: terminator, mpv
 Description: Linux terminal dictation with C-Kernel-Engine
  Record locally, connect to CKE through SSH or recover a recent note.
  Local model conversion is optional and requires --build-tools.
@@ -70,10 +72,11 @@ install -m755 voice "$app/voice"
 sed -i '1c#!/usr/bin/python3' "$app/voice"
 ln -s ../lib/cke-voice/voice "$root/usr/bin/cke-voice"
 install -m644 scripts/voice_{agent,history,studio,canvas,session,cadence,document,kokoro,player,native,overlay,route,paste,http,live,warm,models,note,picker,ryzen,send_pane,shortcut,speech,split,terminator_targets}.py \
-    scripts/{ai_lab_data,native_engines,whisper_live_v8,agent_reply_ledger,agent_summary_inbox,cke_summary_reader,summary_script_player,terminal_speech_player,terminator_pane_titles}.py \
+    scripts/{worker_release,ai_lab_data,native_engines,whisper_live_v8,agent_reply_ledger,agent_summary_inbox,cke_summary_reader,summary_script_player,terminal_speech_player,terminator_pane_titles}.py \
     scripts/summary_player.lua "$app/scripts/"
-install -m755 scripts/{audio_bt_profile,test_terminator_send}.sh "$app/scripts/"
+install -m755 scripts/{asr_worker,audio_bt_profile,test_terminator_send}.sh "$app/scripts/"
 install -m644 assets/summary_script_player.html "$app/assets/"
+if [[ -f scripts/cke-workers.json ]]; then install -m644 scripts/cke-workers.json "$app/scripts/"; fi
 install -m644 scripts/cke_source.py "$app/scripts/"
 install -m644 scripts/day_notes.py "$app/scripts/"
 mkdir -p "$root/usr/lib/systemd/user"
@@ -135,6 +138,9 @@ fi
 if (( ${#tools[@]} )); then extra+=(build-essential cmake libssl-dev python3-venv); fi
 sudo apt-get --no-remove install --reinstall "$tmp/$deb" "${extra[@]}"
 if [[ $mode == --client ]]; then
+    if (( native_default )); then
+        exec /usr/bin/python3 "$PWD/scripts/worker_release.py"
+    fi
     echo 'Ready. Run cke-voice connect YOUR_SSH_HOST to use an existing server.'
     exit 0
 fi

@@ -222,6 +222,7 @@ static GtkWidget *sidebar_new(Gtk4State *state, GtkWidget *book, GtkWidget *focu
     gtk_button_set_child(GTK_BUTTON(node), details);
     sidebar_brand_theme(GTK_DROP_DOWN(theme), NULL, GTK_IMAGE(icon));
     g_signal_connect_object(theme, "notify::selected", G_CALLBACK(sidebar_brand_theme), icon, 0);
+    gtk_box_append(GTK_BOX(side), update_menu_new(state->launch_dir));
     gtk_box_append(GTK_BOX(side), node);
     return side;
 }
@@ -249,6 +250,9 @@ static void sidebar_add(GtkListBox *list, Gtk4State *state, const char *group,
         GNetworkMonitor *monitor = g_network_monitor_get_default();
         sidebar_online(monitor, g_network_monitor_get_network_available(monitor), badge);
         g_signal_connect_object(monitor, "network-changed", G_CALLBACK(sidebar_online), badge, 0);
+    } else if (g_str_equal(id, "voice-history")) {
+        extra = "asr dictation transcripts recordings favorites super b";
+        badge = settings_label("Super B", "nav-key");
     } else if (g_str_equal(id, "shortcuts")) {
         extra = "keyboard hotkeys";
         badge = settings_label("Super S", "nav-key");

@@ -24,7 +24,7 @@ TOOLS = [
     ("Infrastructure", "gitea", "Set up WireGuard, Gitea and AI workers.", "Ctrl+Alt+G"),
     ("AI Studio", "lab", "Review speech, documents and datasets.", "Ctrl+Alt+I"),
     ("Voice Studio", "studio", "Record, annotate and prepare agent requests.", ""),
-    ("Transcripts", "transcripts", "Copy one of your ten latest dictations.", "Super+B"),
+    ("Transcripts", "transcripts", "Search, play and copy local dictations.", "Super+B"),
     ("Day Notes", "notes", "Write and search your daily notes.", "Ctrl+Alt+N"),
     ("Mouse", "mouse", "Adjust buttons, pointer speed and scrolling.", "Ctrl+Alt+M"),
     (
@@ -154,9 +154,7 @@ def gui():
 
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
-    import cke_source
     import network_brand
-    import voice_models
     from gi.repository import Gdk, Gtk
 
     win = Gtk.Window(title="LinuxUtilities")
@@ -209,7 +207,7 @@ def gui():
     home = page("Home")
     label(
         home,
-        "Choose a tool to begin. AI Engines prepares C-Kernel-Engine when you install your first model.",
+        "Choose a tool to begin. AI Engines manages native CKE workers.",
     )
     shortcuts = page("Keyboard shortcuts")
     label(
@@ -248,7 +246,7 @@ def gui():
     label(guide, "Start with local AI", "ready")
     label(
         guide,
-        "Open AI Engines, select a model and press Enter. Review the memory and disk estimate before downloading. Whisper transcribes speech, Kokoro reads aloud and Indra reads images. Some models need a specific CPU or Python version.",
+        "Open AI Engines to verify and start a prepared local speech worker. Unavailable models need a compatible release.",
     )
     label(guide, "Use your terminal", "ready")
     label(
@@ -267,11 +265,7 @@ def gui():
             win, "https://antshiv.github.io/LinuxUtilities/portable.html", 0
         ),
     )
-    available = (voice_models.HOME / "cke/.git").exists()
-    status.set_text(
-        f"{desktop()}   ·   {os.getenv('XDG_SESSION_TYPE', 'Linux')}   ·   CKE pin {cke_source.REVISION[:10]}   ·   "
-        + ("local checkout found" if available else "download on first model install")
-    )
+    status.set_text(f"{desktop()}   ·   {os.getenv('XDG_SESSION_TYPE', 'Linux')}   ·   Native CKE")
     win.show_all()
     Gtk.main()
 

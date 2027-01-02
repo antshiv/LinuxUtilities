@@ -14,7 +14,7 @@ git clone https://github.com/antshiv/LinuxUtilities.git "$HOME/Workspace/LinuxUt
 
 If already cloned, run `./install-desktop --install` from that directory. To simulate the APT plans first, run `./install-desktop --check`. For just the desktop use `./install-desktop --install --without-voice`. This skips the speech package and model setup and preserves an existing speech installation.
 
-APT installs the desktop dependencies. LinuxUtilities builds Control Center and installs the CKE voice client. To build Whisper and Kokoro locally with CPU PyTorch, run `./install-voice --build-tools --awesome`. Setup stages and validates the Awesome configuration before switching. Your old configuration is retained next to it under `~/.config/awesome.backup-*`. Managed files are rc.lua, linuxutils and icons. Other files are copied forward. Keep the checkout at its installed path. If you move it, rerun setup from the new path.
+APT installs the desktop dependencies. LinuxUtilities builds Control Center and installs the CKE voice client. Setup installs the native Whisper worker when the distribution includes a compatible [release inventory](https://antshiv.github.io/LinuxUtilities/native-worker-delivery.html). Existing registered workers are kept. No compiler or ML framework is needed for worker inference. Setup stages and validates the Awesome configuration before switching. Your old configuration is retained next to it under `~/.config/awesome.backup-*`. Managed files are rc.lua, linuxutils and icons. Other files are copied forward. Keep the checkout at its installed path. If you move it, rerun setup from the new path.
 
 Choose Awesome at login. In an existing Awesome session, press **Start+Ctrl+R** to reload after saving work. The installer leaves the running session alone. The default login session and system Awesome files are unchanged.
 
@@ -100,6 +100,8 @@ The agent selector checks local foreground Codex, Copilot and Qwen processes abo
 Run `linuxutilities center --rest`, `linuxutilities center --breaks` or `linuxutilities center --speak` for direct access. In hands-free mode say “rest my eyes” or “read agent status” and confirm.
 
 ## Updating and restoring
+
+For a GitHub checkout on main, open **Updates** at the bottom of the Control Center sidebar. **Check now** compares your revision with public GitHub main. Enable **Check GitHub when opening** to check automatically. **Install update** downloads the reviewed revision, builds a temporary copy and advances only by fast-forward. Reopen the app afterward. Overlapping edits, staged changes or a failed build can block the update. This app-only path leaves system packages and installed AwesomeWM configuration alone.
 
 Run `~/.local/bin/linuxutilities update` for a Git install. This requires a clean tracked tree, pulls fast-forward changes from the checkout's upstream and reruns setup. It remembers a desktop-only install. To add speech later run `~/.local/bin/linuxutilities setup`. Models already prepared are reused. Save local changes to managed Awesome files separately before updating.
 
