@@ -132,7 +132,7 @@ def main():
         "desktop starts a local server, opens Terminator and binds Super+V on X11. "
         "Use note inside Terminator for a manual split while the server runs."))
     p.add_argument("command", nargs="?", default="record",
-                   choices=["overlay","preview","doctor","record","menu","setup","serve","connect","pane","recover","models","speak","demo","desktop","note"])
+                   choices=["overlay","preview","doctor","record","menu","setup","serve","connect","pane","recover","history","models","speak","demo","desktop","note"])
     p.add_argument("host", nargs="?", help="Optional SSH destination for connect")
     p.add_argument("--pane-id", help=argparse.SUPPRESS)
     p.add_argument("--ssh-session", help=argparse.SUPPRESS)
@@ -188,6 +188,8 @@ def main():
         with connection(a.host, a.port) as local:
             speech.demo(a.host, a.tts_port, local, a.model, a.output)
         return 0
+    if a.command == "history":
+        os.execv(desktop, [desktop, str(scripts/"voice_history.py")])
     if a.command == "recover":
         files = sorted((Path.home()/"VoiceNotes").glob("*/transcript.txt"),
                        key=lambda f: f.stat().st_mtime, reverse=True)[:8]

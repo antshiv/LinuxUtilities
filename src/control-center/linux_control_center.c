@@ -7525,6 +7525,15 @@ static void gtk4_voice_deck_play(GtkButton *button, gpointer user_data) {
     gtk_widget_set_sensitive(state->voice_deck_play, FALSE);
 }
 
+static void open_voice_history(GtkButton *button, Gtk4State *state) {
+    (void)button;
+    g_autofree char *script = g_build_filename(state->launch_dir, "scripts", "voice_history.py", NULL);
+    g_autoptr(GError) error = NULL;
+    g_autoptr(GSubprocess) child = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error,
+                                                    "/usr/bin/python3", script, NULL);
+    if (!child) gtk4_set_global_status(state, error->message);
+}
+
 static void launch_break_tool(Gtk4State *state, const char *option) {
     const char *module = !strcmp(option, "--speak") ? "workspace_center.py" : "workspace_breaks.py";
     g_autofree char *script = g_build_filename(state->launch_dir, "scripts", module, NULL);
@@ -7676,6 +7685,10 @@ static GtkWidget *gtk4_build_accessibility_tab(Gtk4State *state) {
     gtk_flow_box_append(GTK_FLOW_BOX(deck_controls), deck_stop);
     gtk_flow_box_append(GTK_FLOW_BOX(deck_controls), deck_play);
     gtk_flow_box_append(GTK_FLOW_BOX(deck_controls), voice);
+    GtkWidget *history = gtk_button_new_with_label("Transcript history");
+    gtk_widget_set_tooltip_text(history, "Super+B · Copy a recent dictation");
+    g_signal_connect(history, "clicked", G_CALLBACK(open_voice_history), state);
+    gtk_flow_box_append(GTK_FLOW_BOX(deck_controls), history);
     gtk_box_append(GTK_BOX(deck), deck_header);
     gtk_box_append(GTK_BOX(deck), deck_wave);
     gtk_box_append(GTK_BOX(deck), deck_controls);
