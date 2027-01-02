@@ -199,6 +199,8 @@ class Studio(Gtk.Window):
         main.add(self.status)
         if note:
             self.view.get_buffer().set_text(note.read_text())
+            self.view.get_buffer().set_modified(False)
+            self.status.set_text("Ctrl+E to review speech   ·   Ctrl+Shift+A to annotate   ·   Ctrl+S to save a copy")
         self.show_all()
         self.switch(mode)
         GLib.timeout_add(250, self.tick)
@@ -237,7 +239,11 @@ class Studio(Gtk.Window):
 
     def key(self, _, event):
         if event.state & Gdk.ModifierType.CONTROL_MASK:
+            if event.state & Gdk.ModifierType.SHIFT_MASK and event.keyval in (Gdk.KEY_A, Gdk.KEY_a):
+                self.switch("annotate")
+                return True
             actions = {Gdk.KEY_r: self.toggle, Gdk.KEY_Return: self.review,
+                       Gdk.KEY_e: self.correction,
                        Gdk.KEY_z: self.undo, Gdk.KEY_s: self.save}
             if event.keyval in actions:
                 actions[event.keyval]()

@@ -103,12 +103,18 @@ def show(app):
         row = items.get_selected_row()
         if selected and row:
             args.extend(["--note", notes[row.get_index()][2]])
-        subprocess.Popen(args)
+        try:
+            subprocess.Popen(args)
+        except OSError:
+            hint.set_text("Could not open Voice Studio.")
+            return
         win.destroy()
 
     for title, mode in (("Voice Studio", "dictate"), ("Annotate", "annotate")):
         launch = Gtk.Button(label=title)
         launch.connect("clicked", lambda _, m=mode: studio(m))
+        if mode == "annotate":
+            launch.set_tooltip_text("New annotation · Ctrl+Shift+A includes the selected transcript")
         header.add(launch)
     root.pack_start(header, False, False, 0)
     content = Gtk.Box(spacing=18)
@@ -134,10 +140,11 @@ def show(app):
     right.pack_start(sheet, True, True, 0)
     footer = Gtk.Box(spacing=10)
     root.pack_start(footer, False, False, 0)
-    hint = label("↑ ↓  Select    ·    1–9, 0  Jump    ·    Esc  Close", "hint")
+    hint = label("↑ ↓  Select   ·   Ctrl+E  Edit   ·   Ctrl+Shift+A  Annotate", "hint")
     footer.pack_start(hint, True, True, 0)
     edit = Gtk.Button(label="Edit in Studio")
     edit.set_sensitive(bool(notes))
+    edit.set_tooltip_text("Ctrl+E · Open the selected transcript")
     edit.connect("clicked", lambda *_: studio("transform", True))
     footer.add(edit)
     play = Gtk.Button(label="Replay")
@@ -211,7 +218,13 @@ def show(app):
 
     def key(_, event):
         k = event.keyval
-        if k == Gdk.KEY_Escape:
+        ctrl = event.state & Gdk.ModifierType.CONTROL_MASK
+        shift = event.state & Gdk.ModifierType.SHIFT_MASK
+        if ctrl and shift and k in (Gdk.KEY_A, Gdk.KEY_a) and notes:
+            studio("annotate", True)
+        elif ctrl and k == Gdk.KEY_e and notes:
+            studio("transform", True)
+        elif k == Gdk.KEY_Escape:
             win.destroy()
         elif k == Gdk.KEY_f and event.state & Gdk.ModifierType.CONTROL_MASK:
             search.grab_focus()
