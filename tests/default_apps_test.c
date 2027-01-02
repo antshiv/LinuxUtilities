@@ -25,7 +25,26 @@ int main(void) {
     g_assert_true(g_app_info_equal(a, saved));
     GtkLabel *label = g_object_get_data(G_OBJECT(row), "app-name");
     g_assert_cmpstr(gtk_label_get_text(label), ==, "Test Files");
-    g_signal_emit_by_name(row, "clicked");
+    GtkWidget *tile = g_object_get_data(G_OBJECT(row), "shortcut");
+    g_assert_nonnull(tile);
+    g_assert_cmpstr(gtk_label_get_text(g_object_get_data(G_OBJECT(tile), "app-name")), ==, "Test Files");
+    GtkEditable *search = g_object_get_data(G_OBJECT(page), "search");
+    GtkWidget *empty = g_object_get_data(G_OBJECT(page), "empty");
+    GtkWidget *docs = gtk_widget_get_next_sibling(card);
+    GtkWidget *pdf = gtk_widget_get_next_sibling(gtk_widget_get_first_child(docs));
+    gtk_editable_set_text(search, "  .PDF ");
+    g_assert_true(gtk_widget_get_visible(pdf));
+    g_assert_false(gtk_widget_get_visible(card));
+    g_assert_false(gtk_widget_get_visible(gtk_widget_get_next_sibling(pdf)));
+    gtk_toggle_button_set_active(g_object_get_data(G_OBJECT(card), "defaults-card"), TRUE);
+    g_assert_true(gtk_widget_get_visible(empty));
+    gtk_editable_set_text(search, "test FILES");
+    g_assert_true(gtk_widget_get_visible(row));
+    g_assert_false(gtk_widget_get_visible(empty));
+    gtk_toggle_button_set_active(g_object_get_data(G_OBJECT(page), "all"), TRUE);
+    gtk_editable_set_text(search, "");
+    g_assert_true(gtk_widget_get_visible(docs));
+    g_signal_emit_by_name(tile, "clicked");
     GListModel *windows = gtk_window_get_toplevels();
     gboolean found = FALSE;
     for (guint i = 0; i < g_list_model_get_n_items(windows); i++) {
