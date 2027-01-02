@@ -298,7 +298,7 @@ class Breaks:
                 if self.auto_dark:
                     if left <= -2:
                         self.until = now + 10
-                    else:
+                    elif not self.defer_for_voice():
                         self.blank()
                 else:
                     self.finish()
@@ -313,7 +313,20 @@ class Breaks:
             self.obscured = event.state == Gdk.VisibilityState.FULLY_OBSCURED
         return False
 
+    def defer_for_voice(self):
+        # Dictation can start after tick's first check, during status publication.
+        if not voice_active():
+            return False
+        self.last_voice = time.monotonic()
+        self.pending = True
+        if self.popup:
+            self.popup.destroy()
+            self.popup = None
+        return True
+
     def remind(self, test=False):
+        if not test and self.defer_for_voice():
+            return
         self.pending = self.obscured = False
         self.testing = test
         self.auto_dark = self.dark and not test
