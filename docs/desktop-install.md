@@ -54,7 +54,11 @@ For an Autotools project use `./configure --prefix="$HOME/Programs"` before `mak
 
 ## Inspect running workspaces
 
-Press **Start+C** from any workspace to open or return to the center, even after **Focus and stay**. You can also open **Awesome Layout → Workspace Command Center** or run `linuxutilities center`. W1–W9 show each window on its first Awesome tag. The numbers after S identify screens. Terminator windows come first in each workspace, ordered by screen and X11 window ID. Pane numbering follows the split tree within each tab. The live tree is independent of the saved startup layout.
+Use **Awesome Layout** to design startup windows on the primary display. Select Terminator and **2 × 2 grid** to fill four panes using the selected connection. Drag a pane onto another pane to swap them, or drag a workspace onto another workspace to exchange their startup layouts. The move buttons and **Move / swap** menu work from the keyboard. **Save layout** updates the profile without moving running windows. **Connected displays** shows the active workspace and window count per display when AwesomeWM provides them. Click a display to open its settings.
+
+![Awesome Layout with four example SSH panes](../assets/images/awesome-layout.png)
+
+Press **Start+C** from any workspace to open or return to the center, even after **Focus and stay**. You can also open **Awesome Layout → Command Center** or run `linuxutilities center`. W1–W9 show each window on its first Awesome tag. The numbers after S identify screens. Terminator windows come first in each workspace, ordered by screen and X11 window ID. Pane numbering follows the split tree within each tab. The live tree is independent of the saved startup layout.
 
 - **Live Routes** maps the workspace to each destination. Click a pane, process or status to select its row in gold. Double-click to inspect. Choose **All** for a graph across workspaces. Zoom with **+**, **−** or **Ctrl+wheel**, drag the background to pan and use **Fit** to reset. Blue Accessible nodes use the desktop accessibility fallback. Green indicates a detected process, an open window or a successful exit. Observed nonzero exits appear in red.
 - Select a pane, then choose **Inspect fullscreen** or double-click its tree row. **Start+C** restores the previous fullscreen state and returns to the center. Escape stays available to the active application.

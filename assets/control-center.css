@@ -189,6 +189,20 @@
 .lcu-root .desk-editor button.desk-active, .lcu-root .desk-editor .lcu-panel button.desk-pane.desk-active:not(.suggested-action) { background:linear-gradient(120deg,#144655,#1b384e); border:1px solid #56e1ee; }
 .lcu-root .desk-editor .desk-active .desk-number { background:#74e6dd; color:#092e39; }
 .lcu-root .desk-editor .desk-empty { color:#aac6de; font-size:18px; }
+.lcu-root .desk-editor .settings-hero { padding:0; background-image:none; border-radius:14px; }
+.lcu-root .desk-editor .desk-title { font-size:24px; font-weight:800; color:white; }
+.lcu-root .desk-editor .desk-caption { font-size:14px; font-weight:500; color:#bbe3ff; }
+.lcu-root .desk-editor .settings-hero button.suggested-action { background:linear-gradient(110deg,#97f5df,#75daff); border:0; color:#092337; font-size:15px; text-shadow:none; padding:8px 14px; }
+.lcu-root .desk-editor .settings-hero button.suggested-action:hover { background:#b5f8ff; }
+.lcu-root .desk-editor .lcu-panel { background:linear-gradient(110deg,#17283d,#141e32); padding:11px 13px; border:1px solid #344560; }
+.lcu-root .desk-editor button.desk-screen, .lcu-root .desk-editor button.desk-primary { background:linear-gradient(110deg,#162e45,#1f243e); border:1px solid #465578; padding:8px 14px; border-radius:10px; }
+.lcu-root .desk-editor button.desk-primary { border-color:#5cccd1; background:linear-gradient(110deg,#133845,#272447); }
+.lcu-root .desk-editor button.desk-screen:hover, .lcu-root .desk-editor button.desk-primary:hover { border-color:#bf9bff; }
+.lcu-root .desk-editor button.desk-tab { padding:5px 10px; border-radius:9px; background:linear-gradient(115deg,#192d42,#162237); }
+.lcu-root .desk-editor button.desk-tab:nth-child(3n) .desk-number { background:#382e58; color:#d9bdff; }
+.lcu-root .desk-editor button.desk-tab:nth-child(3n+1) .desk-number { background:#423542; color:#ffce99; }
+.lcu-root .desk-editor button.desk-tab.desk-active, .lcu-root .desk-editor .lcu-panel button.desk-pane.desk-active:not(.suggested-action) { background:linear-gradient(110deg,#144453,#302851); border-color:#8d9cff; box-shadow:inset 3px 0 #70ebe0,0 0 6px rgba(98,125,255,.35); }
+.lcu-root .desk-editor button.desk-tab:drop(active), .lcu-root .desk-editor .lcu-panel button.desk-pane:drop(active) { border-color:#ffcf85; }
 
 /* The settings rail has independent scroll and fixed search / device controls. */
 .control-sidebar { background:linear-gradient(168deg,#101b2d,#0a1220 70%); border-right:1px solid #263951; color:#e9f3ff; }

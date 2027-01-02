@@ -1,5 +1,6 @@
 """Read-only mocks for routing, stale targets and the Terminator send guard."""
 from pathlib import Path
+import os
 import subprocess
 import sys
 import unittest
@@ -33,6 +34,25 @@ class Routes(unittest.TestCase):
                 live.visit(dict(xid=12, node=Mock(grab_focus=lambda:False),book=None), 20, True)
             self.assertIn("lu_visit(true)", wm.call_args.args[0])
 
+    def test_missing_accessibility_socket_keeps_bridge_and_windows(self):
+        wins = {i: dict(xid=i, workspace=1, screen=1, owner=42) for i in (7, 8)}
+        bus = Mock()
+        bus.list_names.return_value = [live.IFACE + ".p42"]
+        api = Mock()
+        api.List.return_value = '[{"xid":7,"uid":"a","tab":1,"number":1}]'
+        with patch.object(live, "windows", return_value=wins), \
+             patch.object(live.dbus, "SessionBus", return_value=bus), \
+             patch.object(live.dbus, "Interface", return_value=api), \
+             patch.dict(live.os.environ, AT_SPI_BUS_ADDRESS="unix:path=/dev/null/missing"), \
+             patch.object(live.Atspi, "get_desktop") as desktop:
+            warnings = []
+            rows = live.snapshot(warnings=warnings)
+            desktop.assert_not_called()
+            self.assertTrue(warnings)
+            self.assertEqual(rows[0]["uid"], "a")
+            self.assertEqual(rows[1]["status"], "Window")
+            self.assertFalse(rows[1]["allowed"])
+
     def test_ambiguous_titles_do_not_map(self):
         app = Mock(get_name=lambda:"terminator", get_process_id=lambda:42)
         frame = Mock(get_role_name=lambda:"frame", get_name=lambda:"bash")
@@ -56,7 +76,7 @@ for _ in range(2):
     loop = GLib.MainLoop()
     GLib.idle_add(loop.quit)
     loop.run()
-"""], check=True, cwd=ROOT, timeout=15)
+"""], check=True, cwd=ROOT, timeout=15, env=dict(os.environ, NO_AT_BRIDGE="1"))
 
 
 class Delivery(unittest.TestCase):
