@@ -479,7 +479,11 @@ def main() -> int:
             import voice_native
             if live:
                 if not live_text:
-                    raise VoiceError(f"Native stream incomplete. Recording saved in {audio}. Nothing sent.")
+                    reason = {
+                        "empty_native_transcript": "The worker returned no text. Try another model.",
+                        "no_speech": "The recording was silent. Check the microphone.",
+                    }.get(live.failure_reason, "Native stream incomplete.")
+                    raise VoiceError(f"{reason} Recording saved in {audio}. Nothing sent.")
                 result = json.loads(report.read_text())
                 raw, label, revision = live_text, result["model"], result["native_manifest_sha256"]
             else:

@@ -199,7 +199,7 @@ def live_transcribe(name, binding, audio, work, finished):
             text = session.send(data, final)
             if final:
                 if not text:
-                    raise ValueError('No speech detected')
+                    raise ValueError('Empty native transcript')
                 return dict(decoder=dict(transcript_text=text, stop='eos'),
                             native_manifest_sha256=session.digest, model=session.package.title,
                             pcm_chunks=session.seq)

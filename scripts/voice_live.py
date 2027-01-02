@@ -294,6 +294,7 @@ def worker(cke, run, audio, work, model="", revision=""):
 FAILURES = {
     "No safe speech boundary": "no_safe_boundary",
     "No speech detected": "no_speech",
+    "Empty native transcript": "empty_native_transcript",
     "Sparse local transcript": "sparse_transcript",
     "Uncertain segment": "uncertain_segment",
     "Incomplete capture": "incomplete_capture",

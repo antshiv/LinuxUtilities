@@ -70,3 +70,19 @@ class Streaming(unittest.TestCase):
                 native.live_transcribe('test', 'binding', root/'file.wav', root, Mock(side_effect=EOFError))
             factory.return_value.cancel.assert_called_once()
             self.assertFalse((root/'complete.json').exists())
+
+    def test_empty_final_never_promotes_an_earlier_draft(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(native, 'PCMSession') as factory:
+            root = Path(temp)
+            path = root / 'recording.wav'
+            with wave.open(str(path), 'wb') as audio:
+                audio.setparams((1, 2, 16000, 0, 'NONE', ''))
+                audio.writeframes(b'\x05\x00' * 5120)
+            session = factory.return_value
+            session.spec = dict(max_frames=448000, max_bytes=1048576)
+            session.send.side_effect = ['draft', '']
+            with self.assertRaisesRegex(ValueError, 'Empty native transcript'):
+                native.live_transcribe('test', 'binding', path, root, Mock(side_effect=[False, True]))
+            self.assertTrue(path.exists())
+            self.assertEqual(json.loads((root/'preview.json').read_text())['text'], 'draft')
+            self.assertFalse((root/'complete.json').exists())
