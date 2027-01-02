@@ -24,7 +24,7 @@ def selection():
         package, _ = active()
         try:
             spec = json.loads((Path(package.path)/'manifest.json').read_bytes())['http']
-            mode = 'Live' if supports_pcm(spec) else 'Batch'
+            mode = 'Continuous' if continuous(spec) else 'Live' if supports_pcm(spec) else 'Batch'
         except (OSError, KeyError, ValueError, TypeError):
             mode = 'Batch'
         return [('native:'+package.name, package.title, mode)]
@@ -32,11 +32,15 @@ def selection():
         return []
 
 
-def duration_limit(name):
+def duration_limit(name, *, live=False):
     package, _ = active()
     if name != package.name:
         raise ValueError("Native worker changed. Reopen the picker.")
     http = json.loads((Path(package.path)/"manifest.json").read_bytes())["http"]
+    if live and continuous(http):
+        session = PCMSession(name, live_binding(name))
+        if continuous(session.spec):
+            return 900  # Preserve the desktop safety limit.
     # Leave headroom for capture shutdown and the WAV header.
     seconds = min(http["max_frames"] // http["sample_rate"], (http["max_bytes"] - 128) // 32000)
     if seconds < 2:
@@ -104,6 +108,11 @@ def supports_pcm(spec):
                                                    identity='X-CKE-Request-ID', response='cumulative'))
 
 
+def continuous(spec):
+    return supports_pcm(spec) and spec.get('continuous_pcm') == {
+        'query': 'continuous=1', 'response': 'cumulative_per_segment', 'rollover': 'preserve_state'}
+
+
 def live_binding(name):
     package, pid = active()
     if package.name != name:
@@ -125,6 +134,8 @@ class PCMSession:
             raise ValueError('Native selection changed. Nothing sent.')
         self.port = listener(self.pid)
         self.ident = uuid.uuid4().hex
+        self.segment = None
+        self.prefix = self.draft = ''
         self.seq = 0
         self.pending = False
         caps = self.request('/v1/capabilities')
@@ -152,17 +163,31 @@ class PCMSession:
 
     def send(self, data, final):
         self.pending = True
-        path = self.spec['post'] + f'?language=en&chunk={self.seq}&final={int(final)}'
+        pages = continuous(self.spec)
+        mode = '&continuous=1' if pages else ''
+        path = self.spec['post'] + f'?language=en{mode}&chunk={self.seq}&final={int(final)}'
         obj = self.request(path, data)
         if (obj.get('id') != self.ident or obj.get('service_instance_id') != self.instance
-                or obj.get('chunk') != self.seq or obj.get('complete') is not final
+                or type(obj.get('chunk')) is not int or obj.get('chunk') != self.seq or obj.get('complete') is not final
                 or obj.get('stop') != ('eos' if final else 'partial')
                 or obj.get('finish_reason') != ('stop' if final else 'partial')
                 or not isinstance(obj.get('text'), str)):
             raise ValueError('Incomplete or mismatched native transcript')
+        text = obj['text']
+        if pages:
+            segment = obj.get('segment')
+            allowed = (0,) if self.segment is None else (self.segment, self.segment+1)
+            if type(segment) is not int or segment not in allowed:
+                raise ValueError('Invalid native segment sequence')
+            if segment != self.segment:
+                self.prefix += self.draft
+            self.segment, self.draft = segment, text
+            text = self.prefix + self.draft
+            if len(text) > 1048576:
+                raise ValueError('Transcript storage limit reached')
         self.seq += 1
         self.pending = not final
-        return obj['text'].strip()
+        return text.strip() if final else text
 
     def cancel(self):
         if self.pending and self.spec.get('cancel') == self.spec['post'] + '/{id}/cancel':
@@ -177,34 +202,49 @@ def live_transcribe(name, binding, audio, work, finished):
     import time
     from voice_live import atomic, read_pcm, RATE
     session = PCMSession(name, binding)
+    pages = continuous(session.spec)
+    limit = min(session.spec['max_frames'], session.spec['max_bytes']//2)
+    if limit < 1:
+        raise ValueError('Invalid native audio limits')
+    chunk = min(limit, RATE * 400 // 1000)
     offset = 0
+    started = time.monotonic()
+    first_text = None
+    max_backlog = 0
     speech = False
     try:
         while True:
             final = finished()
             data = read_pcm(audio, offset, final)
-            if not final and len(data) < 2 * RATE * 320 // 1000:
+            if not final and len(data) < 2 * min(chunk, RATE * 320 // 1000):
                 time.sleep(.025)
                 continue
+            max_backlog = max(max_backlog, len(data)//2)
+            data = data[:2*chunk]
             end = offset + len(data)//2
-            if end > session.spec['max_frames'] or 2*end > session.spec['max_bytes']:
+            if not pages and end > limit:
                 raise ValueError('Recording exceeds native session limit')
             speech = speech or any(data)
             if final:
                 with wave.open(str(audio)) as source:
-                    if source.getnframes() != end:
+                    total = source.getnframes()
+                    if total < end or (total > end and not data):
                         raise ValueError('Incomplete capture')
-                if not speech:
+                    final = total == end
+                if final and not speech:
                     raise ValueError('No speech detected')
             text = session.send(data, final)
+            if text.strip() and first_text is None:
+                first_text = time.monotonic() - started
             if final:
                 if not text:
                     raise ValueError('Empty native transcript')
                 return dict(decoder=dict(transcript_text=text, stop='eos'),
                             native_manifest_sha256=session.digest, model=session.package.title,
-                            pcm_chunks=session.seq)
+                            pcm_chunks=session.seq, pcm_frames=end, continuous=pages,
+                            first_text_seconds=first_text, max_read_frames=max_backlog)
             offset = end
-            if text:
-                atomic(work/'preview.json', dict(text=text, through=end/RATE, stable=False))
+            if text or first_text is not None:
+                atomic(work/'preview.json', dict(text=text[-2048:], through=end/RATE, stable=False))
     finally:
         session.cancel()

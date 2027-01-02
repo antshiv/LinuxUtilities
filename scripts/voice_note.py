@@ -453,8 +453,11 @@ def main() -> int:
         else:
             use_live = args.live if args.live is not None else (
                 bool(args.pane_id or args.pane_window) and os.environ.get("VOICE_LIVE", "1") != "0")
-            if args.native_asr and allow_native_live:
+            if args.native_asr:
                 import voice_native
+                limit = voice_native.duration_limit(args.native_asr, live=allow_native_live)
+                args.max_seconds = min(args.max_seconds or limit, limit)
+            if args.native_asr and allow_native_live:
                 binding = voice_native.live_binding(args.native_asr)
                 if binding:
                     live = LiveNote(args.cke, args.run_dir, audio, "native:" + args.native_asr, binding)
