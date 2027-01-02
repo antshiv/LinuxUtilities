@@ -139,6 +139,29 @@ class OverlayTests(unittest.TestCase):
         self.assertFalse(self.overlay.tick())
         self.assertIsNone(self.overlay.result)
 
+    def test_review_copy_closes_without_delivery(self):
+        o = self.overlay
+        o.status, o.phrase = "Review", "New dictated text"
+        event = SimpleNamespace(type=v.Gdk.EventType.KEY_PRESS, keyval=v.Gdk.KEY_c,
+                                state=v.Gdk.ModifierType.CONTROL_MASK)
+        with patch.object(v, "copy_transcript") as copy:
+            o.key(None, event)
+            copy.assert_called_once_with(o.phrase)
+        self.assertTrue(o.cancelled)
+        self.assertIsNone(o.result)
+        o.target.deliver.assert_not_called()
+
+    def test_failed_handoff_copy_requires_explicit_choice(self):
+        with patch.object(v.Gtk, "MessageDialog") as factory, patch.object(v, "copy_transcript") as copy:
+            dialog = factory.return_value
+            dialog.run.return_value = v.Gtk.ResponseType.CANCEL
+            v.recover_delivery(self.path)
+            copy.assert_not_called()
+            dialog.run.return_value = v.Gtk.ResponseType.ACCEPT
+            v.recover_delivery(self.path)
+            copy.assert_called_once_with("Café test.")
+            self.assertEqual(dialog.destroy.call_count, 2)
+
     def test_focus_change_prevents_delivery(self):
         self.destination.current.return_value = False
         with self.assertRaises(RuntimeError):

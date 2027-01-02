@@ -277,15 +277,44 @@ class Destination:
             elif not self.field.insert_text(self.caret, text, len(text.encode())):
                 raise RuntimeError("Field declined insertion")
         else:
-            sp.run(
-                ["xclip", "-selection", "clipboard", "-in"],
-                input=text,
-                text=True,
-                stdout=sp.DEVNULL,
-                stderr=sp.DEVNULL,
-                check=True,
-            )
-            notify("Copied. Paste into the destination manually.")
+            copy_transcript(text)
+
+
+def copy_transcript(text):
+    if not text.strip():
+        raise ValueError("Empty transcript")
+    sp.run(
+        ["xclip", "-selection", "clipboard", "-in"],
+        input=text, text=True, start_new_session=True,
+        stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=True, timeout=5,
+    )
+    notify("Transcript copied. Paste with Ctrl+V or Ctrl+Shift+V in a terminal.")
+
+
+def recover_delivery(path):
+    """Offer only this completed note. Never retype or resubmit on focus loss."""
+    dialog = Gtk.MessageDialog(
+        message_type=Gtk.MessageType.WARNING,
+        buttons=Gtk.ButtonsType.NONE,
+        text="Dictation saved. Check the destination before pasting.",
+    )
+    dialog.set_title("Antshiv Voice · Recover dictation")
+    dialog.set_focus_on_map(False)
+    dialog.add_button("Close", Gtk.ResponseType.CANCEL)
+    dialog.add_button("Copy transcript", Gtk.ResponseType.ACCEPT)
+    dialog.set_default_response(Gtk.ResponseType.CANCEL)
+    try:
+        stamp = time.strftime("%H:%M:%S", time.localtime(path.stat().st_mtime))
+        dialog.format_secondary_text(
+            f"Recorded at {stamp}. Delivery could not be confirmed. "
+            "Copying replaces the clipboard without sending anything.\n\n" + str(path)
+        )
+        if dialog.run() == Gtk.ResponseType.ACCEPT:
+            copy_transcript(path.read_text(encoding="utf-8").rstrip("\r\n"))
+    except (OSError, ValueError, sp.SubprocessError):
+        notify(f"Could not copy. Saved transcript in {path}")
+    finally:
+        dialog.destroy()
 
 
 def notify(message):
@@ -447,7 +476,7 @@ def paint(c, label, status, phrase, action, bars, panel):
         text(
             458,
             355,
-            "↑ ↓  Scroll   ·   Home / End" if panel.max_scroll else "Final transcript",
+            "Ctrl+C  Copy   ·   ↑ ↓  Scroll" if panel.target else "Final transcript",
             16,
             272,
             muted=True,
@@ -745,6 +774,16 @@ class Overlay:
             self.card.queue_draw()
             return True
         if self.status == "Review":
+            if (self.target and key in (Gdk.KEY_c, Gdk.KEY_C)
+                    and event.state & Gdk.ModifierType.CONTROL_MASK):
+                if pressed:
+                    try:
+                        copy_transcript(self.phrase)
+                    except (OSError, ValueError, sp.SubprocessError):
+                        notify("Clipboard unavailable. Your transcript is still saved.")
+                    else:
+                        return self.cancel()  # Close without any automatic delivery.
+                return True
             if pressed:
                 self.scroll = {
                     Gdk.KEY_Up: self.scroll - 32,
@@ -964,7 +1003,9 @@ def main():
             try:
                 target.deliver(path, tts=overlay.tts)
             except Exception:
-                notify(f"Check the destination before retrying. Saved transcript in {path}")
+                # A recovery dialog must not block a subsequent Super+V recording.
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                recover_delivery(path)
                 return 1
     if getattr(overlay, "classic", False) and target.current():
         os.execv(
